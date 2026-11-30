@@ -763,7 +763,7 @@ The [device settings menu](using-gadget.md#device-settings-and-hardware-checks) 
 
 Select **Power off** twice to request shutdown through the AXP2101. Use PWR to turn the board on again. This is a local control; Hermes has no power-off action. USB power may affect shutdown and wake behavior, so test both power sources on your board revision. The physical PWR key retains its existing Cancel behavior and the PMIC's own long-hold behavior.
 
-The driver follows [X-Powers' AXP2101 register documentation](https://files.waveshare.com/wiki/common/X-power-AXP2101_SWcharge_V1.0.pdf). It reads status, enabled measurements and gauge estimates. It does not change charging current, battery protection, gauge calibration or supply voltages. Battery estimates depend on the fitted cell. Physical power tests remain outstanding in the [verification table](hardware-validation.md).
+The driver follows [X-Powers' AXP2101 register documentation](https://files.waveshare.com/wiki/common/X-power-AXP2101_SWcharge_V1.0.pdf). It reads status, enabled measurements and gauge estimates. It does not change charging current, battery protection or gauge calibration. Its one supply change is ALDO1, the microphones' rail: set to 3.3 V and enabled at boot, because the AXP2101 boots with it off (see NOTICE). Battery estimates depend on the fitted cell. Physical power tests remain outstanding in the [verification table](hardware-validation.md).
 
 **Build and flash it** with PlatformIO:
 
