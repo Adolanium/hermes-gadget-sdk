@@ -77,9 +77,22 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
     gpio_set_direction(static_cast<gpio_num_t>(cfg.pa), GPIO_MODE_OUTPUT);
     gpio_set_level(static_cast<gpio_num_t>(cfg.pa), 0);
   }
+  // Port 1 leaves port 0 to the speaker/mic paths on chips with two controllers.
+  // A single-controller chip (the ESP32-C3) refuses it, and port 0 takes over.
   i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
   chan.auto_clear = true;  // silence on underrun instead of repeating the last buffer
-  if (i2s_new_channel(&chan, &tx_, &rx_) != ESP_OK) return false;
+  int port = I2S_NUM_1;
+  esp_err_t opened = i2s_new_channel(&chan, &tx_, &rx_);
+  if (opened != ESP_OK) {
+    chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan.auto_clear = true;
+    port = I2S_NUM_0;
+    opened = i2s_new_channel(&chan, &tx_, &rx_);
+  }
+  if (opened != ESP_OK) {
+    ESP_LOGE(TAG, "no I2S controller took a duplex channel");
+    return false;
+  }
   i2s_std_config_t std_cfg = {};
   std_cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(kRate);  // MCLK = 256 x fs
   // The classic-ESP32 macro compares its arguments without parenthesizing them,
@@ -100,7 +113,7 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
   i2s_channel_enable(rx_);
 
   audio_codec_i2s_cfg_t i2s_cfg = {};
-  i2s_cfg.port = I2S_NUM_1;
+  i2s_cfg.port = port;
   i2s_cfg.rx_handle = rx_;
   i2s_cfg.tx_handle = tx_;
   const audio_codec_data_if_t* data_if = audio_codec_new_i2s_data(&i2s_cfg);
@@ -128,6 +141,9 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
   dac.pa_reverted = false;
   dac.master_mode = false;
   dac.use_mclk = cfg.dac_mclk;
+  // A shared handle records too: the ES8311's ADC takes its reference from the
+  // analog supply, not the DAC's.
+  dac.no_dac_ref = shared;
   dac.hw_gain.pa_voltage = cfg.amp_supply_v;
   dac.hw_gain.codec_dac_voltage = 3.3;
   esp_codec_dev_cfg_t out_cfg = {};

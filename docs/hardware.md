@@ -1870,7 +1870,9 @@ Board option `ai-passport`, for the [FoloToy AI Passport](https://ai-passport.fo
 | Battery | 500 mAh | CW2017 reports millivolts and state of charge |
 | Console | USB Serial/JTAG | GPIO 18 and 19, the USB-C port |
 
-Without PSRAM the full 240×320 framebuffer (150 KB) does not fit, so the port holds a **band of 60 rows** (28 KB), reserved in an early constructor before the heap fragments (`port_display.cpp`), and flushes through a four-row bounce buffer. The UI draws each band once per 60-row window as it does on the CYD, which means this board shows no images either. The board also has no Cancel key: **holding ok for 800 ms is Cancel** (`AdcButtonConfig::cancel_long_press`, `port_buttons.cpp`).
+Without PSRAM the full 240×320 framebuffer (150 KB) does not fit, so the port holds a **band of 60 rows** (28 KB), reserved in an early constructor before the heap fragments (`port_display.cpp`), and flushes through a four-row bounce buffer. The UI draws each band once per 60-row window as it does on the CYD, which means this board shows no images either. The board also has no Cancel key: **holding ok for 800 ms is Cancel** (`AdcButtonConfig::cancel_long_press`, `port_buttons.cpp`), sent the way the touch boards send a swipe-down — CANCEL pressed and released while the key is still held, then the key, so the recording is dropped rather than sent.
+
+One consequence of three keys sharing one ADC pin: the core cannot see two of them at once, so the **Talk+Cancel chord that opens the settings menu never assembles**. Settings stay reachable over the USB console (`settings`), and Wi-Fi setup starts on its own when the device has no network.
 
 The console must stay on USB Serial/JTAG: the UART0 TX pin is the panel's backlight (GPIO 21), so a UART console would fight the LEDC channel.
 

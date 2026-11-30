@@ -1890,6 +1890,9 @@ BoardConfig make() {
   b.codec.speaker = SpeakerCodec::Es8311;
   b.codec.mic = MicCodec::Es8311;     // the codec's own ADC takes the analog microphone
   b.codec.dac_addr = 0x18;
+  // FoloToy's BSP opens the ES8311's ADC with 30 dB of analog gain
+  // (bsp_audio.c:467); the codec default of 24 dB would record quietly.
+  b.codec.mic_gain_db = 30.0f;
   // Three keys on one ADC pin (bsp_pins.h:40-81): up 0 mV, down ~300 mV, ok
   // ~595 mV, released ~3300 mV.
   b.buttons_adc.enabled = true;

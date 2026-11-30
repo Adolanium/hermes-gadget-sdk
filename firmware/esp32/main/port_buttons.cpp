@@ -136,12 +136,9 @@ void Buttons::poll_ladder(hg::App& app) {
     if (now - pending_since_us_ < needed_us) return;
     // The reading held long enough: the key changes.
     if (key_ >= 0) {
-      // A long press already replaced the key with Cancel, so release that one.
-      if (cancelled_) {
-        app.on_button(hg::Button::Cancel, false);
-      } else {
-        app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
-      }
+      // A long press already replaced the key with a CANCEL that was pressed and
+      // released then; nothing is left to lift.
+      if (!cancelled_) app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
       cancelled_ = false;
     }
     key_ = window;
@@ -153,10 +150,13 @@ void Buttons::poll_ladder(hg::App& app) {
   if (key_ < 0 || cancelled_) return;
   if (static_cast<int>(ladder_cfg_.cancel_long_press) != key_) return;
   if (now - pending_since_us_ < static_cast<int64_t>(ladder_cfg_.cancel_long_press_ms) * 1000) return;
-  // A board with no Cancel key holds its OK key instead: stop whatever the
-  // press started, then hand the app a Cancel it releases on lift.
-  app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
+  // A board with no Cancel key holds its OK key instead: a whole CANCEL tap
+  // aborts the recording, in the order the touch board uses (CANCEL pressed and
+  // released while the key is still held, then the key). Letting go of the key
+  // first would send the recording instead of dropping it.
   app.on_button(hg::Button::Cancel, true);
+  app.on_button(hg::Button::Cancel, false);
+  app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
   cancelled_ = true;
 }
 
