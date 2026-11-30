@@ -740,7 +740,7 @@ Board option `esp32s3-touch-amoled-175`, for Waveshare's all-in-one board: an ES
 | Touch | CST9217 | I2C 0x5A, RST 40 (INT 11 unused: polled) |
 | Speaker DAC | ES8311 | I2C 0x18; I2S MCLK 42, BCLK 9, WS 45, DOUT 8; amplifier enable 46 |
 | Microphones | ES7210 | I2C 0x40; I2S DIN 10 (shares the bus above), MIC1 + MIC2 |
-| Power | AXP2101 | I2C 0x34; battery/USB readings and local power-off; charging and rails keep their defaults |
+| Power | AXP2101 | I2C 0x34; battery/USB readings and local power-off; charging keeps its defaults; ALDO1 (the microphones' supply) is enabled at 3.3 V at boot |
 | I/O expander | TCA9554 | I2C 0x20; P4 mirrors the PWR key |
 | Motion sensor | QMI8658 | I2C 0x6B; accelerometer only, read at 10 Hz (face-down sleep) |
 | Clock chip | PCF85063 | I2C 0x51; keeps the time in UTC across resets, set from network time (resting clock) |
