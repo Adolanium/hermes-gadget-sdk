@@ -158,6 +158,11 @@ BoardConfig make() {
   b.imu.x_from = 1; b.imu.y_from = 0; b.imu.z_from = 2;
   b.imu.x_sign = 1; b.imu.y_sign = 1; b.imu.z_sign = -1;
   b.rtc.enabled = true;  // PCF85063A at 0x51 on the same bus keeps UTC across power loss
+  // The microphones hang on ALDO1, which the AXP2101 boots with off. Waveshare's
+  // board reference (xiaozhi-esp32's esp32-s3-touch-amoled-1.75 PMIC init; see
+  // NOTICE) sets the rail to 3.3 V and enables it ("Enable ALDO1(MIC)") on both
+  // the 1.75 and the 1.75C. Not yet checked on a non-C board.
+  b.axp_audio_supply = true;
 #endif
 #if CONFIG_HG_BOARD_AMOLED_175C
   b.amoled.rst = 1;

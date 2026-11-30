@@ -147,6 +147,13 @@ waveshare/esp32-s3-touch-lcd-1.83 board,
 https://github.com/78/xiaozhi-esp32/tree/49b4380b3faa0ceadd28a3e78aaf0f311c46c57e/main/boards/waveshare/esp32-s3-touch-lcd-1.83,
 MIT License. Only these hardware facts are used. No vendor source is copied.
 
+The Waveshare ESP32-S3-Touch-AMOLED-1.75 microphone power supply in
+firmware/esp32/main/board.cpp (ALDO1 on the AXP2101, set to 3.3 V and enabled at
+boot) follows Waveshare's board reference PMIC init in xiaozhi-esp32's
+waveshare/esp32-s3-touch-amoled-1.75 board,
+https://github.com/78/xiaozhi-esp32/tree/3e78cd73bd7e08c96b24c8d0710aa659f4157f38/main/boards/waveshare/esp32-s3-touch-amoled-1.75,
+MIT License. Only these hardware facts are used. No vendor source is copied.
+
 The Waveshare ESP32-S3-Touch-AMOLED-1.32 pin numbers, the CO5300 command
 bytes and the 6-pixel column gap in firmware/esp32/main/board.cpp and
 firmware/esp32/main/port_amoled.cpp follow Waveshare's
