@@ -420,6 +420,16 @@ bf64d3178ab43928fa02365fbe3937cec99716ad, M5Unified commit
 28d47949bdc84f30881623476f555398e2194313. The driver and local text editor are
 independent implementations; no M5Stack or Adafruit source is copied.
 
+The FoloToy AI Passport pin map, resistor-ladder thresholds, ES8311 parameters
+and CW2017 register use in firmware/esp32/main/board.cpp,
+firmware/esp32/main/port_buttons.cpp, firmware/esp32/main/port_codec.cpp and
+firmware/esp32/main/port_power_cw2017.cpp follow FoloToy's AI Passport board
+support package at commit c1edee11d69904eb9ff5040f368ad4980f40eeb5,
+https://github.com/FoloToy/ai-passport/tree/c1edee11d69904eb9ff5040f368ad4980f40eeb5/components/bsp,
+MIT License, Copyright (c) 2026 FoloToy, cross-checked against the CellWise
+CW2017 datasheet. Only these hardware facts are used; the drivers are
+independent implementations and no vendor source is copied.
+
 The Seeed Studio SenseCAP Watcher W1-A pin numbers, PCA9535 address and rail
 bits, ES7243/ES7243E addresses, microphone I2S slot, battery divider and the
 `nvsfactory` partition in firmware/esp32/main/board.cpp and
