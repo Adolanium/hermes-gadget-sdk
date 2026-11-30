@@ -55,8 +55,15 @@ i2c_master_bus_handle_t bus(const I2cBusConfig& cfg) {
 }
 
 i2c_master_bus_handle_t touch_bus(const I2cBusConfig& cfg) {
+#if SOC_I2C_NUM > 1
   static i2c_master_bus_handle_t handle = nullptr;
   return open(cfg, I2C_NUM_1, handle);
+#else
+  // One I2C controller (the ESP32-C3): a touch controller wired apart has no
+  // second bus to live on, and no such board exists for this chip.
+  (void)cfg;
+  return nullptr;
+#endif
 }
 }  // namespace i2c
 

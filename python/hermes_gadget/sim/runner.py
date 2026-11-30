@@ -55,6 +55,8 @@ BOARDS = {
     "sim-240x284": Board("sim-240x284", 240, 284, scroll_buttons=False, touch=True),
     # A 2.8" 240x320 SPI LCD in portrait with touch (e.g. LCDWIKI ES3C28P).
     "sim-240x320": Board("sim-240x320", 240, 320, scroll_buttons=False, touch=True),
+    # The FoloToy AI Passport: 240x320 portrait, three keys (up, down, ok) and no touch.
+    "sim-240x320-3btn": Board("sim-240x320-3btn", 240, 320),
     # A 1.28" round 240x240 LCD with touch (e.g. Spotpear ESP32-S3-1.28-BOX): no scroll buttons.
     "sim-240x240-round": Board("sim-240x240-round", 240, 240, scroll_buttons=False, round=True, touch=True),
     # Round 412x412 touch boards (SenseCAP Watcher W1-A, Waveshare 1.46): no scroll buttons.

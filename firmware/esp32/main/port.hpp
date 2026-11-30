@@ -720,6 +720,25 @@ class Stc8Power final : public hg::Power {
 };
 #endif
 
+// The CW2017 fuel gauge (the AI Passport's 500 mAh cell). Read-only: the cell
+// profile was written by the factory firmware and the chip keeps it, so SOC is
+// trusted only when it reads plausible; otherwise the voltage curve stands in.
+class Cw2017Power final : public hg::Power {
+ public:
+  bool begin(i2c_master_bus_handle_t bus);
+  std::optional<hg::PowerStatus> read() override;
+  // The gauge sees no supply rail: shutdown stays with the power key.
+  bool can_power_off() const override { return false; }
+  bool power_off() override { return false; }
+  // Cannot tell USB from the cell's own voltage; unknown counts as plugged in.
+  std::optional<bool> external_power() override { return std::nullopt; }
+
+ private:
+  bool regs(uint8_t reg, uint8_t* data, size_t size);
+  i2c_master_dev_handle_t dev_ = nullptr;
+  uint16_t last_mv_ = 0;
+};
+
 class AxpPower final : public hg::Power {
  public:
   bool begin(i2c_master_bus_handle_t bus);
@@ -842,7 +861,7 @@ class LatchPower final : public hg::Power {
 
 class Buttons {
  public:
-  void begin(const ButtonConfig& cfg);
+  void begin(const ButtonConfig& cfg, const AdcButtonConfig& ladder);
   void poll(hg::App& app);  // call every ~10 ms from the app task
 
  private:
@@ -852,7 +871,22 @@ class Buttons {
     bool pressed = false;
     uint8_t stable = 0;
   };
+  void poll_gpio(hg::App& app);
+  void poll_ladder(hg::App& app);
+  int ladder_window(int mv) const;
   Button buttons_[4];
+  // A resistor ladder of keys on one ADC pin. `key_` is the window the reading
+  // currently sits in (-1 = released); `pending_` the window it is moving to.
+  AdcButtonConfig ladder_cfg_{};
+  adc_oneshot_unit_handle_t ladder_ = nullptr;
+  adc_cali_handle_t ladder_calibration_ = nullptr;
+  adc_channel_t ladder_channel_ = ADC_CHANNEL_0;
+  int key_ = -1;
+  int pending_ = -1;
+  // When the reading last started sitting in `pending_` (which is `key_` once
+  // the change is confirmed): every timing below is measured off this.
+  int64_t pending_since_us_ = 0;
+  bool cancelled_ = false;  // a long press turned the key into Cancel
 };
 
 // Over-the-air updates into the other app slot of partitions.csv. A new image

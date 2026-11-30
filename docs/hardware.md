@@ -1855,3 +1855,52 @@ These follow-up changes are checked in host tests and an ESP32 build only.
 The physical reports above describe their recorded images. The device now runs
 M5Launcher for separate experiments, so this newer Hermes receive change has
 not yet been installed or physically tested.
+
+## FoloToy AI Passport
+
+Board option `ai-passport`, for the [FoloToy AI Passport](https://ai-passport.folotoy.cn/guides/getting-started/): a **classic ESP32-C3** (single-core 160 MHz RISC-V, 400 KB SRAM, **8 MB flash, no PSRAM**) in a pocket case with a 2.4" 240×320 ST7789P3 panel, an ES8311 codec with its own microphone and amplifier, three keys on **one ADC pin**, and a 500 mAh cell behind a CW2017 fuel gauge. Power and the three function keys sit on the case; USB-C charges and flashes. The factory firmware ships an "identity card" and a mini-game; installing this replaces all of it.
+
+| Part | Chip | Connection |
+|---|---|---|
+| Display | ST7789P3, SPI2 | SCLK 8, MOSI 9, CS 1, DC 20; no reset line (the panel resets on power-up); 240×320 portrait, INVERT on |
+| Backlight | PWM (LEDC) | GPIO 21, active-high |
+| Codec | ES8311, I2S0 duplex | MCLK 6, BCLK 5, WS 3, DOUT 2, DIN 4; I2C 0x18; amplifier enable not wired (always on) |
+| Fuel gauge | CW2017 | I2C 0x63 on the codec's bus (SDA 10, SCL 7), 100 kHz |
+| Keys | resistor ladder | GPIO 0 (ADC1 channel 0): up 0 mV, down ~300 mV, ok ~595 mV, released ~3300 mV; 40 ms debounce to press, 120 ms to change window |
+| Battery | 500 mAh | CW2017 reports millivolts and state of charge |
+| Console | USB Serial/JTAG | GPIO 18 and 19, the USB-C port |
+
+Without PSRAM the full 240×320 framebuffer (150 KB) does not fit, so the port holds a **band of 60 rows** (28 KB), reserved in an early constructor before the heap fragments (`port_display.cpp`), and flushes through a four-row bounce buffer. The UI draws each band once per 60-row window as it does on the CYD, which means this board shows no images either. The board also has no Cancel key: **holding ok for 800 ms is Cancel** (`AdcButtonConfig::cancel_long_press`, `port_buttons.cpp`).
+
+The console must stay on USB Serial/JTAG: the UART0 TX pin is the panel's backlight (GPIO 21), so a UART console would fight the LEDC channel.
+
+**Build and flash** it with ESP-IDF 6.x (no PlatformIO env):
+
+```bash
+cd firmware/esp32
+idf.py set-target esp32c3
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ai-passport/sdkconfig.defaults" build
+```
+
+To keep the factory firmware recoverable, read it back first (the USB-Serial/JTAG peripheral needs no button):
+
+```bash
+esptool.py --chip esp32c3 read_flash 0x0 0x800000 ai-passport-factory.bin
+```
+
+Then flash the merged image over the whole chip; the device reboots into Hermes Gadget, its Wi-Fi setup hotspot starts, and the display shows the pairing prompt:
+
+```bash
+esptool.py --chip esp32c3 write_flash 0x0 build/ai-passport.bin
+```
+
+### First flash: what to check
+
+The pin map comes from FoloToy's own BSP (`components/bsp/include/bsp_pins.h` in [FoloToy/ai-passport](https://github.com/FoloToy/ai-passport), MIT). This profile has been built, but it has **not** run on a device yet, so the panel's inversion and orientation, the key windows and the codec's format are the vendor's values and still unchecked on hardware. On the first flash:
+
+1. **Boot log:** `st7789 240x320 ready`, the `parts:` line naming the display, the codec microphone and the CW2017, and no `the reserved 60-row band does not fit` error.
+2. **Screen:** the mascot in portrait, colours right (an inverted or washed-out picture means `b.lcd.invert` is wrong for this panel revision; a red/blue swap means the colour order differs).
+3. **Keys:** up and down move the selection; pressing ok talks and holding it 800 ms cancels. A key that never fires is an ADC window off the vendor's millivolts — log `hg.buttons` at debug and compare.
+4. **Sound:** the reply is audible; silence means the ES8311's path or the amplifier, not the panel.
+5. **Microphone:** the level meter moves while talking. Flat means the ES8311's ADC settings need the vendor's `mic_gain_db`.
+6. **Battery:** the status bar shows a plausible percentage and the log shows `CW2017 reporting version 0x..`. Without a plausible SOC the port falls back to the voltage curve.

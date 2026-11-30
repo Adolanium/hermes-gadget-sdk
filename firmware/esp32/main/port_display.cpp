@@ -59,31 +59,29 @@ struct CoreS3ProbeGpio {
 
 const char* TAG = "hg.lcd";
 constexpr spi_host_device_t kHost = SPI2_HOST;
-#if CONFIG_HG_BOARD_ESP32_CYD
-// The CYD has no PSRAM, so every byte counts. Keep the DMA bounce buffer to four
-// rows (2.5 KiB).
+#if CONFIG_HG_BOARD_ESP32_CYD || CONFIG_HG_BOARD_AI_PASSPORT
+// A board with no PSRAM keeps the DMA bounce buffer to four rows (2.5 KiB at
+// 320 px, 1.9 KiB at 240).
 constexpr int kBounceRows = 4;
-// A 320x240x2 = 150 KiB framebuffer does not fit: about 137 KiB of internal RAM
-// is free at boot, and it has to leave room for Wi-Fi and the audio codec as
-// well. Hold a 320x120x2 = 75 KiB band of rows instead and let the UI draw the
-// screen in bands of that size (Display::framebuffer_rows).
-constexpr int kCydFrameRows = 120;
-constexpr size_t kCydFrameBytes = 320 * kCydFrameRows * 2;
 #else
 constexpr int kBounceRows = 20;
 #endif
 constexpr ledc_channel_t kBlChannel = LEDC_CHANNEL_0;
 
-#if CONFIG_HG_BOARD_ESP32_CYD
-uint16_t* cyd_framebuffer = nullptr;
-// Reserve the band from an early constructor: by the time the display starts,
+// A board that cannot spare a whole-panel framebuffer sets LcdConfig::frame_rows
+// and holds that band of rows instead (the CYD's 320x120, the AI Passport's
+// 240x60). Reserve it from an early constructor: by the time the display starts,
 // Wi-Fi and the task stacks have already fragmented the heap, and a block this
-// size would no longer fit as one allocation. LovyanGFX proves the panel itself
-// needs no PSRAM.
-__attribute__((constructor(101))) void reserve_cyd_framebuffer() {
-  cyd_framebuffer = static_cast<uint16_t*>(heap_caps_malloc(kCydFrameBytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+// size would no longer fit as one allocation.
+uint16_t* band_framebuffer = nullptr;
+size_t band_bytes = 0;
+__attribute__((constructor(101))) void reserve_band_framebuffer() {
+  const LcdConfig& lcd = board_config().lcd;
+  if (!lcd.enabled || lcd.frame_rows == 0 || lcd.width == 0) return;
+  const int rows = std::min<int>(lcd.height, lcd.frame_rows);
+  band_bytes = static_cast<size_t>(lcd.width) * rows * 2;
+  band_framebuffer = static_cast<uint16_t*>(heap_caps_malloc(band_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
 }
-#endif
 
 }  // namespace
 
@@ -162,19 +160,19 @@ bool SpiDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
     controller_name_ = cores3_e ? "ili9342e" : "ili9342c";
   }
   frame_rows_ = cfg.height;
-#if CONFIG_HG_BOARD_ESP32_CYD
-  // Reuse the band reserved at boot; a late allocation this large would fail.
-  frame_rows_ = std::min<int>(cfg.height, kCydFrameRows);
-  fb_ = cyd_framebuffer;
-  if (!fb_ || static_cast<size_t>(cfg.width) * frame_rows_ * 2 != kCydFrameBytes) {
-    ESP_LOGE(TAG, "the reserved %d-row band does not fit the %ux%u panel", kCydFrameRows, cfg.width, cfg.height);
-    fb_ = nullptr;
+  if (cfg.frame_rows) {
+    // Reuse the band reserved at boot; a late allocation this large would fail.
+    frame_rows_ = std::min<int>(cfg.height, cfg.frame_rows);
+    fb_ = band_framebuffer;
+    if (!fb_ || static_cast<size_t>(cfg.width) * frame_rows_ * 2 != band_bytes) {
+      ESP_LOGE(TAG, "the reserved %d-row band does not fit the %ux%u panel", cfg.frame_rows, cfg.width, cfg.height);
+      fb_ = nullptr;
+    }
+  } else {
+    const size_t px = static_cast<size_t>(cfg.width) * cfg.height;
+    fb_ = static_cast<uint16_t*>(heap_caps_malloc(px * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!fb_) fb_ = static_cast<uint16_t*>(heap_caps_malloc(px * 2, MALLOC_CAP_8BIT));
   }
-#else
-  const size_t px = static_cast<size_t>(cfg.width) * cfg.height;
-  fb_ = static_cast<uint16_t*>(heap_caps_malloc(px * 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-  if (!fb_) fb_ = static_cast<uint16_t*>(heap_caps_malloc(px * 2, MALLOC_CAP_8BIT));
-#endif
   bounce_ = static_cast<uint16_t*>(heap_caps_malloc(static_cast<size_t>(cfg.width) * kBounceRows * 2, MALLOC_CAP_DMA));
   if (!fb_ || !bounce_) {
     ESP_LOGE(TAG, "not enough memory for a %ux%u framebuffer", cfg.width, cfg.height);
