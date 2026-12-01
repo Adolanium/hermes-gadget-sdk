@@ -137,6 +137,12 @@ freenove-esp32s3-display-2.8-lcd board,
 https://github.com/78/xiaozhi-esp32/tree/d91d6824309d12df5fc3db5edf8145ee829135d7/main/boards/freenove-esp32s3-display-2.8-lcd,
 MIT License. Only these hardware facts are used. No vendor source is copied.
 
+The ESP-SparkBot LCD, I2C, I2S and BOOT pin facts follow the Espressif BSP in
+https://github.com/techedger/esp_sparkbot/tree/dc3b4831772b88fc3ed0e4851c1c373ad004e807
+(example/factory_demo_v1/components/esp_sparkbot_bsp and bsp_extra),
+Copyright Espressif (Shanghai) CO LTD, Apache License 2.0. Only hardware
+facts are used; no vendor driver source or initialization table is copied.
+
 The Waveshare ESP32-S3-Touch-LCD-1.83 pin numbers in
 firmware/esp32/main/board.cpp follow Waveshare's esp32_s3_touch_lcd_1_83
 board support package,
