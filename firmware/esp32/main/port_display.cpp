@@ -223,8 +223,8 @@ bool SpiDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
   io_cfg.flags.quad_mode = qspi;
   io_cfg.lcd_param_bits = 8;
   // Espressif's SPD2010_PANEL_IO_QSPI_CONFIG uses SPI mode 3. The other panels
-  // in this file use mode 0.
-  io_cfg.spi_mode = cfg.controller == LcdController::Spd2010 ? 3 : 0;
+  // in this file use mode 0 unless the board names another (LcdConfig::spi_mode).
+  io_cfg.spi_mode = cfg.spi_mode >= 0 ? cfg.spi_mode : (cfg.controller == LcdController::Spd2010 ? 3 : 0);
   io_cfg.trans_queue_depth = 4;
   io_cfg.on_color_trans_done = &SpiDisplay::on_trans_done;
   io_cfg.user_ctx = this;

@@ -1,0 +1,6 @@
+{
+  "title": "ESP-SparkBot N16R8 (experimental)",
+  "summary": "240x240 ST7789 display, ES8311 microphone and speaker, 16 MB flash and 8 MB PSRAM.",
+  "docs": "docs/hardware.md#esp-sparkbot",
+  "ready_made": true
+}

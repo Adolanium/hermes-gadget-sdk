@@ -112,6 +112,9 @@ struct LcdConfig {
   // SPI data-in (the CYD wires its panel's SDO to GPIO 12); -1 when unused.
   // Last, so positional initializers written before it existed keep their meaning.
   int miso = -1;
+  // SpiDisplay's SPI mode; -1 picks the controller's (3 for the SPD2010, else 0).
+  // After miso for the same reason.
+  int8_t spi_mode = -1;
 };
 
 struct I2sMicConfig {
