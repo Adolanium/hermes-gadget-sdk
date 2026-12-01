@@ -465,7 +465,7 @@ References: the LCDWIKI ES3C28P & ES3N28P product specification sheet V1.0 (2025
 
 ## ESP32-S3-BOX-3
 
-Use `esp32-s3-box-3` for Espressif's BOX-3 with 16 MB flash and 16 MB octal PSRAM. The [original BOX](#esp32-s3-box) has its own profile. BOX-Lite needs a different profile. This port is experimental, with no physical report recorded.
+Use `esp32-s3-box-3` for Espressif's BOX-3 with 16 MB flash and 16 MB octal PSRAM. The [original BOX](#esp32-s3-box) has its own profile. BOX-Lite needs a different profile. This port is experimental. A [partial physical report](hardware-validation.md#espressif-esp32-s3-box-3-partial-physical-report) covers one ILI9342/GT911 unit; the ST7789/TT21100 revision has none.
 
 | Part | Connection |
 |---|---|
