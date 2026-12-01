@@ -9,3 +9,11 @@ def test_412_round_simulator_profile_matches_the_watcher_screen():
     assert board.mic
     assert board.speaker
     assert not board.scroll_buttons
+
+
+def test_sparkbot_simulator_profile_matches_its_screen_and_controls():
+    board = BOARDS["esp-sparkbot"]
+    assert (board.width, board.height) == (240, 240)
+    assert board.mic
+    assert board.speaker
+    assert not board.scroll_buttons

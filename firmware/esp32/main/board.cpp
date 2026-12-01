@@ -10,6 +10,8 @@ namespace {
 // which also keeps the linker from dropping it.
 #if CONFIG_HG_BOARD_ESP32S3_BREADBOARD
 #define HG_BOARD_NAME "esp32s3-breadboard"
+#elif CONFIG_HG_BOARD_ESP_SPARKBOT
+#define HG_BOARD_NAME "esp-sparkbot"
 #elif CONFIG_HG_BOARD_AMOLED_175
 #define HG_BOARD_NAME "esp32s3-touch-amoled-1.75"
 #elif CONFIG_HG_BOARD_AMOLED_175C
@@ -103,6 +105,37 @@ BoardConfig make() {
   b.buttons = {0, 14, -1, -1};
   b.talk_label = "BOOT";
   b.cancel_label = "B2";
+  return b;
+}
+#elif CONFIG_HG_BOARD_ESP_SPARKBOT
+// Hardware facts: techedger/esp_sparkbot dc3b483; see docs/hardware.md#esp-sparkbot.
+BoardConfig make() {
+  BoardConfig b{};
+  b.name = kBoardName;
+  b.lcd.enabled = true;
+  b.lcd.width = 240;
+  b.lcd.height = 240;
+  b.lcd.swap_xy = false;
+  b.lcd.mirror_x = false;
+  b.lcd.mosi = 47;
+  b.lcd.sclk = 21;
+  b.lcd.cs = 44;
+  b.lcd.dc = 43;
+  b.lcd.backlight = 46;
+  b.lcd.spi_mode = 2;
+  b.i2c = {4, 5, 400000};
+  b.codec.enabled = true;
+  b.codec.mclk = 45;
+  b.codec.bclk = 39;
+  b.codec.ws = 41;
+  b.codec.dout = 42;
+  b.codec.din = 40;
+  b.codec.mic = MicCodec::Es8311;
+  // Factory BSP says no PA control pin. GPIO46 belongs to the LCD backlight.
+  b.codec.pa = -1;
+  b.buttons = {0, -1, -1, -1};
+  b.talk_label = "BOOT";
+  b.cancel_label = "USB console";
   return b;
 }
 #elif CONFIG_HG_BOARD_AMOLED_175 || CONFIG_HG_BOARD_AMOLED_175C

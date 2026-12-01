@@ -28,6 +28,38 @@ Before flashing, check that a full-flash backup has the board's full flash size:
 
 Keep backups private. A factory image can hold the vendor's service credentials (the AIPI Lite's does), and an image read after setup holds your Wi-Fi password and the device's key. Save them in a folder only you can read, and don't commit, upload or share them.
 
+## ESP-SparkBot
+
+Board option `esp-sparkbot` targets the ESP-SparkBot with the ESP32-S3-N16R8 module (16 MB flash and 8 MB octal PSRAM). This port is experimental. Hold BOOT to talk. It has no CANCEL button in the current profile; use the USB Serial/JTAG console for setup and cancel commands. Capacitive touch, camera and IMU are not implemented.
+
+| Part | Connection |
+|---|---|
+| ST7789 LCD, 240×240 | SPI mode 2, MOSI 47, SCLK 21, CS 44, DC 43; inversion enabled; backlight 46 active high; reset not connected |
+| ES8311 microphone and speaker | I2C SDA 4, SCL 5 at 400 kHz; I2S MCLK 45, BCLK 39, WS 41, DOUT 42, DIN 40; no PA control GPIO |
+| BOOT / TALK | GPIO 0, active low |
+| USB console | USB Serial/JTAG; UART0 GPIO 43/44 are shared with the LCD |
+
+The 16 MB flash and octal PSRAM settings are in `boards/esp-sparkbot/sdkconfig.defaults`. Back up the full flash before first programming. With esptool, read the full 16 MB with `esptool --chip esp32s3 --port <port> --baud 460800 read-flash 0 0x1000000 sparkbot-original.bin`, and confirm the file is exactly 16,777,216 bytes. Use the `esp-sparkbot` build profile so the image advertises the correct flash size.
+
+From `firmware/esp32`, in an ESP-IDF shell with the version used by [CI](development.md#test-suites), build and flash with:
+
+```bash
+idf.py -B build/esp-sparkbot -D SDKCONFIG=build/esp-sparkbot/sdkconfig -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;boards/esp-sparkbot/sdkconfig.defaults' set-target esp32s3
+idf.py -B build/esp-sparkbot build
+python tools/check_size.py --app build/esp-sparkbot/hermes_gadget.bin --partitions build/esp-sparkbot/partition_table/partition-table.bin
+idf.py -B build/esp-sparkbot -p <port> flash monitor
+```
+
+First-flash checks:
+
+1. Confirm the module marking and flash identification match N16R8; the boot log must report 16 MB flash, 8 MB PSRAM and a successful PSRAM test.
+2. Confirm the setup page is upright, its colors are correct, and brightness, screen timeout and wake work.
+3. Run `status` and `diag` on the USB console. Check board `esp-sparkbot`, the ST7789 and ES8311 initialization, and that there is no panic or watchdog reset.
+4. Configure Wi-Fi and Hermes, pair the device, then hold and release BOOT to record. Check transcription and an audible reply; use the console to check cancellation.
+5. Record these observations and the remaining startup, recovery, OTA and endurance checks in a [physical report](hardware-validation.md#record-a-physical-test). The N16R8 profile remains experimental until that checklist is complete.
+
+Pin facts follow Espressif's [SparkBot BSP at `dc3b483`](https://github.com/techedger/esp_sparkbot/tree/dc3b4831772b88fc3ed0e4851c1c373ad004e807/example/factory_demo_v1/components); see `NOTICE` and `THIRD_PARTY_NOTICES.md` for attribution.
+
 ## ESP32-S3 breadboard
 
 Board option `esp32s3-breadboard`, for an ESP32-S3-DevKitC-1 N8R8 and the modules above.

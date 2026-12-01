@@ -10,6 +10,7 @@ Firmware builds and simulator tests check software behavior. A physical verifica
 
 | Model | Display and input | Audio | Power support | Verification |
 |---|---|---|---|---|
+| ESP-SparkBot ESP32-S3-N16R8 | ST7789 240×240; BOOT | ES8311 microphone and speaker | USB powered; no battery controls | Experimental; N16R8 physical verification pending. The historical N32R8 report below does not verify this profile |
 | M5Stack Cardputer ADV, K132-Adv / Stamp-S3A | ST7789 240x135; G0 and TCA8418 keyboard; local ASCII editor | ES8311 microphone and speaker, BCLK-derived clock | Calibrated battery voltage and screen timeout; mechanical power switch; no charge-state or percentage | Experimental; [port status](#cardputer-adv-port-status); full physical checklist pending |
 | ESP32-S3-DevKitC-1 N8R8 breadboard | Wired ST7789, TALK and CANCEL buttons | Wired I2S microphone; optional MAX98357A speaker | External power | CI build; physical report not recorded |
 | Waveshare ESP32-S3-LCD-1.54, SKUs 33866/33867, and Touch-LCD-1.54, SKUs 33868/33869 | ST7789 240×240; BOOT, PLUS and PWR (screen on/off, hold to power off); CST816 touch on the touch SKUs | ES7210 microphones and ES8311 speaker | Calibrated voltage, charging signal, battery latch and screen timeout; idle CPU at 80 MHz and light sleep while dozing on battery; USB bypasses shutdown | CI build; physical report not recorded |
@@ -53,6 +54,19 @@ A [partial LCD-1.54 physical report](#waveshare-lcd-154-partial-physical-report)
 CI builds and packages every profile: the PlatformIO profiles with PlatformIO, and the CrowPanel P4 with ESP-IDF 6.1.0 in a separate job. Releases include the CrowPanel P4 image from the next tagged release on; its bootloader sits at 0x2000, as the ESP32-P4 requires, so the merged image is still flashed at 0x0. The browser installer lists profiles included in the latest published release, so newly merged profiles may require a source build until the next release. Other chips, wiring, and unlisted hardware revisions are porting targets, not verified configurations.
 
 The `ws-p4-touch-lcd-7b` profile is built and release-packaged by the dedicated ESP-IDF 6.1.0 P4 job.
+
+## ESP-SparkBot N32R8 USB boot smoke test (historical)
+
+This report documents the earlier N32R8 identification and configuration. It is retained as historical evidence and does not verify the N16R8 profile.
+
+- **Board / revision:** ESP-SparkBot with ESP32-S3-N32R8; chip revision v0.2, 32 MB GigaDevice flash in DIO mode at 80 MHz and 8 MB AP Memory octal PSRAM at 80 MHz. PCB revision not established. Tested on Windows over USB on 2026-11-30.
+- **Firmware:** Hermes Gadget 0.6.0, local `esp-sparkbot` changes based on `2cc49a2`, built with ESP-IDF `v6.1.1-dirty`. App SHA-256: `ed69ac5d748839d15cc5774112edae24bc634ffed110964218d6ab42f6de523a`. App size 1,757,264 bytes in a 2,031,616-byte OTA slot; the 10% free-space check passes with 14% free.
+- **USB install:** the merged image was written at 0x0 on COM5 using esptool 5.7.0; `Hash of data verified`. The image initializes NVS and OTA data for the new partition layout. A USB reset starts the application.
+- **Boot / memory:** log reports `Hermes Gadget 0.6.0 on esp-sparkbot`, `SPI Flash Size : 32MB`, `Found 8MB PSRAM device` and `SPI SRAM memory test OK`; CPU runs at 240 MHz.
+- **Drivers:** log reports `st7789 240x240 ready` and `codecs: speaker ready, microphones ready (es8311 analog)`. I2C diagnostics list 0x18 and 0x68. Microphone and speaker tasks exist; this establishes initialization, not audible playback or microphone capture quality.
+- **Display:** the owner confirmed that the setup page is visible, with correct orientation and colors. Brightness steps, timeout and wake were not tested.
+- **Console / setup:** USB Serial/JTAG responds to `status`, `diag` and `perf`. Status reports board `esp-sparkbot`, firmware `0.6.0`, screen `setup`, no configured Wi-Fi and no pairing. The setup access point's DHCP server starts at 192.168.4.1. The diagnostic crash state is `none`; no panic or watchdog reset appeared in the 35-second reset capture.
+- **Not verified:** display brightness, timeout and wake; BOOT input; microphone signal and speaker playback; Wi-Fi setup completion; a real Hermes gateway, pairing, voice turns and persistence; network recovery, OTA, rollback and a two-hour session. Capacitive touch, camera, IMU and battery controls are not implemented. The port stays experimental.
 
 ## Waveshare P4 7B initial bring-up
 

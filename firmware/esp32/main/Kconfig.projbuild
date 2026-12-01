@@ -78,6 +78,9 @@ menu "Hermes Gadget"
 
         config HG_BOARD_ESP32S3_BREADBOARD
             bool "ESP32-S3 breadboard (ST7789 + INMP441 + MAX98357A)"
+        config HG_BOARD_ESP_SPARKBOT
+            bool "ESP-SparkBot N16R8 (experimental, ST7789 240x240, ES8311)"
+            depends on IDF_TARGET_ESP32S3
         config HG_BOARD_AMOLED_175
             bool "Waveshare ESP32-S3-Touch-AMOLED-1.75 (round AMOLED, touch, codecs)"
         config HG_BOARD_AMOLED_175C
