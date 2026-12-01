@@ -296,7 +296,10 @@ def test_a_message_from_another_chat_during_a_turn_is_spoken_after_it(gadget, ma
 
 
 def test_a_message_that_is_not_spoken_goes_to_the_overflow_target(gadget, make_sim, monkeypatch, tmp_path):
-    import tools.send_message_tool as smt
+    try:  # the module the adapter imports: the new name first, as it does
+        import gateway.outbound.send as smt
+    except ImportError:
+        import tools.send_message_tool as smt
     from hermes_gadget_plugin import adapter as adapter_module
 
     sent = []
