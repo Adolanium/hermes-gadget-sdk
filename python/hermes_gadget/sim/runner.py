@@ -47,8 +47,6 @@ BOARDS = {
     "sim-240x135": Board("sim-240x135", 240, 135),
     # Geometry/audio only; physical keyboard/editor have separate host C++ tests.
     "cardputer-adv": Board("cardputer-adv", 240, 135),
-    # ESP-SparkBot: 240x240 LCD and onboard ES8311; BOOT is its only button.
-    "esp-sparkbot": Board("esp-sparkbot", 240, 240, scroll_buttons=False),
     "sim-480x320": Board("sim-480x320", 480, 320),
     "sim-240x240-nospeaker": Board("sim-240x240-nospeaker", 240, 240, speaker=False),
     # A 1.54" 240x240 SPI LCD with codecs (e.g. Waveshare ESP32-S3-LCD-1.54): no scroll buttons.

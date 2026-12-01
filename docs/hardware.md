@@ -39,7 +39,7 @@ Board option `esp-sparkbot` targets the ESP-SparkBot with the ESP32-S3-N16R8 mod
 | BOOT / TALK | GPIO 0, active low |
 | USB console | USB Serial/JTAG; UART0 GPIO 43/44 are shared with the LCD |
 
-The 16 MB flash and octal PSRAM settings are in `boards/esp-sparkbot/sdkconfig.defaults`. Back up the full flash before first programming. With esptool, read the full 16 MB with `esptool --chip esp32s3 --port <port> --baud 460800 read-flash 0 0x1000000 sparkbot-original.bin`, and confirm the file is exactly 16,777,216 bytes. Use the `esp-sparkbot` build profile so the image advertises the correct flash size.
+The 16 MB flash and octal PSRAM settings are in `boards/esp-sparkbot/sdkconfig.defaults`. Back up the full flash before first programming. With esptool, read the full 16 MB with `esptool --chip esp32s3 --port <port> --baud 460800 read-flash 0 0x1000000 sparkbot-original.bin`, and confirm the file is exactly 16,777,216 bytes. Through PlatformIO esptool 4, use `pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32s3 --port <port> --baud 460800 read_flash 0 0x1000000 sparkbot-original.bin`. Use the `esp-sparkbot` build profile so the image advertises the correct flash size.
 
 From `firmware/esp32`, in an ESP-IDF shell with the version used by [CI](development.md#test-suites), build and flash with:
 
