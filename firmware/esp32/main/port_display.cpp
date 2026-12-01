@@ -222,10 +222,14 @@ bool SpiDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
   io_cfg.lcd_cmd_bits = qspi ? 32 : 8;
   io_cfg.flags.quad_mode = qspi;
   io_cfg.lcd_param_bits = 8;
+#if CONFIG_HG_BOARD_ESP_SPARKBOT
+  // SparkBot's ST7789 uses mode 2; keep other boards' config layout and code unchanged.
+  io_cfg.spi_mode = 2;
+#else
   // Espressif's SPD2010_PANEL_IO_QSPI_CONFIG uses SPI mode 3. The other panels
   // in this file use mode 0.
-  io_cfg.spi_mode = cfg.spi_mode >= 0 ? cfg.spi_mode :
-      (cfg.controller == LcdController::Spd2010 ? 3 : 0);
+  io_cfg.spi_mode = cfg.controller == LcdController::Spd2010 ? 3 : 0;
+#endif
   io_cfg.trans_queue_depth = 4;
   io_cfg.on_color_trans_done = &SpiDisplay::on_trans_done;
   io_cfg.user_ctx = this;

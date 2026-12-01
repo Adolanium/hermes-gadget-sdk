@@ -122,7 +122,6 @@ BoardConfig make() {
   b.lcd.cs = 44;
   b.lcd.dc = 43;
   b.lcd.backlight = 46;
-  b.lcd.spi_mode = 2;
   b.i2c = {4, 5, 400000};
   b.codec.enabled = true;
   b.codec.mclk = 45;
