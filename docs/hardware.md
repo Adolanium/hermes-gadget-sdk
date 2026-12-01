@@ -1878,7 +1878,14 @@ One consequence of three keys sharing one ADC pin: the core cannot see two of th
 
 The console must stay on USB Serial/JTAG: the UART0 TX pin is the panel's backlight (GPIO 21), so a UART console would fight the LEDC channel.
 
-**Build and flash** it with ESP-IDF 6.x (no PlatformIO env):
+**Build and flash** it with PlatformIO:
+
+```bash
+cd firmware/esp32
+pio run -e ai-passport -t upload
+```
+
+or with ESP-IDF 6.x directly:
 
 ```bash
 cd firmware/esp32
@@ -1898,9 +1905,11 @@ Then flash the merged image over the whole chip; the device reboots into Hermes 
 esptool.py --chip esp32c3 write_flash 0x0 build/ai-passport.bin
 ```
 
+A merged image at `0x0` also writes over the NVS partition, so the device comes back with a new identity, no Wi-Fi and no pairing; it is the right first install and the wrong way to update. `pio run -e ai-passport -t upload` and `idf.py flash` write the app partition only and keep the identity.
+
 ### First flash: what to check
 
-The pin map comes from FoloToy's own BSP (`components/bsp/include/bsp_pins.h` in [FoloToy/ai-passport](https://github.com/FoloToy/ai-passport), MIT). This profile has been built, but it has **not** run on a device yet, so the panel's inversion and orientation, the key windows and the codec's format are the vendor's values and still unchecked on hardware. On the first flash:
+The pin map comes from FoloToy's own BSP (`components/bsp/include/bsp_pins.h` in [FoloToy/ai-passport](https://github.com/FoloToy/ai-passport), MIT). One unit has run this port: the panel's inversion and orientation, the key windows, the codec's format and the CW2017 readings were confirmed there, and the [partial physical report](hardware-validation.md#folotoy-ai-passport-partial-physical-report) records what was and was not checked. On a first flash:
 
 1. **Boot log:** `st7789 240x320 ready`, the `parts:` line naming the display, the codec microphone and the CW2017, and no `the reserved 60-row band does not fit` error.
 2. **Screen:** the mascot in portrait, colours right (an inverted or washed-out picture means `b.lcd.invert` is wrong for this panel revision; a red/blue swap means the colour order differs).

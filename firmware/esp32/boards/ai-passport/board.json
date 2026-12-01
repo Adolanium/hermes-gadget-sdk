@@ -1,6 +1,6 @@
 {
   "title": "FoloToy AI Passport",
-  "summary": "A pocket passport with a 240x320 ST7789 panel, an ES8311 codec with speaker and microphone, a 500 mAh battery behind a CW2017 fuel gauge, and three keys (up, down, ok) on one ADC ladder. Experimental: builds, not run on a board.",
+  "summary": "A pocket passport with a 240x320 ST7789 panel, an ES8311 codec with speaker and microphone, a 500 mAh battery behind a CW2017 fuel gauge, and three keys (up, down, ok) on one ADC ladder. Experimental: runs on one unit; the full hardware checklist is not done.",
   "docs": "docs/hardware.md#folotoy-ai-passport",
   "ready_made": true
 }
