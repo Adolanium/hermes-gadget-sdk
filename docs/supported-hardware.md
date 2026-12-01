@@ -8,7 +8,6 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 
 | Board | Controls | Audio |
 |---|---|---|
-| [ESP-SparkBot ESP32-S3-N16R8](hardware.md#esp-sparkbot) | Hold BOOT to talk; USB console for other controls. Touch input is not implemented. Experimental | Onboard ES8311 microphone and speaker |
 | [M5Stack Cardputer ADV / Stamp-S3A](hardware.md#m5stack-cardputer-adv) | Hold G0 to talk; keyboard to type; Fn+Esc cancels; Fn+; / Fn+. scroll; Tab opens settings | Onboard ES8311 microphone and speaker. Experimental; ADV only |
 | [Waveshare ESP32-S3-LCD-1.54](hardware.md#waveshare-esp32-s3-lcd-154) | Hold BOOT to talk | Onboard microphones and speaker |
 | [Waveshare ESP32-S3-Touch-LCD-1.83](hardware.md#waveshare-esp32-s3-touch-lcd-183) | Hold the screen or BOOT to talk; PWR turns the screen off and on | Onboard microphones and speaker. Experimental |
@@ -32,6 +31,7 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 | [Espressif ESP32-S3-Korvo-2](hardware.md#esp32-s3-korvo-2) | Hold the screen to talk | Onboard microphones and speaker. Needs the LCD sub-board. Experimental |
 | [LCDWIKI ES3C28P](hardware.md#lcdwiki-es3c28p) | Hold the screen or BOOT to talk; swipe down to cancel | Onboard microphone; speaker output. Experimental |
 | [Espressif ESP32-S3-BOX-3](hardware.md#esp32-s3-box-3) | Hold the screen or BOOT to talk | Onboard microphones and speaker |
+| [ESP-SparkBot ESP32-S3-N16R8](hardware.md#esp-sparkbot) | Hold BOOT to talk; USB console for other controls. Touch input is not implemented. Experimental | Onboard ES8311 microphone and speaker |
 | [M5Stack CoreS3](hardware.md#m5stack-cores3) | Hold the screen to talk | Onboard microphones and speaker; battery management |
 | [M5Stack StickS3](hardware.md#m5stack-sticks3) | Hold KEY1 to talk; KEY2 cancels; face-down sleep | Onboard microphone and speaker; battery. Experimental |
 | [M5Stack StopWatch](hardware.md#m5stack-stopwatch) | Hold the blue key or the screen to talk; yellow cancels; red turns the screen off and on | Onboard microphone and speaker; battery. Experimental |
