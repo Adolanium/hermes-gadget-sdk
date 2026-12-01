@@ -96,7 +96,6 @@ struct LcdConfig {
   int gap_x = 0, gap_y = 0;
   int mosi = -1, sclk = -1, cs = -1, dc = -1, rst = -1, backlight = -1;
   int spi_mhz = 40;
-  int8_t spi_mode = -1;  // SpiDisplay's SPI mode; -1 picks the controller's (3 for the SPD2010, else 0)
   LcdBus bus{};
   RgbPanelConfig rgb{};
   DsiPanelConfig dsi{};  // used when bus.type == LcdBus::Type::Dsi
@@ -113,6 +112,9 @@ struct LcdConfig {
   // SPI data-in (the CYD wires its panel's SDO to GPIO 12); -1 when unused.
   // Last, so positional initializers written before it existed keep their meaning.
   int miso = -1;
+  // SpiDisplay's SPI mode; -1 picks the controller's (3 for the SPD2010, else 0).
+  // After miso for the same reason.
+  int8_t spi_mode = -1;
 };
 
 struct I2sMicConfig {
