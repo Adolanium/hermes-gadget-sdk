@@ -443,6 +443,11 @@ struct BoardConfig {
   int speaker_dac = -1;
   const char* talk_label = "TALK";
   const char* cancel_label = "CANCEL";
+  // How the TALK key records until the user says otherwise: "hold" (release sends)
+  // or "tap" (a second press sends). A board whose only Cancel gesture is a long
+  // press on TALK cannot use "hold" — every utterance longer than that press is
+  // cancelled — so it starts in "tap" instead.
+  const char* talk_mode_default = "hold";
 };
 
 // GPIO held high to power the panel's peripheral rail. Boards without one

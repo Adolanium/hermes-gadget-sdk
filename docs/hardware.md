@@ -1872,6 +1872,8 @@ Board option `ai-passport`, for the [FoloToy AI Passport](https://ai-passport.fo
 
 Without PSRAM the full 240×320 framebuffer (150 KB) does not fit, so the port holds a **band of 60 rows** (28 KB), reserved in an early constructor before the heap fragments (`port_display.cpp`), and flushes through a four-row bounce buffer. The UI draws each band once per 60-row window as it does on the CYD, which means this board shows no images either. The board also has no Cancel key: **holding ok for 800 ms is Cancel** (`AdcButtonConfig::cancel_long_press`, `port_buttons.cpp`), sent the way the touch boards send a swipe-down — CANCEL pressed and released while the key is still held, then the key, so the recording is dropped rather than sent.
 
+That gesture rules out hold-to-talk: a spoken sentence lasts longer than the 800 ms cancel press, so releasing the key would cancel the recording instead of sending it. The profile therefore sets `talk_mode_default = "tap"` (`board.cpp`), and the device starts in tap mode: **one tap records, a second tap sends, and holding ok still cancels**. Switching it to `talk_mode hold` over the console makes replies possible only for utterances shorter than 0.8 s.
+
 One consequence of three keys sharing one ADC pin: the core cannot see two of them at once, so the **Talk+Cancel chord that opens the settings menu never assembles**. Settings stay reachable over the USB console (`settings`), and Wi-Fi setup starts on its own when the device has no network.
 
 The console must stay on USB Serial/JTAG: the UART0 TX pin is the panel's backlight (GPIO 21), so a UART console would fight the LEDC channel.
@@ -1902,7 +1904,7 @@ The pin map comes from FoloToy's own BSP (`components/bsp/include/bsp_pins.h` in
 
 1. **Boot log:** `st7789 240x320 ready`, the `parts:` line naming the display, the codec microphone and the CW2017, and no `the reserved 60-row band does not fit` error.
 2. **Screen:** the mascot in portrait, colours right (an inverted or washed-out picture means `b.lcd.invert` is wrong for this panel revision; a red/blue swap means the colour order differs).
-3. **Keys:** up and down move the selection; pressing ok talks and holding it 800 ms cancels. A key that never fires is an ADC window off the vendor's millivolts — log `hg.buttons` at debug and compare.
+3. **Keys:** the selection moves with up and down. A tap on ok starts recording and a second tap sends it (the board starts in tap mode — see below); holding ok 800 ms cancels. A key that never fires is an ADC window off the vendor's millivolts — log `hg.buttons` at debug and compare.
 4. **Sound:** the reply is audible; silence means the ES8311's path or the amplifier, not the panel.
 5. **Microphone:** the level meter moves while talking. Flat means the ES8311's ADC settings need the vendor's `mic_gain_db`.
 6. **Battery:** the status bar shows a plausible percentage and the log shows `CW2017 reporting version 0x..`. Without a plausible SOC the port falls back to the voltage curve.

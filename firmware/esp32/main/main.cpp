@@ -681,6 +681,7 @@ extern "C" void app_main(void) {
   profile.talk_key = board.buttons.talk >= 0 || (ladder.enabled && ladder.has_role(hgp::ButtonRole::Talk));
   profile.talk_label = board.talk_label;
   profile.cancel_label = board.cancel_label;
+  profile.default_talk_mode = board.talk_mode_default;
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
   profile.has_cancel_button = keyboard;
   profile.has_scroll_buttons = keyboard;

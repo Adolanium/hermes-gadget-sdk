@@ -1904,6 +1904,10 @@ BoardConfig make() {
   // No cancel key on the board: holding ok is cancel.
   b.buttons_adc.cancel_long_press = 2;
   b.buttons_adc.cancel_long_press_ms = 800;
+  // That leaves hold-to-talk unusable — a sentence lasts longer than the 800 ms
+  // cancel press, so releasing would drop it. Tap starts the device in tap mode:
+  // one tap records, a second tap sends, and holding ok still cancels.
+  b.talk_mode_default = "tap";
   b.cw2017 = true;
   b.talk_label = "OK";
   b.cancel_label = "HOLD";

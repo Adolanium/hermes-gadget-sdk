@@ -78,17 +78,25 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
     gpio_set_level(static_cast<gpio_num_t>(cfg.pa), 0);
   }
   // Port 1 leaves port 0 to the speaker/mic paths on chips with two controllers.
-  // A single-controller chip (the ESP32-C3) refuses it, and port 0 takes over.
-  i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
-  chan.auto_clear = true;  // silence on underrun instead of repeating the last buffer
+  // A single-controller chip (the ESP32-C3) has no port 1 at all, so asking for it
+  // only logs `invalid I2S port id`; pick the port at build time there and keep the
+  // runtime fallback for the two-controller parts.
+#if SOC_I2S_NUM > 1
   int port = I2S_NUM_1;
+#else
+  int port = I2S_NUM_0;
+#endif
+  i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(port, I2S_ROLE_MASTER);
+  chan.auto_clear = true;  // silence on underrun instead of repeating the last buffer
   esp_err_t opened = i2s_new_channel(&chan, &tx_, &rx_);
+#if SOC_I2S_NUM > 1
   if (opened != ESP_OK) {
-    chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    chan.auto_clear = true;
     port = I2S_NUM_0;
+    chan = I2S_CHANNEL_DEFAULT_CONFIG(port, I2S_ROLE_MASTER);
+    chan.auto_clear = true;
     opened = i2s_new_channel(&chan, &tx_, &rx_);
   }
+#endif
   if (opened != ESP_OK) {
     ESP_LOGE(TAG, "no I2S controller took a duplex channel");
     return false;

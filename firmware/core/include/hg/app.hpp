@@ -59,6 +59,10 @@ struct DeviceProfile {
   // CANCEL is a back key, as a keyboard's ESC is to its users: in the settings it ends a check
   // running there, or leaves them, instead of stepping to the next item. Needs Up/Down to move.
   bool cancel_back = false;
+  // The talk_mode setting's default until the user changes it: "hold" or "tap".
+  // A board that can only cancel by holding TALK must default to "tap", or every
+  // recording longer than the cancel press is dropped on release.
+  std::string default_talk_mode = "hold";
   // The screen stands in for the buttons (hold to talk, tap to answer yes,
   // swipe to cancel); on-screen hints are worded for touch.
   bool touch_screen = false;
