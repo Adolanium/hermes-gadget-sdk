@@ -1803,7 +1803,11 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         try:
             try:  # Hermes main moved it on 2026-11-16 (NousResearch/hermes-agent@f8acc26)
                 from gateway.outbound.send import send_message_tool
-            except ImportError:  # releases before the move
+            except ModuleNotFoundError as exc:
+                # Releases before the move have no gateway.outbound; a module the new one
+                # imports that is missing is a real fault, so its error is kept.
+                if exc.name not in ("gateway", "gateway.outbound", "gateway.outbound.send"):
+                    raise
                 from tools.send_message_tool import send_message_tool
 
             raw = await asyncio.to_thread(send_message_tool, {
