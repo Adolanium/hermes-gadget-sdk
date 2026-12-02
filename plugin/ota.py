@@ -31,6 +31,8 @@ IMAGE_MAGIC = 0xE9            # esp_image_header_t.magic
 APP_DESC_MAGIC = 0xABCD5432   # esp_app_desc_t.magic_word, right after the image and segment headers
 APP_DESC_OFFSET = 32
 BOARD_TAG = b"HGBOARD="       # the firmware carries "HGBOARD=<board>" (firmware/esp32/main/board.cpp)
+HGIMG_MAGIC = b"HGIMG1\0\0"   # an image for a device that isn't an ESP32 (docs/protocol.md#update-images)
+HGIMG_HEADER = struct.Struct("<8s32s64sI")  # magic, version, board, payload length; the payload follows
 CHUNK_BYTES = 4096
 WINDOW_BYTES = 64 * 1024      # unacknowledged data in flight
 REPLY_TIMEOUT_S = 30.0
@@ -64,10 +66,50 @@ def _cstr(raw: bytes) -> str:
     return raw.split(b"\0", 1)[0].decode("utf-8", "replace")
 
 
+def _hgimg_text(raw: bytes, what: str) -> str:
+    """A text field of an HGIMG1 header: UTF-8, then a zero byte, and only zeros up to the field's end."""
+    text, end, rest = raw.partition(b"\0")
+    if not end:
+        raise UpdateError("not_an_image", f"the image's {what} is longer than {len(raw) - 1} bytes")
+    if any(rest):
+        raise UpdateError("not_an_image", f"the image's {what} field holds bytes after the {what}")
+    if not text:
+        raise UpdateError("not_an_image", f"the image names no {what}")
+    try:
+        return text.decode("utf-8")
+    except UnicodeDecodeError:
+        raise UpdateError("not_an_image", f"the image's {what} isn't UTF-8") from None
+
+
+def _inspect_hgimg(data: bytes) -> FirmwareImage:
+    if len(data) < HGIMG_HEADER.size:
+        raise UpdateError("not_an_image", f"the HGIMG1 header is cut short: {len(data)} of {HGIMG_HEADER.size} bytes")
+    _magic, version, board, length = HGIMG_HEADER.unpack_from(data)
+    if len(data) - HGIMG_HEADER.size != length:
+        raise UpdateError("not_an_image", f"the HGIMG1 header announces {length} bytes of payload, "
+                                          f"but {len(data) - HGIMG_HEADER.size} follow")
+    if not length:
+        raise UpdateError("not_an_image", "the image carries no payload")
+    return FirmwareImage(data=data, version=_hgimg_text(version, "version"), board=_hgimg_text(board, "board"),
+                         sha256=hashlib.sha256(data).hexdigest())
+
+
+def pack_image(payload: bytes, *, version: str, board: str) -> bytes:
+    """``payload`` as an HGIMG1 image for ``board``; refuses, as UpdateError, what ``inspect_image`` would."""
+    data = HGIMG_HEADER.pack(HGIMG_MAGIC, version.encode("utf-8", "surrogateescape"),
+                             board.encode("utf-8", "surrogateescape"), len(payload)) + bytes(payload)
+    inspect_image(data)  # a field too long is cut by the packing above, and refused here
+    return data
+
+
 def inspect_image(data: bytes) -> FirmwareImage:
-    """Check that ``data`` is a Hermes Gadget app image (``firmware.bin``) and read its version and board."""
+    """Check that ``data`` is a Hermes Gadget image and read its version and board: an ESP32 app image
+    (``firmware.bin``), or an HGIMG1 image for a device that isn't an ESP32."""
+    if data.startswith(HGIMG_MAGIC):
+        return _inspect_hgimg(data)
     if len(data) < APP_DESC_OFFSET + 256 or data[0] != IMAGE_MAGIC:
-        raise UpdateError("not_an_image", "not an ESP32 app image; use firmware.bin from the build")
+        raise UpdateError("not_an_image", "neither an ESP32 app image (firmware.bin from the build) "
+                                          "nor an HGIMG1 image")
     if struct.unpack_from("<I", data, APP_DESC_OFFSET)[0] != APP_DESC_MAGIC:
         raise UpdateError("not_an_image", "the image has no app description; use firmware.bin from the build")
     project = _cstr(data[80:112])

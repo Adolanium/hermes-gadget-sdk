@@ -195,3 +195,12 @@ For runnable Linux examples, see [Home Assistant and MQTT](home-automation.md). 
 ## A non-ESP32 device
 
 Anything that can run C++17 can host the core: a Raspberry Pi with a small display, a Zephyr board, a Linux handheld. Implement the six HAL interfaces and an event loop that calls `App::tick()`. The simulator's `firmware/sim/src/hgsim.cpp` is the smallest complete port. A complete one for a Linux handheld, with framebuffer, PipeWire audio, a keyboard and a camera, is the [M5Stack CardputerZero app](https://github.com/GottZ/hermes-gadget-cardputerzero), kept in its own repository ([supported hardware](supported-hardware.md#ports-in-other-repositories)). Devices that cannot run the core can speak [the protocol](protocol.md) directly.
+
+For updates over Hermes, give the core an `hg::Updater` (`firmware/core/include/hg/hal.hpp`). The device then advertises `caps.ota`, and `hermes gadget update` streams it an image, which the core authorizes and hands to the `Updater` unread. Package the update as an [HGIMG1 image](protocol.md#update-images), a 108-byte header with the version and the board in front of the payload:
+
+```bash
+hermes-gadget pack-update build/my-gadget --version 0.2.0 --board my-board --out my-gadget-0.2.0.bin
+hermes gadget update "Desk" my-gadget-0.2.0.bin
+```
+
+`--board` is the name the device sends in its `hello`; the plugin refuses the image for a device that reports another board. The `Updater` gets the whole file, header included, so `capacity()` must hold the header too. Have it check the magic and the board before it installs the payload, as the ESP32 port checks its own images, and keep the running version until the new one reaches Hermes (`pending_verify()` and `confirm()`).

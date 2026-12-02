@@ -1,4 +1,5 @@
-"""A stand-in for firmware.bin: the headers and tags the update path reads, then filler."""
+"""Stand-ins for update images: firmware.bin (the headers and tags the update path reads, then filler),
+and an HGIMG1 image laid out byte by byte as docs/protocol.md describes it."""
 
 from __future__ import annotations
 
@@ -19,3 +20,16 @@ def fake_image(*, board: str | None = "sim-320x240", version: str = "0.2.0", pro
         tag = b"HGBOARD=" + board.encode() + b"\0"   # firmware/esp32/main/board.cpp
         data[4096:4096 + len(tag)] = tag
     return bytes(data)
+
+
+def fake_hgimg(*, board: bytes = b"sim-320x240", version: bytes = b"0.2.0", payload: bytes | None = None,
+               magic: bytes = b"HGIMG1\0\0", length: int | None = None) -> bytes:
+    """An HGIMG1 image; ``board`` and ``version`` are the raw field contents, zero-padded here."""
+    payload = random.Random(2).randbytes(40_000) if payload is None else payload
+    version, board = version[:32], board[:64]       # a field no zero byte ends fills its 32 or 64 bytes
+    head = bytearray(108)
+    head[0:8] = magic                                # "HGIMG1" and two zero bytes
+    head[8:8 + len(version)] = version               # bytes 8 to 40: the version
+    head[40:40 + len(board)] = board                 # bytes 40 to 104: the board
+    head[104:108] = (len(payload) if length is None else length).to_bytes(4, "little")
+    return bytes(head) + payload
