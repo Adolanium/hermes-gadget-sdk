@@ -13,6 +13,7 @@ const Entry kSpanish[] = {
     {Msg::Settings, "Ajustes"},
     {Msg::SettingsHintTouch, "Toca cambia, desliza mueve"},
     {Msg::SettingsHintButtons, "{0}: cambia | {1}: pasa"},
+    {Msg::SettingsHintBack, "{0}: cambia | {1}: sale"},
     {Msg::SpeakerVolume, "Volumen"},
     {Msg::ChangesSaved, "Los cambios se guardan."},
     {Msg::NoSpeakerDriver, "No hay controlador de bocina activo."},
