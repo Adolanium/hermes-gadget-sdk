@@ -883,9 +883,16 @@ class Buttons {
   adc_channel_t ladder_channel_ = ADC_CHANNEL_0;
   int key_ = -1;
   int pending_ = -1;
-  // When the reading last started sitting in `pending_` (which is `key_` once
-  // the change is confirmed): every timing below is measured off this.
+  // When the reading last started sitting in `pending_`: the debounce clock, and
+  // nothing else — a bounce that leaves and returns restarts it.
   int64_t pending_since_us_ = 0;
+  // When `key_` was confirmed: the hold and cancel clocks, which a reading that
+  // leaves and returns to the same key must not restart.
+  int64_t key_since_us_ = 0;
+  // The key is down but its press has not been reported yet: it is the
+  // cancel-long-press key and a tap-mode recording is open, so holding it must
+  // cancel instead of sending. Reported on release, or replaced by Cancel.
+  bool deferred_press_ = false;
   bool cancelled_ = false;  // a long press turned the key into Cancel
 };
 

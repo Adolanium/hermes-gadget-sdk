@@ -127,37 +127,63 @@ void Buttons::poll_ladder(hg::App& app) {
   const int window = ladder_window(mv);
   const int64_t now = esp_timer_get_time();
 
-  if (window != key_) {
-    if (window != pending_) {
-      pending_ = window;
-      pending_since_us_ = now;
-    }
-    const int64_t needed_us = key_ < 0 ? kLadderConfirmUs : kLadderHoldUs;
-    if (now - pending_since_us_ < needed_us) return;
-    // The reading held long enough: the key changes.
-    if (key_ >= 0) {
-      // A long press already replaced the key with a CANCEL that was pressed and
-      // released then; nothing is left to lift.
-      if (!cancelled_) app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
-      cancelled_ = false;
-    }
-    key_ = window;
+  if (window == key_) {
+    // Back on the confirmed key. A reading that left and returned here is no
+    // longer a candidate: it has to hold again before it can replace the key, so
+    // two separate bounces cannot add up to one release. The hold clocks below
+    // stay on `key_since_us_`, which only a confirmed change moves.
+    pending_ = key_;
     pending_since_us_ = now;
-    if (key_ >= 0) app.on_button(role_to_button(ladder_cfg_.windows[key_].role), true);
+    if (key_ < 0 || cancelled_) return;
+    if (static_cast<int>(ladder_cfg_.cancel_long_press) != key_) return;
+    if (now - key_since_us_ < static_cast<int64_t>(ladder_cfg_.cancel_long_press_ms) * 1000) return;
+    // A board with no Cancel key holds its OK key instead: a whole CANCEL tap
+    // aborts the recording, in the order the touch board uses (CANCEL pressed and
+    // released while the key is still held, then the key). Letting go of the key
+    // first would send the recording instead of dropping it.
+    const bool press_reported = !deferred_press_;
+    deferred_press_ = false;
+    app.on_button(hg::Button::Cancel, true);
+    app.on_button(hg::Button::Cancel, false);
+    if (press_reported) app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
+    cancelled_ = true;
     return;
   }
 
-  if (key_ < 0 || cancelled_) return;
-  if (static_cast<int>(ladder_cfg_.cancel_long_press) != key_) return;
-  if (now - pending_since_us_ < static_cast<int64_t>(ladder_cfg_.cancel_long_press_ms) * 1000) return;
-  // A board with no Cancel key holds its OK key instead: a whole CANCEL tap
-  // aborts the recording, in the order the touch board uses (CANCEL pressed and
-  // released while the key is still held, then the key). Letting go of the key
-  // first would send the recording instead of dropping it.
-  app.on_button(hg::Button::Cancel, true);
-  app.on_button(hg::Button::Cancel, false);
-  app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
-  cancelled_ = true;
+  // A different window: it must hold before it is believed.
+  if (window != pending_) {
+    pending_ = window;
+    pending_since_us_ = now;
+  }
+  const int64_t needed_us = key_ < 0 ? kLadderConfirmUs : kLadderHoldUs;
+  if (now - pending_since_us_ < needed_us) return;
+  // The reading held long enough: the key changes.
+  if (key_ >= 0) {
+    // A tap-mode recording is still open and this key's press was withheld: the
+    // release is what sends it, so report the press first.
+    if (deferred_press_) {
+      deferred_press_ = false;
+      app.on_button(role_to_button(ladder_cfg_.windows[key_].role), true);
+    }
+    // A long press already replaced the key with a CANCEL that was pressed and
+    // released then; nothing is left to lift.
+    if (!cancelled_) app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
+    cancelled_ = false;
+  }
+  key_ = window;
+  key_since_us_ = now;
+  pending_ = window;
+  pending_since_us_ = now;
+  if (key_ >= 0) {
+    const bool ok_key = static_cast<int>(ladder_cfg_.cancel_long_press) == key_;
+    if (ok_key && app.recording_hands_free()) {
+      // Holding this key cancels, and a press now would send the recording the
+      // hold means to discard: wait for the release or the hold to decide.
+      deferred_press_ = true;
+    } else {
+      app.on_button(role_to_button(ladder_cfg_.windows[key_].role), true);
+    }
+  }
 }
 
 }  // namespace hgp

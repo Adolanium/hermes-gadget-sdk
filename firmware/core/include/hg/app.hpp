@@ -310,6 +310,10 @@ class App {
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
   // reply has finished playing. The port keeps Wi-Fi at full power until it ends.
   bool in_turn() const { return mode_ != Mode::Idle; }
+  // A tap-mode recording is open, so the next TALK press sends it. A board whose
+  // only OK key doubles as CANCEL asks this before reporting a press: reporting it
+  // at once would send the recording that holding the key is meant to discard.
+  bool recording_hands_free() const { return mode_ == Mode::Listening && hands_free_; }
   // The last time Hermes sent a frame other than its heartbeat ping (0: none yet). The
   // port lets Wi-Fi sleep deeper only after a quiet while (wifi_power.hpp).
   uint32_t traffic_at() const { return traffic_at_; }
