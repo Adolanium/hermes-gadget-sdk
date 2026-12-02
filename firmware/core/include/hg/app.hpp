@@ -52,6 +52,9 @@ struct DeviceProfile {
   bool has_scroll_buttons = false;
   std::string talk_label = "TALK";
   std::string cancel_label = "CANCEL";
+  // CANCEL is a back key, as a keyboard's ESC is to its users: in the settings it ends a check
+  // running there, or leaves them, instead of stepping to the next item. Needs Up/Down to move.
+  bool cancel_back = false;
   // The screen stands in for the buttons (hold to talk, tap to answer yes,
   // swipe to cancel); on-screen hints are worded for touch.
   bool touch_screen = false;
