@@ -1159,8 +1159,17 @@ int App::profile_row_hit(int x, int y) const { return ui_ ? ui_->profile_row_hit
 void App::profile_tap(int x, int y) { profile_choose(profile_row_hit(x, y)); }
 
 void App::profile_choose(int cell) {
-  if (cell >= 0 && cell == model_.settings_row) open_settings();  // the gear: the grid closes under Settings
-  else if (cell >= 0) select_agent_profile(static_cast<size_t>(cell));
+  if (cell >= 0 && cell == model_.settings_row) {
+    open_settings();  // the gear: the grid closes under Settings
+  } else if (cell >= 0 && static_cast<size_t>(cell) < agent_profiles_.size() &&
+             agent_profiles_[static_cast<size_t>(cell)].id == agent_profile_) {
+    // The current profile asks Hermes for nothing, so it closes the grid also when a switch is not
+    // possible now (a turn began under the open grid).
+    if (profile_picker_open()) dismiss_overlay();
+    update_model();
+  } else if (cell >= 0) {
+    select_agent_profile(static_cast<size_t>(cell));
+  }
 }
 
 // As the settings list does, the highlight goes round from the last cell to the first, and back.

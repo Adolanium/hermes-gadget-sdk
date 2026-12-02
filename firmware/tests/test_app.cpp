@@ -11263,6 +11263,24 @@ TEST("profiles (keys): TALK picks the highlighted profile and goes back to Ready
   CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Ops"));
 }
 
+TEST("profiles (keys): when a turn begins under the open grid, TALK on the current profile still closes it") {
+  Rig r(scroll_profile());
+  r.bring_online_with_profiles();  // Hermes and Ops, on Hermes
+  CHECK(r.app.open_profile_picker());
+  r.server(R"({"type":"turn.start","turn":"t"})");
+  CHECK(r.app.profile_picker_open());  // the grid stays up; no switch is possible during the turn
+  press(r, hg::Button::Down);
+  press(r, hg::Button::Talk);  // Ops: refused, nothing is asked for
+  CHECK(r.fake.last("profile.select") == nullptr);
+  CHECK(r.app.profile_picker_open());
+  press(r, hg::Button::Up);
+  press(r, hg::Button::Talk);  // the current profile: the way out, also without a CANCEL key
+  CHECK(!r.app.profile_picker_open());
+  CHECK(r.app.screen() != hg::Screen::Profiles);
+  CHECK(r.fake.last("profile.select") == nullptr);
+  CHECK(!r.fake.mic_on);
+}
+
 TEST("profiles (keys): a quick TALK after a pick is a press of its own, not a double press that undoes it") {
   Rig r(scroll_profile());
   r.bring_online_with_profiles();
