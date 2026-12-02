@@ -280,7 +280,8 @@ std::string filled(Lang lang, Msg m) {
   const std::string talk = "BOOT", cancel = hg::i18n::control_name(lang, "Swipe down");
   std::string a = "", b = "";
   switch (m) {
-    case Msg::SettingsHintButtons: a = talk, b = "CANCEL"; break;  // only on boards with buttons
+    case Msg::SettingsHintButtons:
+    case Msg::SettingsHintBack: a = talk, b = "CANCEL"; break;  // only on boards with buttons
     case Msg::ButtonYes: a = talk; break;
     case Msg::ButtonNo: a = "CANCEL"; break;  // a No button needs a CANCEL button
     case Msg::ButtonToClose:
@@ -310,7 +311,7 @@ std::string filled(Lang lang, Msg m) {
 // Messages the UI draws on a single line, cutting them with "..".
 constexpr Msg kLines[] = {
     // bottom-bar hints
-    Msg::SettingsHintTouch, Msg::SettingsHintButtons, Msg::SwipeDownToClose, Msg::ButtonToClose,
+    Msg::SettingsHintTouch, Msg::SettingsHintButtons, Msg::SettingsHintBack, Msg::SwipeDownToClose, Msg::ButtonToClose,
     Msg::SwipeDownToCancel, Msg::ButtonToCancel, Msg::KeepPowerOn, Msg::SeeDocs, Msg::ConfigureWifiSerial,
     Msg::RetryIn, Msg::Attempt, Msg::WaitingForApproval, Msg::ButtonToDiscard, Msg::HermesWaiting,
     Msg::ButtonToStop, Msg::HoldToReply, Msg::ButtonToReply, Msg::TapScreenToTalk, Msg::HoldScreenToTalk,

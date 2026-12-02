@@ -422,6 +422,31 @@ def cmd_face(args) -> int:
     return 0
 
 
+# -- pack-update ----------------------------------------------------------------------------
+
+def cmd_pack_update(args) -> int:
+    from hermes_gadget_plugin.ota import UpdateError, pack_image
+
+    try:
+        payload = Path(args.payload).read_bytes()
+    except OSError as exc:
+        print(f"Can't read {args.payload}: {exc}", file=sys.stderr)
+        return 1
+    try:
+        image = pack_image(payload, version=args.version, board=args.board)
+    except UpdateError as exc:
+        print(f"Can't pack {args.payload}: {exc.message}", file=sys.stderr)
+        return 1
+    try:
+        Path(args.out).write_bytes(image)
+    except OSError as exc:
+        print(f"Can't write {args.out}: {exc}", file=sys.stderr)
+        return 1
+    print(f"{args.out}: {args.version} for {args.board}, {len(payload)} bytes of payload. "
+          "Install it with: hermes gadget update <device> " + args.out)
+    return 0
+
+
 # -- entry point ----------------------------------------------------------------------------------------
 
 def build_parser() -> argparse.ArgumentParser:
@@ -543,6 +568,13 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--think-dot", type=float, nargs=2, default=(0.82, 0.11),
                    metavar=("X", "Y"), help="Where the thinking dots go")
     f.set_defaults(func=cmd_face)
+
+    u = sub.add_parser("pack-update", help="Make an update image for a device that isn't an ESP32 (HGIMG1)")
+    u.add_argument("payload", help="What the device's port installs, such as its program")
+    u.add_argument("--version", required=True, help="The version the device reports once it runs the payload")
+    u.add_argument("--board", required=True, help="The board name the device sends in its hello")
+    u.add_argument("--out", required=True, help="The image to write, for hermes gadget update")
+    u.set_defaults(func=cmd_pack_update)
 
     return p
 

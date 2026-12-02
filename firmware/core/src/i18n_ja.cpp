@@ -18,6 +18,7 @@ const Entry kJapanese[] = {
     {Msg::Settings, "設定"},
     {Msg::SettingsHintTouch, "タップで変更、なぞって移動"},
     {Msg::SettingsHintButtons, "{0}: 変更 | {1}: 次へ"},
+    {Msg::SettingsHintBack, "{0}: 変更 | {1}: 戻る"},
     {Msg::SpeakerVolume, "音量"},
     {Msg::ChangesSaved, "変更は自動で保存されます。"},
     {Msg::NoSpeakerDriver, "有効なスピーカードライバーがありません。"},

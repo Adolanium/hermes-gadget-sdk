@@ -1013,7 +1013,7 @@ class DeviceSession:
             self._pending.pop(diag_id, None)
 
     async def update_firmware(self, image, progress=None) -> str:
-        """Install a firmware image (``firmware.bin`` bytes or an ``ota.FirmwareImage``).
+        """Install a firmware image (the bytes of ``firmware.bin`` or an HGIMG1 image, or an ``ota.FirmwareImage``).
 
         Returns the version the device installed; it then restarts and reconnects.
         Raises ``ota.UpdateError`` when the image doesn't suit the device or the device refuses it.

@@ -8,7 +8,7 @@ import types
 
 import pytest
 
-from fakes.fake_firmware import fake_image
+from fakes.fake_firmware import fake_hgimg, fake_image
 from hermes_gadget_plugin import ota, protocol
 
 KEY = bytes(range(32))
@@ -40,6 +40,49 @@ def test_other_files_are_refused(data, code):
     assert err.value.code == code
 
 
+def test_an_hgimg1_image_says_what_it_is():
+    payload = b"\x7fELF" + bytes(range(256)) * 100
+    data = fake_hgimg(board="Ünterbrett-1".encode(), version=b"1.2.3-dev", payload=payload)
+    image = ota.inspect_image(data)
+    assert (image.version, image.board) == ("1.2.3-dev", "Ünterbrett-1")
+    assert image.data == data and image.size == 108 + len(payload)  # the device gets the header too
+    assert image.sha256 == hashlib.sha256(data).hexdigest()
+    # Fields that fill their space but for the zero byte that ends them.
+    longest = ota.inspect_image(fake_hgimg(board=b"b" * 63, version=b"v" * 31))
+    assert (longest.version, longest.board) == ("v" * 31, "b" * 63)
+
+
+def test_pack_image_writes_the_documented_bytes():
+    payload = b"payload"
+    assert ota.pack_image(payload, version="1.2.3-dev", board="my-board") == fake_hgimg(
+        board=b"my-board", version=b"1.2.3-dev", payload=payload)
+    with pytest.raises(ota.UpdateError) as err:
+        ota.pack_image(payload, version="0.2.0", board="b" * 64)
+    assert err.value.message == "the image's board is longer than 63 bytes"
+
+
+@pytest.mark.parametrize("data, message", [
+    (fake_hgimg()[:107], "the HGIMG1 header is cut short: 107 of 108 bytes"),
+    (fake_hgimg(payload=b"abc", length=4), "the HGIMG1 header announces 4 bytes of payload, but 3 follow"),
+    (fake_hgimg(payload=b"abc", length=2), "the HGIMG1 header announces 2 bytes of payload, but 3 follow"),
+    (fake_hgimg(payload=b""), "the image carries no payload"),
+    (fake_hgimg(version=b""), "the image names no version"),
+    (fake_hgimg(board=b""), "the image names no board"),
+    (fake_hgimg(version=b"v" * 32), "the image's version is longer than 31 bytes"),
+    (fake_hgimg(board=b"b" * 64), "the image's board is longer than 63 bytes"),
+    (fake_hgimg(board=b"brett-\xfc"), "the image's board isn't UTF-8"),
+    (fake_hgimg(version=b"0.2.0\0rc1"), "the image's version field holds bytes after the version"),
+    (fake_hgimg(magic=b"HGIMG2\0\0"), "neither an ESP32 app image (firmware.bin from the build) nor an HGIMG1 image"),
+    (fake_hgimg(magic=b"HGIMG1\0\1"), "neither an ESP32 app image (firmware.bin from the build) nor an HGIMG1 image"),
+    (b"", "neither an ESP32 app image (firmware.bin from the build) nor an HGIMG1 image"),
+], ids=["short-header", "cut-short", "trailing-bytes", "no-payload", "no-version", "no-board", "version-too-long",
+        "board-too-long", "board-not-utf8", "bytes-after-the-version", "unknown-version", "unknown-magic", "empty"])
+def test_hgimg1_images_that_break_the_format_are_refused(data, message):
+    with pytest.raises(ota.UpdateError) as err:
+        ota.inspect_image(data)
+    assert (err.value.code, err.value.message) == ("not_an_image", message)
+
+
 def _session(**caps):
     return types.SimpleNamespace(name="Desk", board="sim-320x240", caps=caps)
 
@@ -55,6 +98,20 @@ def test_the_image_must_suit_the_device():
         with pytest.raises(ota.UpdateError) as err:
             ota.check_for(image, session)
         assert err.value.code == code
+
+
+def test_an_hgimg1_image_must_suit_the_device_too():
+    image = ota.inspect_image(fake_hgimg(board=b"sim-320x240", payload=bytes(1000)))
+    ota.check_for(image, _session(ota={"max_size": 1108}))  # the slot holds the header as well
+    for session, code, message in [
+        (_session(), "unsupported", "Desk runs firmware without over-the-air updates; flash this image over USB once"),
+        (_session(ota={"max_size": 1107}), "too_large", "the image is 1108 bytes; Desk's update slot holds 1107"),
+        (types.SimpleNamespace(name="Desk", board="esp32s3-breadboard", caps={"ota": {}}), "wrong_board",
+         "the image is built for sim-320x240, but Desk is esp32s3-breadboard"),
+    ]:
+        with pytest.raises(ota.UpdateError) as err:
+            ota.check_for(image, session)
+        assert (err.value.code, err.value.message) == (code, message)
 
 
 class FakeDevice:
@@ -117,6 +174,15 @@ def test_an_update_streams_within_the_window_and_reports_progress():
     assert device.max_in_flight <= ota.WINDOW_BYTES
     assert seen[-1] == image.size and seen == sorted(seen)
     assert device._ota_inbox is None  # the next update may start
+
+
+def test_an_hgimg1_image_streams_whole_with_its_version():
+    image = ota.inspect_image(fake_hgimg(version=b"0.3.0-linux", payload=bytes(range(256)) * 400))
+    device, seen = FakeDevice(), []
+    version = asyncio.run(ota.send_update(device, image, KEY, progress=lambda sent, total: seen.append(sent)))
+    assert version == "0.3.0-linux" and device.offer["version"] == "0.3.0-linux"
+    assert device.offer["size"] == 108 + 102_400 and bytes(device.received) == image.data  # header and payload
+    assert seen[-1] == image.size and device.max_in_flight <= ota.WINDOW_BYTES
 
 
 def test_device_refusals_surface_with_their_reason():
@@ -200,3 +266,33 @@ def test_hermes_gadget_update_refuses_another_boards_image(cli_store):
         cli._cmd_update(types.SimpleNamespace(latest=False, force=False, device="Desk", image=str(firmware), no_wait=True, timeout=1))
     assert "is built for sim-320x240, but Desk is esp32s3-breadboard" in str(stop.value)
     assert ota.UpdateQueue(store.path.parent).pending() == []
+
+
+def test_hermes_gadget_update_stages_an_hgimg1_image_for_its_board_only(cli_store, capsys):
+    from hermes_gadget_plugin import cli
+
+    store, _firmware = cli_store
+    store.enroll(DEVICE_ID, KEY, name="Desk", board="linux-handheld")
+    queue = ota.UpdateQueue(store.path.parent)
+    image = store.path.parent / "update.bin"
+
+    def update(data: bytes) -> None:
+        image.write_bytes(data)
+        cli._cmd_update(types.SimpleNamespace(latest=False, force=False, device="Desk", image=str(image),
+                                              no_wait=True, timeout=1))
+
+    for data, refusal in [
+        (fake_hgimg(board=b"other-handheld"), "is built for other-handheld, but Desk is linux-handheld"),
+        (fake_hgimg(board=b"linux-handheld")[:-1], "can't be installed: the HGIMG1 header announces 40000 bytes "
+                                                   "of payload, but 39999 follow"),
+    ]:
+        with pytest.raises(SystemExit) as stop:
+            update(data)
+        assert refusal in str(stop.value)
+        assert queue.pending() == []
+
+    data = fake_hgimg(board=b"linux-handheld", version=b"0.3.0")
+    update(data)
+    assert "Staged firmware 0.3.0 (39 KB) for Desk" in capsys.readouterr().out
+    staged, meta = queue.load(DEVICE_ID)
+    assert staged == data and (meta["version"], meta["board"], meta["size"]) == ("0.3.0", "linux-handheld", len(data))

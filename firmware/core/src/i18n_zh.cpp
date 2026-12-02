@@ -18,6 +18,7 @@ const Entry kChinese[] = {
     {Msg::Settings, "设置"},
     {Msg::SettingsHintTouch, "轻点: 更改 | 拖动: 滚动"},
     {Msg::SettingsHintButtons, "{0}: 更改 | {1}: 下一项"},
+    {Msg::SettingsHintBack, "{0}: 更改 | {1}: 返回"},
     {Msg::SpeakerVolume, "音量"},
     {Msg::ChangesSaved, "更改会自动保存。"},
     {Msg::NoSpeakerDriver, "未启用扬声器驱动。"},

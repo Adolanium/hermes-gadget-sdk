@@ -14,6 +14,7 @@ const Entry kGerman[] = {
     {Msg::Settings, "Optionen"},
     {Msg::SettingsHintTouch, "Tippen wählt, Ziehen rollt"},
     {Msg::SettingsHintButtons, "{0} ändert | {1} weiter"},
+    {Msg::SettingsHintBack, "{0} ändert | {1} zurück"},
     {Msg::SpeakerVolume, "Lautstärke"},
     {Msg::ChangesSaved, "Änderungen werden gespeichert."},
     {Msg::NoSpeakerDriver, "Kein Lautsprechertreiber aktiv."},
