@@ -488,6 +488,25 @@ mac = HMAC-SHA256(key, "hermes-gadget/v1|ota|" + device_id + "|" + nonce + "|" +
 - An update that gets no data for 30 s is abandoned (`timeout`), and so is one whose connection drops.
 - The new firmware boots on probation. If it doesn't reach a server (`welcome`) within 5 minutes, or crashes first, the device goes back to the previous firmware.
 
+#### Update images
+
+The device receives the image file whole. The core checks only its size and SHA-256; whether it is firmware the device can run is for the port's `hg::Updater` to decide (`firmware/core/include/hg/hal.hpp`). `hermes gadget update` takes two kinds of image and refuses any other file before offering it:
+
+- **ESP32 app images**, the build's `firmware.bin`: it starts with an `esp_image_header_t` (`0xE9`) and an `esp_app_desc_t` whose project name is `hermes_gadget` and which holds the version, and it carries an `HGBOARD=<board>` tag that names the board.
+- **HGIMG1 images**, for a device that hosts the core on something other than an ESP32, such as Linux: a 108-byte header, then the payload that the device's port installs.
+
+  | Offset | Size | Field |
+  |--------|------|-------|
+  | 0      | 8    | magic: `HGIMG1` and two zero bytes (`48 47 49 4D 47 31 00 00`) |
+  | 8      | 32   | version: UTF-8, at most 31 bytes, zero bytes to the end of the field |
+  | 40     | 64   | board: the `board` the device sends in `hello`, UTF-8, at most 63 bytes, zero bytes to the end of the field |
+  | 104    | u32 LE | payload length in bytes |
+  | 108    | ...  | payload |
+
+  The plugin refuses an HGIMG1 image whose file is not exactly 108 bytes plus the payload length, whose payload is empty, or whose version or board is empty, isn't UTF-8, has no zero byte after it in its field, or is followed by anything but zero bytes. `hermes-gadget pack-update` writes one.
+
+For both kinds, the plugin refuses an image that names another board than the device's, and one larger than `caps.ota.max_size`. The size, the SHA-256 and `max_size` count the whole file, an HGIMG1 header included, and `ota.offer` carries the image's version. The ESP32 port also refuses, while the image streams in, anything but an ESP32 app image of this firmware and an image whose `HGBOARD=` tag names another board; a port that takes HGIMG1 images reads the header the same way, refuses another board's image, and installs only the payload.
+
 ### Diagnostics
 
 | Message | Direction |
