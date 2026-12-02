@@ -151,10 +151,11 @@ Boards like the ESP32-S3-BOX family and the ESP32-S3-Touch-AMOLED-1.75 route aud
 `App::on_button(Button, pressed)` takes four logical buttons: `Talk`, `Cancel`, `Up`, `Down`. Map any physical input onto them:
 
 - **Touch screen:** `hg::TouchGestures` (`firmware/core/include/hg/touch.hpp`) turns raw touch samples into the buttons: hold anywhere is `Talk`, a quick tap answers "yes", a swipe down is `Cancel`, and a sideways swipe opens the profile grid. On a [choice](protocol.md#choices) a tap picks the answer under it, and a list longer than the screen scrolls with the finger. Feed it from the touch driver and set `DeviceProfile::touch_screen` so the hints say "Hold the screen to talk". `port_touch.cpp` does this for a CST9217. A touch controller wired to its own I2C pins sets `BoardConfig::touch.bus`; the firmware then opens that bus on the second I2C controller, as the Spotpear muma and 1.28-BOX do. Set `touch.ppi` to the glass's pixels per inch (resolution over the nominal diagonal, or the diameter of a round panel) so tap targets such as the profile grid cells come out about 7 mm tall; without it the UI assumes 200.
+- **A keyboard:** ESC → `Cancel`, the arrow keys → `Up` / `Down`, Enter → `Talk`. Its users read ESC as "back": set `DeviceProfile::cancel_back`, and `Cancel` in the settings ends a running check or leaves the menu instead of stepping to the next item (the hint bar says "ESC: back").
 - **Rotary encoder:** detents → `Up` / `Down`; push → `Talk`.
 - **A single button:** `Talk` only. Long-press handling for `Cancel` belongs in the port.
 
-Set `DeviceProfile::has_cancel_button`, `has_scroll_buttons` and the labels so the hint bar and the `hello` capabilities match the hardware. A board with `has_scroll_buttons` and no touchscreen works the profile grid with UP, DOWN and TALK, so with colour faces it also sets aside the grid's [thumbnails](protocol.md#profile-thumbnails) from `colour_face_alloc`, as a touchscreen does.
+Set `DeviceProfile::has_cancel_button`, `has_scroll_buttons` and the labels so the hint bar and the `hello` capabilities match the hardware. Where a long press of the CANCEL key belongs to something else, such as a Linux launcher that ends the app while ESC is held, set `DeviceProfile::cancel_hold = false`: holding CANCEL then starts no new session (and leaves no interpreter mode), and the port offers `new-session` another way, for example a key chord that runs the console command. A board with `has_scroll_buttons` and no touchscreen works the profile grid with UP, DOWN and TALK, so with colour faces it also sets aside the grid's [thumbnails](protocol.md#profile-thumbnails) from `colour_face_alloc`, as a touchscreen does.
 
 ## Sensors
 
@@ -193,4 +194,13 @@ For runnable Linux examples, see [Home Assistant and MQTT](home-automation.md). 
 
 ## A non-ESP32 device
 
-Anything that can run C++17 can host the core: a Raspberry Pi with a small display, a Zephyr board, a Linux handheld. Implement the six HAL interfaces and an event loop that calls `App::tick()`. The simulator's `firmware/sim/src/hgsim.cpp` is the smallest complete port. Devices that cannot run the core can speak [the protocol](protocol.md) directly.
+Anything that can run C++17 can host the core: a Raspberry Pi with a small display, a Zephyr board, a Linux handheld. Implement the six HAL interfaces and an event loop that calls `App::tick()`. The simulator's `firmware/sim/src/hgsim.cpp` is the smallest complete port. A complete one for a Linux handheld, with framebuffer, PipeWire audio, a keyboard and a camera, is the [M5Stack CardputerZero app](https://github.com/GottZ/hermes-gadget-cardputerzero), kept in its own repository ([supported hardware](supported-hardware.md#ports-in-other-repositories)). Devices that cannot run the core can speak [the protocol](protocol.md) directly.
+
+For updates over Hermes, give the core an `hg::Updater` (`firmware/core/include/hg/hal.hpp`). The device then advertises `caps.ota`, and `hermes gadget update` streams it an image, which the core authorizes and hands to the `Updater` unread. Package the update as an [HGIMG1 image](protocol.md#update-images), a 108-byte header with the version and the board in front of the payload:
+
+```bash
+hermes-gadget pack-update build/my-gadget --version 0.2.0 --board my-board --out my-gadget-0.2.0.bin
+hermes gadget update "Desk" my-gadget-0.2.0.bin
+```
+
+`--board` is the name the device sends in its `hello`; the plugin refuses the image for a device that reports another board. The `Updater` gets the whole file, header included, so `capacity()` must hold the header too. Have it check the magic and the board before it installs the payload, as the ESP32 port checks its own images, and keep the running version until the new one reaches Hermes (`pending_verify()` and `confirm()`).

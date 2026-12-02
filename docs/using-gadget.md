@@ -262,7 +262,7 @@ Select **Back to Hermes** to leave.
 | Power off | Select twice to shut down a board with a power driver |
 | Wi-Fi setup | Start [phone-based setup](setup-board.md#set-up-wi-fi-with-your-phone) on ESP32 boards, with a QR code for the temporary network where the screen has room |
 | Phone app | On boards with Bluetooth: pair a phone app for two minutes; the screen shows the six-digit code to type on the phone. Shows whether a phone is paired and connected |
-| Language | Step through the languages of the device's own text: English, Spanish |
+| Language | Step through the languages of the device's own text: English, Spanish, German, and in a build with the [CJK font](cjk.md) Chinese and Japanese |
 | Double press home | Boards with a TALK key: choose whether two quick presses of it go back to Ready with the default profile; on by default (see below) |
 | Talk from dark screen | Boards with a TALK key: choose whether its press on a dark screen lights it and starts recording at once, or only lights it; off by default (see below) |
 | SD card logging | Boards with a microSD slot: choose whether the device log is copied to hermes.log on the card; off by default (see below) |
@@ -329,6 +329,6 @@ Choose it in one of three ways:
 
 With **auto**, the device takes the language Hermes names when it connects: Hermes's own language (`HERMES_LANGUAGE`, else `display.language`), or the gadget plugin's `language` setting if you set one ([configuration](hermes-integration.md#configuration)). A language the firmware doesn't have, or none, shows as English.
 
-The languages are English (`en`) and Spanish (`es`). The font draws Latin-1 and the Russian alphabet, so translations and Hermes's replies keep their accents, ñ, ¿ and ¡, and Russian replies show in Cyrillic; letters from other alphabets show without their marks, or as `?`. To add a language, see [Translate the device text](development.md#translate-the-device-text).
+The languages are English (`en`), Spanish (`es`) and German (`de`). A firmware built with the [CJK font](cjk.md) also has Chinese in Simplified characters (`zh`) and Japanese (`ja`); without that font they are not offered, in the menu or by name, and **auto** shows English for them. With **auto**, a Traditional Chinese Hermes (`zh-hant`) shows the Simplified text. The font draws Latin-1 and the Russian alphabet, so translations and Hermes's replies keep their accents, ñ, ¿ and ¡, and Russian replies show in Cyrillic; letters from other alphabets show without their marks, or as `?`. To add a language, see [Translate the device text](development.md#translate-the-device-text).
 
 Incoming confirmation prompts and firmware updates close settings. You cannot open settings during a prompt or update. The USB console also accepts `settings`, `settings close`, and `set brightness 50`.

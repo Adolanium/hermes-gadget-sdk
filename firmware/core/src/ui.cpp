@@ -826,7 +826,7 @@ void Ui::draw_battery(Canvas& c, const UiModel& m, int x, int cy) {
   if (m.battery_text) {
     // Without the icon, the text itself turns green while charging.
     const uint16_t col = m.battery_charging ? (m.battery_icon ? kDim : kGreen) : m.battery_low ? kRed : kDim;
-    c.text(x, cy - (font::kGlyphHeight * s) / 2, std::to_string(m.battery) + "%", s, col);
+    c.text(x, cy - (font::kTextRows * s) / 2, std::to_string(m.battery) + "%", s, col);
   }
 }
 
@@ -943,7 +943,7 @@ void Ui::draw_header(Canvas& c, const UiModel& m) {
   draw_indicator(c, m, cx, cy, r);
   int tx = cx + r + 4 * s;
   int hs = s + 1;
-  c.text(tx, cy - (font::kGlyphHeight * hs) / 2, fit(m.headline, header_cols()), hs, kText);
+  c.text(tx, cy - (font::kTextRows * hs) / 2, fit(m.headline, header_cols()), hs, kText);
   c.fill_rect(4 * s, y0 + hh - 1, info_.width - 8 * s, 1, kFaint);
 }
 
@@ -1070,7 +1070,7 @@ void Ui::draw_dashboard(Canvas& c, const UiModel& m, int y0, int y1) {
   const int w = info_.width;
   const int margin = 4 * s;
   const int row_h = Canvas::line_height(s) + 2 * s;
-  const int glyph_h = font::kGlyphHeight * s;
+  const int glyph_h = font::kTextRows * s;
   const int rows = dash_rows();
   const int total = static_cast<int>(m.dash.size());
   const int max_first = std::max(0, total - rows);
@@ -1155,7 +1155,7 @@ int Ui::card_qr_version() const {
 // progress is a thin bar in the top margin, so the code is as large with it as without.
 void Ui::draw_card(Canvas& c, const UiModel& m, int y0, int y1) {
   const int s = layout_.scale, w = info_.width, margin = 4 * s, lh = Canvas::line_height(s);
-  const int glyph_h = font::kGlyphHeight * s;
+  const int glyph_h = font::kTextRows * s;
   const bool code = m.card_qr && m.card_qr->ok() && card_qr_scale(m.card_qr->size) > 0;
   int y = y0 + margin;
   if (m.card_progress >= 0 && code) {
@@ -1286,7 +1286,7 @@ int Ui::choice_row_hit(const UiModel& m, int x, int y) const {
 // lines when it is too long for the header.
 void Ui::draw_choice(Canvas& c, const UiModel& m, int y0, int y1) {
   const int s = layout_.scale, w = info_.width, margin = 4 * s;
-  const int glyph_h = font::kGlyphHeight * s, row_h = choice_row_h(m);
+  const int glyph_h = font::kTextRows * s, row_h = choice_row_h(m);
   const int total = static_cast<int>(m.items.size()), rows = choice_rows(m);
   int qy = y0 + s;
   for (const std::string& line : choice_question(m)) {
@@ -1309,7 +1309,7 @@ void Ui::draw_choice(Canvas& c, const UiModel& m, int y0, int y1) {
       const int big = Canvas::text_width(label, s + 1) <= inner && Canvas::line_height(s + 1) < row_h - 2 * s ? s + 1 : s;
       const std::string shown = fit(label, cols_for(inner, big));
       c.fill_round_rect(margin, y + s, right - margin, row_h - 2 * s, 3 * s, kFaint);
-      c.text(margin + (right - margin - Canvas::text_width(shown, big)) / 2, y + (row_h - font::kGlyphHeight * big) / 2, shown, big, kText);
+      c.text(margin + (right - margin - Canvas::text_width(shown, big)) / 2, y + (row_h - font::kTextRows * big) / 2, shown, big, kText);
       continue;
     }
     const int ty = y + (row_h - glyph_h) / 2;
@@ -1475,7 +1475,7 @@ void Ui::draw_profiles(Canvas& c, const UiModel& m) {
   const int s = layout_.scale;
   c.fill_rect(0, layout_.top_h, info_.width, info_.height - layout_.bottom_h - layout_.top_h, bg_);
   const ProfileGrid g = profile_grid(m);
-  const int ls = g.label_scale, lh = Canvas::line_height(ls), glyph_h = font::kGlyphHeight * ls;
+  const int ls = g.label_scale, lh = Canvas::line_height(ls), glyph_h = font::kTextRows * ls;
   for (int i = 0; i < g.count; ++i) {
     const Rect r = g.cell(i);
     const int item = g.first + i;
@@ -1502,8 +1502,8 @@ void Ui::draw_profiles(Canvas& c, const UiModel& m) {
     } else {
       c.fill_circle(cx, cy, g.icon / 2, initial_color(row.value));
       const std::string letter = profile_initial(row.label);
-      const int big = std::max(1, g.icon * 9 / 20 / font::kGlyphHeight);
-      c.text(cx - Canvas::text_width(letter, big) / 2, cy - font::kGlyphHeight * big / 2, letter, big, kText);
+      const int big = std::max(1, g.icon * 9 / 20 / font::kTextRows);
+      c.text(cx - Canvas::text_width(letter, big) / 2, cy - font::kTextRows * big / 2, letter, big, kText);
     }
     if (current) c.ring(cx, cy, g.icon / 2 + s + 1, std::max(2, s), kAccent);
     int ty = iy + g.icon + 2 * s;
@@ -1670,7 +1670,7 @@ int Ui::settings_slider_at(const UiModel& m, int x, int y, bool anywhere) const 
 
 void Ui::draw_settings(Canvas& c, const UiModel& m, int y0, int y1) {
   const int s = layout_.scale, w = info_.width, lh = Canvas::line_height(s);
-  const int glyph_h = font::kGlyphHeight * s, base = settings_row_base(s, touch_px_);
+  const int glyph_h = font::kTextRows * s, base = settings_row_base(s, touch_px_);
   const int max_scroll = settings_max_scroll(m);
   const int scroll = std::max(0, std::min(m.settings_scroll, max_scroll));
   const int bar_w = max_scroll > 0 ? 3 * s : 0;  // room for the scroll indicator
@@ -2507,13 +2507,13 @@ void Ui::draw_widget(const UiModel& m) {
         const int bar_h = std::max(2 * s, std::min(8 * s, room / 6)), gap = 2 * s;
         int k = 1;
         for (int kk = 10; kk >= 1; --kk) {
-          if (Canvas::text_width(text, kk) > box_w || font::kGlyphHeight * kk + gap + bar_h > room) continue;
+          if (Canvas::text_width(text, kk) > box_w || font::kTextRows * kk + gap + bar_h > room) continue;
           k = kk;
           break;
         }
-        const int y = top + std::max(0, room - (font::kGlyphHeight * k + gap + bar_h)) / 2;
+        const int y = top + std::max(0, room - (font::kTextRows * k + gap + bar_h)) / 2;
         centred(y, text, k, kText);
-        const int by = y + font::kGlyphHeight * k + gap, fill = box_w * w.percent / 100;
+        const int by = y + font::kTextRows * k + gap, fill = box_w * w.percent / 100;
         panel.fill_round_rect(x0, by, box_w, bar_h, bar_h / 2, kFaint);
         if (fill > 0)
           panel.fill_round_rect(x0, by, std::max(fill, bar_h), bar_h, bar_h / 2,

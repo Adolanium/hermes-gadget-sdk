@@ -129,7 +129,8 @@ const char* const kTailnetKeys[] = {"tailnet", "ts_key"};
 // " en es ... auto": the `language` setting's values.
 std::string language_codes() {
   std::string out;
-  for (size_t i = 0; i < i18n::kLangCount; ++i) out += std::string(" ") + i18n::info(static_cast<i18n::Lang>(i)).code;
+  for (size_t i = 0; i < i18n::kLangCount; ++i)
+    if (i18n::offered(static_cast<i18n::Lang>(i))) out += std::string(" ") + i18n::info(static_cast<i18n::Lang>(i)).code;
   return out + " auto";
 }
 
@@ -366,7 +367,8 @@ void App::begin() {
     json::Value props = json::Value::object();
     json::Value code = json::Value::object();
     json::Value codes = json::Value::array();
-    for (size_t i = 0; i < i18n::kLangCount; ++i) codes.push(i18n::info(static_cast<i18n::Lang>(i)).code);
+    for (size_t i = 0; i < i18n::kLangCount; ++i)
+      if (i18n::offered(static_cast<i18n::Lang>(i))) codes.push(i18n::info(static_cast<i18n::Lang>(i)).code);
     codes.push("auto");
     code.set("type", "string").set("enum", codes).set("description", "Language code");
     props.set("language", code);
@@ -2826,7 +2828,8 @@ void App::tick() {
     notice_until_ = 0;
     update_model();
   }
-  if (cancel_held_ && !talk_held_ && !settings_open() && !cancel_long_fired_ && !prompt_showing() && !camera_open_) {
+  if (profile_.cancel_hold && cancel_held_ && !talk_held_ && !settings_open() && !cancel_long_fired_ &&
+      !prompt_showing() && !camera_open_) {
     uint32_t held = t - cancel_down_at_;
     if (held >= kNewSessionHoldMs) {
       cancel_long_fired_ = true;

@@ -96,6 +96,15 @@ void App::settings_input(Button button, bool pressed) {
     }
     if (button != Button::Cancel) return;
   }
+  if (button == Button::Cancel && !pressed && profile_.cancel_back) {
+    if (hardware_check_ != HardwareCheck::None) {
+      stop_hardware_check();
+      check_result_ = tr(i18n::Msg::CheckStopped);
+    } else {
+      close_settings();
+    }
+    return;
+  }
   if ((button == Button::Cancel && !pressed) ||
       ((button == Button::Up || button == Button::Down) && pressed)) {
     stop_hardware_check();
@@ -238,7 +247,7 @@ void App::settings_input(Button button, bool pressed) {
       break;
     case Menu::Language: {
       // English, each translation, then auto (follow Hermes), then English again.
-      const bool last = static_cast<size_t>(lang_) + 1 >= i18n::kLangCount;
+      const bool last = static_cast<size_t>(i18n::next(lang_)) <= static_cast<size_t>(lang_);
       console(std::string("set language ") +
               (lang_auto_ ? "en" : last ? "auto" : i18n::info(i18n::next(lang_)).code));
       break;
@@ -296,7 +305,8 @@ void App::settings_model() {
   m.speaking = false;
   const std::string talk = control(profile_.talk_label);
   m.hint = profile_.touch_screen ? std::string(tr(Msg::SettingsHintTouch))
-                                : tr(Msg::SettingsHintButtons, {talk, control(profile_.cancel_label)});
+                                : tr(profile_.cancel_back ? Msg::SettingsHintBack : Msg::SettingsHintButtons,
+                                     {talk, control(profile_.cancel_label)});
   // Every item the board offers is a row; the selected one also fills detail and body.
   m.settings.clear();
   m.settings_sel = 0;
@@ -394,6 +404,13 @@ App::Menu App::settings_item_at(int row) const {
     if (menu_offered(item) && row-- == 0) return item;
   }
   return Menu::Closed;
+}
+
+bool App::open_settings_at_language() {
+  if (!settings_open() && !open_settings()) return false;
+  settings_select(Menu::Language);
+  update_model();
+  return true;
 }
 
 void App::settings_select(Menu item) {

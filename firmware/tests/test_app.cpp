@@ -9,6 +9,7 @@
 #include "check.hpp"
 #include "hg/app.hpp"
 #include "hg/crypto.hpp"
+#include "hg/font.hpp"
 #include "hg/protocol.hpp"
 #include "hg/qr.hpp"
 #include "hg/setup.hpp"
@@ -1655,6 +1656,20 @@ TEST("app: holding CANCEL starts a new session; a short press still cancels") {
   CHECK(r.fake.last("cancel") == nullptr);  // the release does not also cancel
 }
 
+TEST("app: a board without the CANCEL hold starts no session from a held CANCEL") {
+  hg::DeviceProfile p = Rig::profile("ws://hermes.local:8765/gadget");
+  p.cancel_hold = false;  // the launcher owns a long ESC
+  Rig r(p);
+  r.bring_online(true);
+  r.app.on_button(hg::Button::Cancel, true);
+  r.advance(3000);
+  CHECK(r.fake.last("session.new") == nullptr);
+  CHECK(r.app.model().hint.find("New session in") != 0);  // no countdown either
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK(r.app.console("new-session") == "@ok new-session");  // the port's own way still works
+  CHECK(r.fake.last("session.new") != nullptr);
+}
+
 TEST("app: a new session discards a recording in progress") {
   Rig r;
   r.bring_online(true);
@@ -2296,6 +2311,47 @@ TEST("settings: hardware checks are local and prompts release the microphone") {
   CHECK(!r.fake.mic_on);
   CHECK(r.app.screen() == hg::Screen::Prompt);
   CHECK(!r.app.open_settings());
+}
+
+TEST("settings: a board whose CANCEL is a back key ends a check with it, then leaves the menu") {
+  hg::DeviceProfile p = Rig::profile("ws://hermes.local:8765/gadget");
+  p.has_scroll_buttons = true;
+  p.cancel_label = "ESC";
+  p.cancel_back = true;  // a keyboard: ESC is back
+  Rig r(p);
+  r.bring_online(true);
+  auto down = [&r](int n) {
+    for (int i = 0; i < n; ++i) r.app.on_button(hg::Button::Down, true), r.app.on_button(hg::Button::Down, false);
+  };
+  CHECK(r.app.open_settings());
+  CHECK_EQ(r.app.model().hint, std::string("TALK: change | ESC: back"));
+  down(3);
+  CHECK_EQ(r.app.model().detail, std::string("Microphone check"));
+  r.app.console("talk");
+  r.app.console("release");
+  CHECK(r.fake.mic_on);
+  r.app.console("cancel");  // ends the check; the row stays
+  CHECK(!r.fake.mic_on);
+  CHECK(r.app.settings_open());
+  CHECK_EQ(r.app.model().detail, std::string("Microphone check"));
+  CHECK(r.app.model().body.find("Check stopped") != std::string::npos);
+  down(3);
+  CHECK_EQ(r.app.model().detail, std::string("Input check"));
+  r.app.console("talk");
+  r.app.console("release");
+  r.app.on_button(hg::Button::Cancel, true);  // the input check still names the button
+  CHECK(r.app.model().body.find("CANCEL pressed") != std::string::npos);
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK_EQ(r.app.model().detail, std::string("Input check"));
+  r.app.console("cancel");  // no check runs: back out of the menu
+  CHECK(!r.app.settings_open());
+  // The default is unchanged: CANCEL steps to the next item.
+  Rig d;
+  d.bring_online(true);
+  CHECK(d.app.open_settings());
+  d.app.console("cancel");
+  CHECK(d.app.settings_open());
+  CHECK_EQ(d.app.model().settings_sel, 1);
 }
 
 TEST("settings: title hold and a drag on the list work without starting a recording") {
@@ -5263,11 +5319,16 @@ TEST("language: English by default, and set language switches the device's own t
   CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
 }
 
+// The codes `set language` names: Chinese and Japanese only where the build offers them (with
+// the 12x12 font, or HG_I18N_OFFER_ALL).
+const bool kOffersCjk = hg::i18n::offered(hg::i18n::Lang::Zh);
+const std::string kLanguageCodes = kOffersCjk ? "en es de zh ja auto" : "en es de auto";
+
 TEST("language: an unknown code is refused and changes nothing") {
   Rig r;
   r.bring_online(true);
-  CHECK_EQ(r.app.console("set language xx"), std::string("@error language must be one of: en es auto"));
-  CHECK_EQ(r.app.console("set language ES"), std::string("@error language must be one of: en es auto"));
+  CHECK_EQ(r.app.console("set language xx"), "@error language must be one of: " + kLanguageCodes);
+  CHECK_EQ(r.app.console("set language ES"), "@error language must be one of: " + kLanguageCodes);
   CHECK(r.fake.kv.find("language") == r.fake.kv.end());
   CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
   // A stored value this firmware doesn't know (from a newer one) reads as English.
@@ -5301,7 +5362,24 @@ TEST("language: the settings menu has a Language item that steps through the lan
   CHECK(r.app.model().body.find("Español") != std::string::npos);
   r.app.console("talk");
   r.app.console("release");
-  CHECK_EQ(r.fake.kv["language"], std::string("auto"));  // after the last translation: follow Hermes
+  CHECK_EQ(r.fake.kv["language"], std::string("de"));
+  CHECK_EQ(r.app.model().headline, std::string("Optionen"));
+  CHECK_EQ(r.app.model().detail, std::string("Sprache / Language"));
+  CHECK(r.app.model().body.find("Deutsch") != std::string::npos);
+  r.app.console("talk");
+  r.app.console("release");
+  if (kOffersCjk) {  // drawn only with the 12x12 font
+    CHECK_EQ(r.fake.kv["language"], std::string("zh"));
+    if (HG_CJK_FONT) CHECK_EQ(r.app.model().detail, std::string("语言 / Language"));
+    r.app.console("talk");
+    r.app.console("release");
+    CHECK_EQ(r.fake.kv["language"], std::string("ja"));
+    if (HG_CJK_FONT) CHECK_EQ(r.app.model().detail, std::string("言語 / Language"));
+    r.app.console("talk");
+    r.app.console("release");
+  }
+  // After the last translation this build offers: follow Hermes.
+  CHECK_EQ(r.fake.kv["language"], std::string("auto"));
   CHECK_EQ(r.app.model().detail, std::string("Language"));  // this Hermes named no language: English
   CHECK(r.app.model().body.find("Automatic, as Hermes: English") != std::string::npos);
   r.app.console("talk");
@@ -5323,7 +5401,9 @@ TEST("language: the agent can set it through the screen.language action") {
       if (a["name"].as_string() != "screen.language") continue;
       listed = true;
       const auto& codes = a["params"]["properties"]["language"]["enum"];
-      CHECK_EQ(codes.size(), hg::i18n::kLangCount + 1);  // and "auto"
+      size_t offered = 0;
+      for (size_t i = 0; i < hg::i18n::kLangCount; ++i) offered += hg::i18n::offered(static_cast<hg::i18n::Lang>(i));
+      CHECK_EQ(codes.size(), offered + 1);  // and "auto"
     }
   }
   CHECK(listed);
@@ -5333,7 +5413,7 @@ TEST("language: the agent can set it through the screen.language action") {
   CHECK_EQ(r.app.model().headline, std::string("Hola, soy Hermes"));
   r.server(R"({"type":"action","id":"l2","name":"screen.language","args":{"language":"klingon"}})");
   res = r.fake.last("action.result");
-  CHECK(res && !(*res)["ok"].as_bool() && (*res)["error"].as_string() == "language must be one of: en es auto");
+  CHECK(res && !(*res)["ok"].as_bool() && (*res)["error"].as_string() == "language must be one of: " + kLanguageCodes);
   r.server(R"({"type":"action","id":"l3","name":"screen.language","args":{}})");
   res = r.fake.last("action.result");
   CHECK(res && !(*res)["ok"].as_bool());
@@ -6182,12 +6262,14 @@ TEST("language: auto follows the language Hermes names in welcome") {
 }
 
 TEST("language: auto is English when Hermes names none, or one this firmware lacks") {
-  for (const char* id : {"", "pt-br", "zh-hant", "x"}) {
+  for (const char* id : {"", "pt-br", "zh-hant", "ja", "x"}) {
     Rig r;
     r.fake.kv["language"] = "auto";
     welcome_with_language(r, id);
-    CHECK(r.app.model().lang == hg::i18n::Lang::En);
-    CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+    // Chinese and Japanese are in a build that offers them; zh-hant falls back to zh there.
+    const bool has = kOffersCjk && (std::string(id) == "zh-hant" || std::string(id) == "ja");
+    CHECK((r.app.model().lang == hg::i18n::Lang::En) == !has);
+    if (!has) CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
   }
 }
 

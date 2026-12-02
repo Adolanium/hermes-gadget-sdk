@@ -583,6 +583,33 @@ def test_firmware_update_refusals(loop_thread, devserver, make_sim):
     assert sim.wait_screen("ready", timeout=5)
 
 
+def test_the_core_installs_an_hgimg1_image_through_a_port_that_reads_it(loop_thread, devserver, make_sim, monkeypatch):
+    from fakes.fake_firmware import fake_hgimg
+
+    hub, _brain, url = devserver()
+    sim = make_sim(url)
+    assert sim.wait_screen("ready", timeout=10)
+    device_id = sim.status()["device_id"]
+    session = hub.get(device_id)
+
+    # The core only authorizes and streams; the image format is the port's. The simulator's port takes
+    # ESP32 app images, so stand in for a port elsewhere: take an HGIMG1 image for this board.
+    def finish() -> bool:
+        image, sim._update_buf = sim._update_buf, None
+        if not image or image[:8] != b"HGIMG1\0\0" or image[40:104].rstrip(b"\0") != sim.board.name.encode():
+            return False
+        sim.update_image = bytes(image)
+        return True
+
+    monkeypatch.setattr(sim, "update_finish", finish)
+    image = fake_hgimg(board=sim.board.name.encode(), version=b"0.3.0-linux", payload=bytes(range(256)) * 1200)
+    fut = _update(loop_thread, sim, lambda: session.update_firmware(image))
+    assert fut.result() == "0.3.0-linux"
+    assert sim.update_image == image
+    assert sim.wait_for(lambda: sim.restarts == 1, timeout=5)
+    assert sim.wait_for(lambda: hub.get(device_id) not in (None, session), timeout=15)
+
+
 def test_a_new_firmware_is_kept_once_it_reaches_hermes(devserver, make_sim):
     hub, _brain, url = devserver()
     sim = make_sim(url, update_pending=True)

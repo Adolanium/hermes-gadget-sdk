@@ -49,9 +49,16 @@ struct DeviceProfile {
   bool drop_silent_recordings = false;
   uint32_t speaker_rate = 16000;
   bool has_cancel_button = true;
+  // Holding CANCEL for 2 s starts a new session (in interpreter mode: leaves it). A board whose
+  // long CANCEL press belongs to something else, such as a launcher that ends the app on a held
+  // ESC, turns it off and starts a session another way (the console's `new-session`).
+  bool cancel_hold = true;
   bool has_scroll_buttons = false;
   std::string talk_label = "TALK";
   std::string cancel_label = "CANCEL";
+  // CANCEL is a back key, as a keyboard's ESC is to its users: in the settings it ends a check
+  // running there, or leaves them, instead of stepping to the next item. Needs Up/Down to move.
+  bool cancel_back = false;
   // The screen stands in for the buttons (hold to talk, tap to answer yes,
   // swipe to cancel); on-screen hints are worded for touch.
   bool touch_screen = false;
@@ -164,6 +171,11 @@ class App {
   void add_action(Action action);
   // Local settings and hardware checks. No microphone samples leave the device.
   bool open_settings();
+  // The settings at their Language row. A port that restarts to change fonts (hg/i18n.hpp,
+  // offered) comes back to where the user was.
+  bool open_settings_at_language();
+  // The language the screen is in.
+  i18n::Lang language() const { return lang_; }
   void close_settings();
   bool settings_open() const { return menu_ != Menu::Closed; }
   bool settings_title_hit(int x, int y) const;

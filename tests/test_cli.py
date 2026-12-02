@@ -277,3 +277,27 @@ def test_diag_summary_says_when_the_app_task_did_not_answer():
     summary = cli._diag_summary(report)
     assert summary[-1] == "Hermes: the app task did not answer; this report comes from the port alone"
     assert not any(line.startswith("touch:") or line.startswith("last crash") for line in summary)
+
+
+def test_pack_update_writes_an_image_hermes_gadget_update_takes(tmp_path, capsys):
+    from hermes_gadget_plugin import ota
+
+    program, out = tmp_path / "my-gadget", tmp_path / "my-gadget-0.3.0.bin"
+    program.write_bytes(b"\x7fELF" + bytes(5000))
+    assert cli.main(["pack-update", str(program), "--version", "0.3.0", "--board", "linux-handheld",
+                     "--out", str(out)]) == 0
+    assert "0.3.0 for linux-handheld, 5004 bytes of payload" in capsys.readouterr().out
+    image = ota.inspect_image(out.read_bytes())
+    assert (image.version, image.board, image.data[108:]) == ("0.3.0", "linux-handheld", program.read_bytes())
+
+    refused = tmp_path / "refused.bin"
+    assert cli.main(["pack-update", str(program), "--version", "0.3.0", "--board", "b" * 64,
+                     "--out", str(refused)]) == 1
+    assert "the image's board is longer than 63 bytes" in capsys.readouterr().err
+    assert not refused.exists()
+
+    # An image that can't be written is an error in one line, not a traceback.
+    nowhere = tmp_path / "no-such-directory" / "image.bin"
+    assert cli.main(["pack-update", str(program), "--version", "0.3.0", "--board", "linux-handheld",
+                     "--out", str(nowhere)]) == 1
+    assert f"Can't write {nowhere}:" in capsys.readouterr().err
