@@ -295,3 +295,9 @@ def test_pack_update_writes_an_image_hermes_gadget_update_takes(tmp_path, capsys
                      "--out", str(refused)]) == 1
     assert "the image's board is longer than 63 bytes" in capsys.readouterr().err
     assert not refused.exists()
+
+    # An image that can't be written is an error in one line, not a traceback.
+    nowhere = tmp_path / "no-such-directory" / "image.bin"
+    assert cli.main(["pack-update", str(program), "--version", "0.3.0", "--board", "linux-handheld",
+                     "--out", str(nowhere)]) == 1
+    assert f"Can't write {nowhere}:" in capsys.readouterr().err

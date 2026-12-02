@@ -437,7 +437,11 @@ def cmd_pack_update(args) -> int:
     except UpdateError as exc:
         print(f"Can't pack {args.payload}: {exc.message}", file=sys.stderr)
         return 1
-    Path(args.out).write_bytes(image)
+    try:
+        Path(args.out).write_bytes(image)
+    except OSError as exc:
+        print(f"Can't write {args.out}: {exc}", file=sys.stderr)
+        return 1
     print(f"{args.out}: {args.version} for {args.board}, {len(payload)} bytes of payload. "
           "Install it with: hermes gadget update <device> " + args.out)
     return 0
