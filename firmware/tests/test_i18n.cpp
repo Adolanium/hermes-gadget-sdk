@@ -281,7 +281,8 @@ std::string filled(Lang lang, Msg m) {
   std::string a = "", b = "";
   switch (m) {
     case Msg::SettingsHintButtons:
-    case Msg::SettingsHintBack: a = talk, b = "CANCEL"; break;  // only on boards with buttons
+    case Msg::SettingsHintBack:
+    case Msg::ProfileListHintButtons: a = talk, b = "CANCEL"; break;  // only on boards with buttons
     case Msg::ButtonYes: a = talk; break;
     case Msg::ButtonNo: a = "CANCEL"; break;  // a No button needs a CANCEL button
     case Msg::ButtonToClose:
@@ -319,7 +320,7 @@ constexpr Msg kLines[] = {
     Msg::NotConnected, Msg::HoldScreenWhileSpeaking, Msg::HoldButtonWhileSpeaking, Msg::DidntHearAnything,
     Msg::Cancelled, Msg::NewSessionIn, Msg::NewSession, Msg::MicUnavailable, Msg::AnsweredYes, Msg::AnsweredNo,
     Msg::PhonePaired, Msg::PhonePairingFailed, Msg::PhonePairingClosed, Msg::BluetoothUnavailable,
-    Msg::WifiSetupUnavailable, Msg::ProfileListHint, Msg::ProfileCantSwitch, Msg::ProfileRefusedBusy,
+    Msg::WifiSetupUnavailable, Msg::ProfileListHint, Msg::ProfileListHintButtons, Msg::ProfileCantSwitch, Msg::ProfileRefusedBusy,
     Msg::ProfileRefusedUnknown, Msg::ProfileRefused, Msg::CameraTake, Msg::CameraHoldStill, Msg::CameraRetake,
     Msg::CameraFailed,
     // hero headlines and one-line captions

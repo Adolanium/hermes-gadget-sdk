@@ -418,7 +418,7 @@ void App::begin() {
     ui_->set_touch_px((70 * (profile_.touch_ppi ? profile_.touch_ppi : DeviceProfile::kDefaultTouchPpi) + 253) / 254);
   // Thumbnails for the profile grid, with colour faces: the largest icon the grid draws, at most 128 px,
   // else smaller ones while there is no room (1 MB for 32 at 128 px).
-  if (ui_ && colour_px_ && profile_.touch_screen && !thumbs_) {
+  if (ui_ && colour_px_ && has_profile_grid() && !thumbs_) {
     // Each try is three quarters of the last; the last try is kMinThumbPx itself, never skipped.
     for (int px = ui_->profile_thumb_px(kMaxThumbPx); px >= kMinThumbPx && !thumbs_;
          px = px == kMinThumbPx ? 0 : std::max(kMinThumbPx, px * 3 / 4)) {
@@ -819,19 +819,31 @@ void App::set_agent_roster(const json::Value& profiles) {
 
 // Hermes's offered profiles changed while the device is connected (one created, deleted or taken off the
 // offer): the new list replaces the welcome's. An open grid redraws in place, on the same page while it
-// still has cells, else on the last one; with nothing left to switch to it closes. The profile answering
-// the device is not changed here: Hermes sends `profile` for that.
+// still has cells, else on the last one; with nothing left to switch to it closes. With keys the
+// highlight stays on its profile, or on Settings, and the page is the one that holds it; a profile
+// that left hands it to the cell that took its place. The profile answering the device is not changed
+// here: Hermes sends `profile` for that.
 void App::h_profiles(const json::Value& m) {
   if (phase_ != Phase::Online || !m["profiles"].is_array()) return;
+  const bool keys = grid_keys() && profile_picker_open();
+  const bool on_settings = keys && profile_sel_ >= static_cast<int>(agent_profiles_.size());
+  const std::string held = keys && !on_settings ? agent_profiles_[static_cast<size_t>(profile_sel_)].id : std::string();
   set_agent_roster(m["profiles"]);
   if (profile_picker_open()) {
     if (agent_profiles_.size() < 2) {
       dismiss_overlay();
     } else {
+      const int n = static_cast<int>(agent_profiles_.size());
+      if (keys) {
+        profile_sel_ = on_settings ? n : std::min(profile_sel_, n);
+        for (int i = 0; i < n && !on_settings; ++i)
+          if (agent_profiles_[static_cast<size_t>(i)].id == held) profile_sel_ = i;
+      }
       update_model();
       const int per = ui_ ? ui_->profile_per_page(model_) : 0;
       const int cells = static_cast<int>(model_.dash.size());
-      if (per > 0 && profile_page_ >= cells) profile_page_ = (cells - 1) / per * per;
+      if (keys && per > 0) profile_page_ = profile_sel_ / per * per;
+      else if (per > 0 && profile_page_ >= cells) profile_page_ = (cells - 1) / per * per;
     }
   }
   update_model();
@@ -1075,16 +1087,18 @@ bool App::select_agent_profile(size_t index) {
 bool App::profile_name_hit(int x, int y) const { return ui_ && !display_sleeping_ && ui_->name_hit(model_, x, y); }
 
 bool App::open_profile_picker() {
-  if (!profile_.touch_screen || !can_switch_profile()) return false;
+  if (!has_profile_grid() || !can_switch_profile()) return false;
   if (settings_open()) close_settings();
   overlay_ = Overlay::Profiles;
   overlay_until_ = 0;
   profile_page_ = 0;
   notice_.clear();
-  update_model();
-  // Open at the page that holds the current profile; the page size is the grid that fits this panel.
+  // Open at the page that holds the current profile, highlighted for keys (TALK there closes the grid
+  // without a switch); the page size is the grid that fits this panel.
   size_t i = 0;
   while (i < agent_profiles_.size() && agent_profiles_[i].id != agent_profile_) ++i;
+  profile_sel_ = i < agent_profiles_.size() ? static_cast<int>(i) : 0;
+  update_model();
   const int per = ui_ ? ui_->profile_per_page(model_) : 0;
   if (per > 0 && i < agent_profiles_.size() && static_cast<int>(i) >= per) {
     profile_page_ = static_cast<int>(i) / per * per;
@@ -1142,10 +1156,28 @@ bool App::show_reply_text() {
 
 int App::profile_row_hit(int x, int y) const { return ui_ ? ui_->profile_row_hit(model_, x, y) : -1; }
 
-void App::profile_tap(int x, int y) {
-  const int row = profile_row_hit(x, y);
-  if (row >= 0 && row == model_.settings_row) open_settings();  // the gear: the grid closes under Settings
-  else if (row >= 0) select_agent_profile(static_cast<size_t>(row));
+void App::profile_tap(int x, int y) { profile_choose(profile_row_hit(x, y)); }
+
+void App::profile_choose(int cell) {
+  if (cell >= 0 && cell == model_.settings_row) {
+    open_settings();  // the gear: the grid closes under Settings
+  } else if (cell >= 0 && static_cast<size_t>(cell) < agent_profiles_.size() &&
+             agent_profiles_[static_cast<size_t>(cell)].id == agent_profile_) {
+    // The current profile asks Hermes for nothing, so it closes the grid also when a switch is not
+    // possible now (a turn began under the open grid).
+    if (profile_picker_open()) dismiss_overlay();
+    update_model();
+  } else if (cell >= 0) {
+    select_agent_profile(static_cast<size_t>(cell));
+  }
+}
+
+// As the settings list does, the highlight goes round from the last cell to the first, and back.
+void App::profile_move(int dir) {
+  const int cells = static_cast<int>(agent_profiles_.size()) + 1;  // + Settings
+  profile_sel_ = ((profile_sel_ + (dir < 0 ? -1 : 1)) % cells + cells) % cells;
+  const int per = ui_ ? ui_->profile_per_page(model_) : 0;
+  if (per > 0) profile_page_ = profile_sel_ / per * per;  // the page that holds it
 }
 
 void App::h_pairing(const json::Value& m) {
@@ -1848,12 +1880,14 @@ void App::on_button(Button button, bool pressed, bool touch) {
   // A double press of the TALK key goes home. Nothing waits for it: the first press does what it
   // always does, and the second, if it comes in time, undoes that and leaves. A press that only
   // wakes the screen or dismisses the alarm starts none, so a quick press-and-hold after it still
-  // talks. The menu keeps TALK as its select key, and a question on screen keeps its answers.
+  // talks. The menu and the profile grid keep TALK as their select key, and a question on screen
+  // keeps its answers.
   const bool talk_key = button == Button::Talk && pressed && !touch;
   if (talk_key) {
     const bool second = talk_key_armed_ && now() - talk_key_at_ <= kDoublePressMs;
     talk_key_armed_ = false;
-    if (second && double_home_ && !alarm_ && !settings_open() && !prompt_showing()) {  // the alarm takes the press
+    if (second && double_home_ && !alarm_ && !settings_open() && !grid_keys_live() &&
+        !prompt_showing()) {  // the alarm takes the press
       wake_buttons_ |= bit;  // its release does nothing
       go_home();
       return;
@@ -1888,9 +1922,10 @@ void App::on_button(Button button, bool pressed, bool touch) {
     talk_held_ = pressed;
     if (pressed) talk_down_at_ = now();
   }
-  // A press that answers a question or selects in the menu is never the first of a double press:
-  // a quick second one would cancel the turn the answer resumed, or leave the menu it closed.
-  if (talk_key && !settings_chord_fired_ && !settings_open() && !prompt_showing()) {
+  // A press that answers a question or selects in the menu or the grid is never the first of a double
+  // press: a quick second one would cancel the turn the answer resumed, leave the menu it closed, or
+  // undo the profile it picked.
+  if (talk_key && !settings_chord_fired_ && !settings_open() && !grid_keys_live() && !prompt_showing()) {
     talk_key_armed_ = true;  // the first of a double press, perhaps
     talk_key_at_ = now();
   }
@@ -1945,6 +1980,7 @@ void App::on_button(Button button, bool pressed, bool touch) {
           } else if (prompt_armed(now())) answer_prompt(true);
           break;
         }
+        if (grid_keys_live()) break;  // TALK picks a cell on release, as in the menu, and never records here
         start_listening(talk_mode_ == TalkMode::Tap);
       } else if (mode_ == Mode::Listening && !hands_free_) {
         if (now() - mode_since_ < kMinUtteranceMs) {
@@ -1954,6 +1990,8 @@ void App::on_button(Button button, bool pressed, bool touch) {
         } else {
           end_held_recording();
         }
+      } else if (grid_keys_live()) {
+        profile_choose(profile_sel_);
       }
       break;
     case Button::Cancel:
@@ -1992,6 +2030,10 @@ void App::on_button(Button button, bool pressed, bool touch) {
       if (!pressed) break;
       if (choice_showing()) choice_move(button == Button::Up ? -1 : +1, false);
       if (prompt_showing()) break;
+      if (grid_keys_live()) {
+        profile_move(button == Button::Up ? -1 : +1);
+        break;
+      }
       if (show_reply_text()) return;
       // DOWN on the Ready screen opens the widgets, and the two page them; UP there still
       // brings the last reply back.
@@ -3122,6 +3164,10 @@ void App::update_model() {
     m.settings_row = static_cast<int16_t>(m.dash.size());
     m.dash.push_back({tr(Msg::Settings), std::string(), DashRow::Tone::Dim});
     m.hint = tr(Msg::ProfileListHint);
+    if (grid_keys()) {  // a highlighted cell that TALK picks, as in a choice
+      m.item_sel = static_cast<int16_t>(profile_sel_);
+      m.hint = profile_.has_cancel_button ? tr(Msg::ProfileListHintButtons, {talk, cancel}) : tr(Msg::ChoicePickHint, {talk});
+    }
     if (thumb_px_) {  // the profiles' own faces, where Hermes sent them
       m.thumb_px = static_cast<uint16_t>(thumb_px_);
       m.thumbs_rev = thumbs_rev_;
@@ -3133,6 +3179,10 @@ void App::update_model() {
       }
     }
     m.grid = profile_grid_;
+    // With keys the page is the one that holds the highlight, also when Profiles per page changed
+    // under the open grid.
+    if (grid_keys() && ui_)
+      if (const int per = ui_->profile_per_page(m); per > 0) profile_page_ = profile_sel_ / per * per;
     m.scroll = profile_page_;
   } else if (overlay_ == Overlay::Widgets && !widgets_.empty()) {
     // The whole panel is the widget's. Left open, the resting state takes turns: each minute

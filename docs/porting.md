@@ -155,7 +155,7 @@ Boards like the ESP32-S3-BOX family and the ESP32-S3-Touch-AMOLED-1.75 route aud
 - **Rotary encoder:** detents → `Up` / `Down`; push → `Talk`.
 - **A single button:** `Talk` only. Long-press handling for `Cancel` belongs in the port.
 
-Set `DeviceProfile::has_cancel_button`, `has_scroll_buttons` and the labels so the hint bar and the `hello` capabilities match the hardware. Where a long press of the CANCEL key belongs to something else, such as a Linux launcher that ends the app while ESC is held, set `DeviceProfile::cancel_hold = false`: holding CANCEL then starts no new session (and leaves no interpreter mode), and the port offers `new-session` another way, for example a key chord that runs the console command.
+Set `DeviceProfile::has_cancel_button`, `has_scroll_buttons` and the labels so the hint bar and the `hello` capabilities match the hardware. Where a long press of the CANCEL key belongs to something else, such as a Linux launcher that ends the app while ESC is held, set `DeviceProfile::cancel_hold = false`: holding CANCEL then starts no new session (and leaves no interpreter mode), and the port offers `new-session` another way, for example a key chord that runs the console command. A board with `has_scroll_buttons` and no touchscreen works the profile grid with UP, DOWN and TALK, so with colour faces it also sets aside the grid's [thumbnails](protocol.md#profile-thumbnails) from `colour_face_alloc`, as a touchscreen does.
 
 ## Sensors
 

@@ -284,6 +284,7 @@ const Entry kGerman[] = {
     {Msg::ProfileInSettings, "In Optionen ändern"},
     {Msg::ProfileListTitle, "Sprich mit"},
     {Msg::ProfileListHint, "Herabwischen: zurück"},
+    {Msg::ProfileListHintButtons, "{0} wählt | {1} zurück"},
     {Msg::ProfileSwitching, "Wechsle zu {0}..."},
     {Msg::ProfileSwitched, "Gespräch mit {0}"},
     {Msg::ProfileRefusedBusy, "Erst die Antwort abwarten"},

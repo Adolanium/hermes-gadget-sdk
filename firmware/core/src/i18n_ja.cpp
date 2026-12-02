@@ -288,6 +288,7 @@ const Entry kJapanese[] = {
     {Msg::ProfileInSettings, "設定で変更"},
     {Msg::ProfileListTitle, "話す相手"},
     {Msg::ProfileListHint, "下スワイプで戻る"},
+    {Msg::ProfileListHintButtons, "{0}: 選択 | {1}: 戻る"},
     {Msg::ProfileSwitching, "{0} に切り替え中..."},
     {Msg::ProfileSwitched, "{0} と話しています"},
     {Msg::ProfileRefusedBusy, "今のやり取りを終えてから"},

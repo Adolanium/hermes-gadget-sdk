@@ -283,6 +283,7 @@ const Entry kSpanish[] = {
     {Msg::ProfileInSettings, "Cambia en Ajustes"},
     {Msg::ProfileListTitle, "Hablar con"},
     {Msg::ProfileListHint, "Desliza: volver"},
+    {Msg::ProfileListHintButtons, "{0}: elige | {1}: atrás"},
     {Msg::ProfileSwitching, "Cambiando a {0}..."},
     {Msg::ProfileSwitched, "Ahora hablas con {0}"},
     {Msg::ProfileRefusedBusy, "Primero termina el turno"},

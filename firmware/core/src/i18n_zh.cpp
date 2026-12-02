@@ -288,6 +288,7 @@ const Entry kChinese[] = {
     {Msg::ProfileInSettings, "在设置中更改"},
     {Msg::ProfileListTitle, "对话对象"},
     {Msg::ProfileListHint, "下滑返回"},
+    {Msg::ProfileListHintButtons, "{0}: 选择 | {1}: 返回"},
     {Msg::ProfileSwitching, "正在切换到 {0}..."},
     {Msg::ProfileSwitched, "现在与 {0} 对话"},
     {Msg::ProfileRefusedBusy, "需先结束本轮对话"},

@@ -215,6 +215,8 @@ class App {
   // Touch: a sideways swipe on the Ready screen, or a quick tap on the name under the mascot,
   // opens the grid of profiles at the page holding the current one; a sideways swipe there turns
   // the page, a tap on a profile asks for it, and CANCEL (swipe down) closes it.
+  // Keys (scroll buttons, no touchscreen): the settings item opens the grid with the current
+  // profile highlighted; UP and DOWN move the highlight, over the pages, and TALK picks it.
   bool profile_name_hit(int x, int y) const;
   bool open_profile_picker();
   // Whether a sideways swipe that starts now opens the grid: the Ready screen, with profiles to switch to.
@@ -443,6 +445,16 @@ class App {
   void drop_thumbs();
   size_t face_bytes() const;
   bool can_switch_profile() const;
+  // The profile grid's input: a touchscreen, or UP, DOWN and TALK on a board with a screen and
+  // scroll buttons but no touchscreen (grid_keys). Other boards step to the next profile instead.
+  bool grid_keys() const { return ui_ && profile_.has_scroll_buttons && !profile_.touch_screen; }
+  bool has_profile_grid() const { return profile_.touch_screen || grid_keys(); }
+  // Keys work the grid now: it is open and on screen.
+  bool grid_keys_live() const { return grid_keys() && profile_picker_open() && model_.screen == Screen::Profiles; }
+  // Moves the highlight one cell (+1 on, -1 back), round from the last cell to the first.
+  void profile_move(int dir);
+  // A cell of the grid was picked: its profile is asked for, or Settings opens.
+  void profile_choose(int cell);
   void set_agent_profile(const std::string& id);
   void profile_notice(std::string text);
 
@@ -641,6 +653,7 @@ class App {
   std::string profile_pending_;
   uint32_t profile_pending_at_ = 0;
   int profile_page_ = 0;  // first profile on the grid's page
+  int profile_sel_ = 0;   // grid_keys: the highlighted cell; the one after the last profile is Settings
   uint8_t profile_grid_ = 9;  // the `profile_grid` setting: profiles per page (4, 6, 9 or 16)
   // `language` is auto: follow the language Hermes sends in `welcome` (English until it does).
   bool lang_auto_ = false;
