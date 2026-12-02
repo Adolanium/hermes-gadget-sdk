@@ -155,7 +155,7 @@ Boards like the ESP32-S3-BOX family and the ESP32-S3-Touch-AMOLED-1.75 route aud
 - **Rotary encoder:** detents → `Up` / `Down`; push → `Talk`.
 - **A single button:** `Talk` only. Long-press handling for `Cancel` belongs in the port.
 
-Set `DeviceProfile::has_cancel_button`, `has_scroll_buttons` and the labels so the hint bar and the `hello` capabilities match the hardware.
+Set `DeviceProfile::has_cancel_button`, `has_scroll_buttons` and the labels so the hint bar and the `hello` capabilities match the hardware. Where a long press of the CANCEL key belongs to something else, such as a Linux launcher that ends the app while ESC is held, set `DeviceProfile::cancel_hold = false`: holding CANCEL then starts no new session (and leaves no interpreter mode), and the port offers `new-session` another way, for example a key chord that runs the console command.
 
 ## Sensors
 
@@ -194,4 +194,4 @@ For runnable Linux examples, see [Home Assistant and MQTT](home-automation.md). 
 
 ## A non-ESP32 device
 
-Anything that can run C++17 can host the core: a Raspberry Pi with a small display, a Zephyr board, a Linux handheld. Implement the six HAL interfaces and an event loop that calls `App::tick()`. The simulator's `firmware/sim/src/hgsim.cpp` is the smallest complete port. Devices that cannot run the core can speak [the protocol](protocol.md) directly.
+Anything that can run C++17 can host the core: a Raspberry Pi with a small display, a Zephyr board, a Linux handheld. Implement the six HAL interfaces and an event loop that calls `App::tick()`. The simulator's `firmware/sim/src/hgsim.cpp` is the smallest complete port. A complete one for a Linux handheld, with framebuffer, PipeWire audio, a keyboard and a camera, is the [M5Stack CardputerZero app](https://github.com/GottZ/hermes-gadget-cardputerzero), kept in its own repository ([supported hardware](supported-hardware.md#ports-in-other-repositories)). Devices that cannot run the core can speak [the protocol](protocol.md) directly.

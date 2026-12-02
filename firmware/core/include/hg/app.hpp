@@ -49,6 +49,10 @@ struct DeviceProfile {
   bool drop_silent_recordings = false;
   uint32_t speaker_rate = 16000;
   bool has_cancel_button = true;
+  // Holding CANCEL for 2 s starts a new session (in interpreter mode: leaves it). A board whose
+  // long CANCEL press belongs to something else, such as a launcher that ends the app on a held
+  // ESC, turns it off and starts a session another way (the console's `new-session`).
+  bool cancel_hold = true;
   bool has_scroll_buttons = false;
   std::string talk_label = "TALK";
   std::string cancel_label = "CANCEL";

@@ -1655,6 +1655,20 @@ TEST("app: holding CANCEL starts a new session; a short press still cancels") {
   CHECK(r.fake.last("cancel") == nullptr);  // the release does not also cancel
 }
 
+TEST("app: a board without the CANCEL hold starts no session from a held CANCEL") {
+  hg::DeviceProfile p = Rig::profile("ws://hermes.local:8765/gadget");
+  p.cancel_hold = false;  // the launcher owns a long ESC
+  Rig r(p);
+  r.bring_online(true);
+  r.app.on_button(hg::Button::Cancel, true);
+  r.advance(3000);
+  CHECK(r.fake.last("session.new") == nullptr);
+  CHECK(r.app.model().hint.find("New session in") != 0);  // no countdown either
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK(r.app.console("new-session") == "@ok new-session");  // the port's own way still works
+  CHECK(r.fake.last("session.new") != nullptr);
+}
+
 TEST("app: a new session discards a recording in progress") {
   Rig r;
   r.bring_online(true);
