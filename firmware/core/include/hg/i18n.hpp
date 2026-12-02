@@ -333,7 +333,7 @@ enum class Msg : uint16_t {
 };
 constexpr size_t kMessageCount = static_cast<size_t>(Msg::Count);
 
-enum class Lang : uint8_t { En, Es, Count };
+enum class Lang : uint8_t { En, Es, De, Zh, Ja, Count };
 constexpr size_t kLangCount = static_cast<size_t>(Lang::Count);
 
 // One entry of a translation table.
@@ -347,8 +347,15 @@ struct LangInfo {
   const char* name;  // in the language itself, as the settings menu shows it
 };
 const LangInfo& info(Lang lang);
+// Whether this build offers `lang`. Chinese and Japanese are written in characters only the
+// 12x12 font draws (HG_CJK_FONT, docs/cjk.md), so a build without it leaves them out: they do
+// not parse, and the settings menu steps past them. A port that can restart into a build with
+// the font (two binaries, one per line pitch) sets HG_I18N_OFFER_ALL=1 for the build without
+// it: the languages are then offered there too, and the port restarts when one is chosen.
+bool offered(Lang lang);
+// The language with this code, if this build offers it.
 std::optional<Lang> parse(std::string_view code);
-// The language after `lang`, wrapping: the settings menu steps through them.
+// The offered language after `lang`, wrapping: the settings menu steps through them.
 Lang next(Lang lang);
 
 // The message in `lang`, as the font draws it (fold_to_font); English where the

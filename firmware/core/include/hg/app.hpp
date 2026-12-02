@@ -164,6 +164,11 @@ class App {
   void add_action(Action action);
   // Local settings and hardware checks. No microphone samples leave the device.
   bool open_settings();
+  // The settings at their Language row. A port that restarts to change fonts (hg/i18n.hpp,
+  // offered) comes back to where the user was.
+  bool open_settings_at_language();
+  // The language the screen is in.
+  i18n::Lang language() const { return lang_; }
   void close_settings();
   bool settings_open() const { return menu_ != Menu::Closed; }
   bool settings_title_hit(int x, int y) const;

@@ -10,6 +10,12 @@ namespace hg::i18n {
 // Translation tables, one per language other than English (i18n_<code>.cpp).
 extern const Entry kSpanish[];
 extern const size_t kSpanishCount;
+extern const Entry kGerman[];
+extern const size_t kGermanCount;
+extern const Entry kChinese[];
+extern const size_t kChineseCount;
+extern const Entry kJapanese[];
+extern const size_t kJapaneseCount;
 
 namespace {
 
@@ -22,6 +28,9 @@ const char* const kEnglish[kMessageCount] = {
 const LangInfo kLangs[kLangCount] = {
     {"en", "English"},
     {"es", "Español"},
+    {"de", "Deutsch"},
+    {"zh", "中文"},
+    {"ja", "日本語"},
 };
 
 struct Table {
@@ -32,6 +41,9 @@ struct Table {
 Table table_for(Lang lang) {
   switch (lang) {
     case Lang::Es: return {kSpanish, kSpanishCount};
+    case Lang::De: return {kGerman, kGermanCount};
+    case Lang::Zh: return {kChinese, kChineseCount};
+    case Lang::Ja: return {kJapanese, kJapaneseCount};
     default: return {nullptr, 0};
   }
 }
@@ -97,13 +109,28 @@ const LangInfo& info(Lang lang) {
   return kLangs[l < kLangCount ? l : 0];
 }
 
+#ifndef HG_I18N_OFFER_ALL
+#define HG_I18N_OFFER_ALL 0
+#endif
+
+bool offered(Lang lang) {
+  if (static_cast<size_t>(lang) >= kLangCount) return false;
+  if (lang == Lang::Zh || lang == Lang::Ja) return HG_CJK_FONT || HG_I18N_OFFER_ALL;
+  return true;
+}
+
 std::optional<Lang> parse(std::string_view code) {
   for (size_t i = 0; i < kLangCount; ++i)
-    if (code == kLangs[i].code) return static_cast<Lang>(i);
+    if (code == kLangs[i].code && offered(static_cast<Lang>(i))) return static_cast<Lang>(i);
   return std::nullopt;
 }
 
-Lang next(Lang lang) { return static_cast<Lang>((static_cast<size_t>(lang) + 1) % kLangCount); }
+Lang next(Lang lang) {
+  size_t l = static_cast<size_t>(lang);
+  do l = (l + 1) % kLangCount;
+  while (!offered(static_cast<Lang>(l)));
+  return static_cast<Lang>(l);
+}
 
 const char* english(Msg id) {
   const size_t i = static_cast<size_t>(id);

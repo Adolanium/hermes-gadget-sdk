@@ -238,7 +238,7 @@ void App::settings_input(Button button, bool pressed) {
       break;
     case Menu::Language: {
       // English, each translation, then auto (follow Hermes), then English again.
-      const bool last = static_cast<size_t>(lang_) + 1 >= i18n::kLangCount;
+      const bool last = static_cast<size_t>(i18n::next(lang_)) <= static_cast<size_t>(lang_);
       console(std::string("set language ") +
               (lang_auto_ ? "en" : last ? "auto" : i18n::info(i18n::next(lang_)).code));
       break;
@@ -394,6 +394,13 @@ App::Menu App::settings_item_at(int row) const {
     if (menu_offered(item) && row-- == 0) return item;
   }
   return Menu::Closed;
+}
+
+bool App::open_settings_at_language() {
+  if (!settings_open() && !open_settings()) return false;
+  settings_select(Menu::Language);
+  update_model();
+  return true;
 }
 
 void App::settings_select(Menu item) {
