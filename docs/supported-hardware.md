@@ -70,6 +70,14 @@ Raspberry Pi 4 and 5 have an experimental [Linux client](linux.md) for 64-bit Ra
 
 See the [Linux guide](linux.md) for installation and peripherals, and the [verification table](hardware-validation.md) for testing status.
 
+## Ports in other repositories
+
+These run the device core from this repository on hardware it has no profile for. They are built, released and supported in their own repositories, and nothing here builds or tests them.
+
+| Device | Port | Status |
+|---|---|---|
+| M5Stack CardputerZero (Raspberry Pi CM0, Linux, 320x170 display, keyboard, microphone and speaker) | [GottZ/hermes-gadget-cardputerzero](https://github.com/GottZ/hermes-gadget-cardputerzero): the core hosted natively on Linux as an app for the device's launcher and store. Hold TAB to talk, type on the keyboard, ESC goes back | Experimental. Its own [coverage table](https://github.com/GottZ/hermes-gadget-cardputerzero/blob/main/docs/coverage.md) says what ran on a device; there is no physical report in this repository |
+
 ## Other hardware
 
 Other boards need a [port](porting.md). Check the existing wiring and driver support before choosing hardware with a different display, audio codec, or power controller.
