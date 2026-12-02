@@ -157,6 +157,8 @@ Boards like the ESP32-S3-BOX family and the ESP32-S3-Touch-AMOLED-1.75 route aud
 
 Set `DeviceProfile::has_cancel_button`, `has_scroll_buttons` and the labels so the hint bar and the `hello` capabilities match the hardware. Where a long press of the CANCEL key belongs to something else, such as a Linux launcher that ends the app while ESC is held, set `DeviceProfile::cancel_hold = false`: holding CANCEL then starts no new session (and leaves no interpreter mode), and the port offers `new-session` another way, for example a key chord that runs the console command.
 
+A single `Talk` key that also cancels has to hold its press until it knows which it is: send `Talk, true` on the release, and answer the `Cancel` tap instead once the hold threshold passes. Two `App` calls keep that safe. `app.talk_press_irreversible()` says whether a withheld press can still be undone — an open tap-mode recording, or a question on screen, whose `Cancel` release would answer "no": when it is false and the key is still down, drop the press rather than replay it. `app.hold_end_of_speech(true)` freezes the silence detector between the confirmed press and the decision, so a pause neither ends the utterance (which on a tap-mode board sends it) nor counts as the silence that gives up on one; `false` releases it at the decision. `port_buttons.cpp` does both for the AI Passport.
+
 ## Sensors
 
 Call `app.set_sensor("co2_ppm", value)` whenever you have a reading; the core rate-limits reporting. The agent sees the latest values (with their age) through `gadget_devices`. Sensor names are free-form; include the unit (`temperature_c`, `humidity_pct`).
