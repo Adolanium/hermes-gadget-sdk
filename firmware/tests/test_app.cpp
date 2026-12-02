@@ -2312,6 +2312,47 @@ TEST("settings: hardware checks are local and prompts release the microphone") {
   CHECK(!r.app.open_settings());
 }
 
+TEST("settings: a board whose CANCEL is a back key ends a check with it, then leaves the menu") {
+  hg::DeviceProfile p = Rig::profile("ws://hermes.local:8765/gadget");
+  p.has_scroll_buttons = true;
+  p.cancel_label = "ESC";
+  p.cancel_back = true;  // a keyboard: ESC is back
+  Rig r(p);
+  r.bring_online(true);
+  auto down = [&r](int n) {
+    for (int i = 0; i < n; ++i) r.app.on_button(hg::Button::Down, true), r.app.on_button(hg::Button::Down, false);
+  };
+  CHECK(r.app.open_settings());
+  CHECK_EQ(r.app.model().hint, std::string("TALK: change | ESC: back"));
+  down(3);
+  CHECK_EQ(r.app.model().detail, std::string("Microphone check"));
+  r.app.console("talk");
+  r.app.console("release");
+  CHECK(r.fake.mic_on);
+  r.app.console("cancel");  // ends the check; the row stays
+  CHECK(!r.fake.mic_on);
+  CHECK(r.app.settings_open());
+  CHECK_EQ(r.app.model().detail, std::string("Microphone check"));
+  CHECK(r.app.model().body.find("Check stopped") != std::string::npos);
+  down(3);
+  CHECK_EQ(r.app.model().detail, std::string("Input check"));
+  r.app.console("talk");
+  r.app.console("release");
+  r.app.on_button(hg::Button::Cancel, true);  // the input check still names the button
+  CHECK(r.app.model().body.find("CANCEL pressed") != std::string::npos);
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK_EQ(r.app.model().detail, std::string("Input check"));
+  r.app.console("cancel");  // no check runs: back out of the menu
+  CHECK(!r.app.settings_open());
+  // The default is unchanged: CANCEL steps to the next item.
+  Rig d;
+  d.bring_online(true);
+  CHECK(d.app.open_settings());
+  d.app.console("cancel");
+  CHECK(d.app.settings_open());
+  CHECK_EQ(d.app.model().settings_sel, 1);
+}
+
 TEST("settings: title hold and a drag on the list work without starting a recording") {
   Rig r(Rig::touch_profile());
   r.bring_online(true);

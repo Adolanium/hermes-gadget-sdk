@@ -26,6 +26,7 @@ namespace hg::i18n {
   X(Settings,               "Settings") \
   X(SettingsHintTouch,      "Tap: change | Drag: scroll") \
   X(SettingsHintButtons,    "{0}: change | {1}: next") \
+  X(SettingsHintBack,       "{0}: change | {1}: back") \
   X(SpeakerVolume,          "Speaker volume") \
   X(ChangesSaved,           "Changes are saved.") \
   X(NoSpeakerDriver,        "No speaker driver is active.") \
