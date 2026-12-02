@@ -8,15 +8,24 @@ namespace hg::font {
 
 #if HG_CJK_FONT
 
-const uint8_t* cjk_glyph(char32_t cp) {
-  int lo = 0, hi = kCjkGlyphCount - 1;
+namespace {
+
+const uint8_t* find(const uint32_t* codepoints, const uint8_t* bitmaps, int count, char32_t cp) {
+  int lo = 0, hi = count - 1;
   while (lo <= hi) {
     const int mid = (lo + hi) / 2;
-    if (kCjkCodepoints[mid] == cp) return kCjkBitmaps + mid * kCjkBytes;
-    if (kCjkCodepoints[mid] < cp) lo = mid + 1;
+    if (codepoints[mid] == cp) return bitmaps + mid * kCjkBytes;
+    if (codepoints[mid] < cp) lo = mid + 1;
     else hi = mid - 1;
   }
   return nullptr;
+}
+
+}  // namespace
+
+const uint8_t* cjk_glyph(char32_t cp) {
+  if (const uint8_t* g = find(kCjkCodepoints, kCjkBitmaps, kCjkGlyphCount, cp)) return g;
+  return find(kCjkJaCodepoints, kCjkJaBitmaps, kCjkJaGlyphCount, cp);
 }
 
 int columns(char32_t cp) {
