@@ -11114,6 +11114,24 @@ TEST("profiles (keys): UP and DOWN move the highlight over the pages, and round 
   CHECK(!r.fake.mic_on);
 }
 
+TEST("profiles (keys): changing Profiles per page under the open grid keeps the highlighted cell on the page shown") {
+  Rig r(scroll_profile());
+  r.fake.kv["profile_grid"] = "4";
+  welcome_with_roster(r, 16, "p5");
+  CHECK(r.app.open_profile_picker());
+  press(r, hg::Button::Down);
+  CHECK_EQ(r.app.model().item_sel, 6);
+  CHECK_EQ(r.app.model().scroll, 4);
+  for (const char* grid : {"6", "9", "16", "4"}) {
+    r.app.console(std::string("set profile_grid ") + grid);
+    CHECK(r.app.profile_picker_open());
+    const int per = r.app.profile_per_page();
+    CHECK(per > 0);
+    CHECK_EQ(r.app.model().item_sel, 6);
+    CHECK_EQ(r.app.model().scroll, 6 / per * per);  // the page that holds cell 6
+  }
+}
+
 TEST("profiles (keys): the highlighted cell is drawn on the selected row's colour and moves with the keys") {
   Rig r(scroll_profile());
   welcome_with_roster(r, 3, "p0");

@@ -3167,6 +3167,10 @@ void App::update_model() {
       }
     }
     m.grid = profile_grid_;
+    // With keys the page is the one that holds the highlight, also when Profiles per page changed
+    // under the open grid.
+    if (grid_keys() && ui_)
+      if (const int per = ui_->profile_per_page(m); per > 0) profile_page_ = profile_sel_ / per * per;
     m.scroll = profile_page_;
   } else if (overlay_ == Overlay::Widgets && !widgets_.empty()) {
     // The whole panel is the widget's. Left open, the resting state takes turns: each minute
