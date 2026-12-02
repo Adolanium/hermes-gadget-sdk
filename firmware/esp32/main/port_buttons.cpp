@@ -137,15 +137,20 @@ void Buttons::poll_ladder(hg::App& app) {
     if (key_ < 0 || cancelled_) return;
     if (static_cast<int>(ladder_cfg_.cancel_long_press) != key_) return;
     if (now - key_since_us_ < static_cast<int64_t>(ladder_cfg_.cancel_long_press_ms) * 1000) return;
-    // A board with no Cancel key holds its OK key instead: a whole CANCEL tap
-    // aborts the recording, in the order the touch board uses (CANCEL pressed and
-    // released while the key is still held, then the key). Letting go of the key
-    // first would send the recording instead of dropping it.
-    const bool press_reported = !deferred_press_;
-    deferred_press_ = false;
+    // A board with no Cancel key holds its OK key instead. A press that was never
+    // reported needs no cancelling: holding it simply voids it, and that is what
+    // keeps a question unanswered and a recording unsent. A reported press is
+    // aborted the way the touch board does it — a whole CANCEL tap while the key
+    // is still held, then the key's release; letting go of the key first would
+    // send the recording instead of dropping it.
+    if (deferred_press_) {
+      deferred_press_ = false;
+      cancelled_ = true;
+      return;
+    }
     app.on_button(hg::Button::Cancel, true);
     app.on_button(hg::Button::Cancel, false);
-    if (press_reported) app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
+    app.on_button(role_to_button(ladder_cfg_.windows[key_].role), false);
     cancelled_ = true;
     return;
   }
@@ -163,7 +168,13 @@ void Buttons::poll_ladder(hg::App& app) {
     // release is what sends it, so report the press first.
     if (deferred_press_) {
       deferred_press_ = false;
-      app.on_button(role_to_button(ladder_cfg_.windows[key_].role), true);
+      // Still the same irrecoverable act? Then this release carries it out: the
+      // recording is sent, or the question answered. Otherwise the recording ended
+      // on its own limit or the question expired while the key was held, and
+      // replaying the press would start a new recording instead.
+      if (app.talk_press_irreversible()) {
+        app.on_button(role_to_button(ladder_cfg_.windows[key_].role), true);
+      }
     }
     // A long press already replaced the key with a CANCEL that was pressed and
     // released then; nothing is left to lift.
@@ -176,9 +187,10 @@ void Buttons::poll_ladder(hg::App& app) {
   pending_since_us_ = now;
   if (key_ >= 0) {
     const bool ok_key = static_cast<int>(ladder_cfg_.cancel_long_press) == key_;
-    if (ok_key && app.recording_hands_free()) {
-      // Holding this key cancels, and a press now would send the recording the
-      // hold means to discard: wait for the release or the hold to decide.
+    if (ok_key && app.talk_press_irreversible()) {
+      // Holding this key voids the press, and reporting it now would send the
+      // recording or answer the question the hold means to leave alone: wait for
+      // the release or the hold to decide.
       deferred_press_ = true;
     } else {
       app.on_button(role_to_button(ladder_cfg_.windows[key_].role), true);
