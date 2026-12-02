@@ -570,7 +570,9 @@ straight from M5Stack's CoreS3 camera table:
 
 Captures are 640×480 tightly packed RGB565, byte-swapped on-device to the
 little-endian layout the gateway documents; the frame buffer lives in PSRAM.
-The driver is [esp32-camera](https://github.com/espressif/esp32-camera).
+The driver is [esp32-camera](https://github.com/espressif/esp32-camera), built
+with only its GC0308 support: the board's `sdkconfig.defaults` turns off the
+other sensors' drivers, which would only add to the image.
 
 The camera also has a **camera mode**: the settings menu's **Camera** item
 (shown only on boards whose port provides a camera) opens the device's own
