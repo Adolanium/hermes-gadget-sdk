@@ -31,13 +31,13 @@ std::vector<Lang> translations() {
 }
 
 // The translations whose one-line texts are measured in this build. The 12x12 font's taller rows
-// give some panels another text scale, and the tables written for the 5x7 font are measured
-// where they are used, in the build without it; the build with the font measures the two
-// languages only it draws.
+// give some panels another text scale, and Spanish was written before a build with the font ran
+// these tests: there "Esperan: 30", "Activas: 30" and "en reposo" are cut on the 360x360 round
+// panel at font scale 2. It is measured in the build without the font only.
 std::vector<Lang> measured() {
   std::vector<Lang> out;
   for (Lang lang : translations())
-    if (!HG_CJK_FONT || lang == Lang::Zh || lang == Lang::Ja) out.push_back(lang);
+    if (!HG_CJK_FONT || lang != Lang::Es) out.push_back(lang);
   return out;
 }
 
@@ -268,7 +268,7 @@ Columns columns(int w, int h, bool round, uint8_t font_scale = 1) {
   c.button = (bw - 2 * s) / cell;
   // A long dashboard scrolls and gives up 2s on the right; take that worst case.
   const int right = aw - margin - 2 * s;
-  const int dot = std::max(2, hg::font::kGlyphHeight * s / 3);
+  const int dot = std::max(2, hg::font::kTextRows * s / 3);
   c.dash_heading = (right - margin) / cell;
   c.dash_value = (right - (margin + 2 * dot + 3 * s)) / cell / 2;
   return c;

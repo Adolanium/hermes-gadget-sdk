@@ -48,13 +48,23 @@ Table table_for(Lang lang) {
   }
 }
 
+// The languages that have a table in this build, and so a cache below. Chinese and Japanese,
+// the last two, are compiled only with the 12x12 font: a build without it keeps no cache for
+// them and reads them as English.
+static_assert(static_cast<size_t>(Lang::Zh) + 2 == kLangCount && static_cast<size_t>(Lang::Ja) + 1 == kLangCount);
+constexpr size_t kTableCount = HG_CJK_FONT ? kLangCount : static_cast<size_t>(Lang::Zh);
+size_t slot(Lang lang) {
+  const size_t l = static_cast<size_t>(lang);
+  return l < kTableCount ? l : static_cast<size_t>(Lang::En);
+}
+
 // Message id -> translation as written, built once per language.
 const std::array<const char*, kMessageCount>& written(Lang lang) {
-  static std::array<std::array<const char*, kMessageCount>, kLangCount> tables{};
-  static std::array<bool, kLangCount> built{};
-  const size_t l = static_cast<size_t>(lang);
+  static std::array<std::array<const char*, kMessageCount>, kTableCount> tables{};
+  static std::array<bool, kTableCount> built{};
+  const size_t l = slot(lang);
   if (!built[l]) {
-    const Table t = table_for(lang);
+    const Table t = table_for(static_cast<Lang>(l));
     for (size_t i = 0; i < t.count; ++i) {
       const size_t id = static_cast<size_t>(t.entries[i].id);
       if (id < kMessageCount) tables[l][id] = t.entries[i].text;
@@ -72,12 +82,12 @@ bool drawable(std::string_view s) {
 
 // Message id -> text as drawn: the translation folded to the font, else English.
 const std::array<const char*, kMessageCount>& drawn(Lang lang) {
-  static std::array<std::array<const char*, kMessageCount>, kLangCount> tables{};
-  static std::array<bool, kLangCount> built{};
+  static std::array<std::array<const char*, kMessageCount>, kTableCount> tables{};
+  static std::array<bool, kTableCount> built{};
   static std::deque<std::string> folded;  // owns the folded copies; a deque never moves them
-  const size_t l = static_cast<size_t>(lang);
+  const size_t l = slot(lang);
   if (!built[l]) {
-    const auto& w = written(lang);
+    const auto& w = written(static_cast<Lang>(l));
     for (size_t i = 0; i < kMessageCount; ++i) {
       const char* s = w[i] ? w[i] : kEnglish[i];
       if (!drawable(s)) {

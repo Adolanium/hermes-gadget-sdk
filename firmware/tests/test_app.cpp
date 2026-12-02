@@ -5264,8 +5264,10 @@ TEST("language: English by default, and set language switches the device's own t
   CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
 }
 
-// The codes `set language` names: Chinese and Japanese only in a build with the 12x12 font.
-const std::string kLanguageCodes = HG_CJK_FONT ? "en es de zh ja auto" : "en es de auto";
+// The codes `set language` names: Chinese and Japanese only where the build offers them (with
+// the 12x12 font, or HG_I18N_OFFER_ALL).
+const bool kOffersCjk = hg::i18n::offered(hg::i18n::Lang::Zh);
+const std::string kLanguageCodes = kOffersCjk ? "en es de zh ja auto" : "en es de auto";
 
 TEST("language: an unknown code is refused and changes nothing") {
   Rig r;
@@ -5311,13 +5313,13 @@ TEST("language: the settings menu has a Language item that steps through the lan
   CHECK(r.app.model().body.find("Deutsch") != std::string::npos);
   r.app.console("talk");
   r.app.console("release");
-  if (HG_CJK_FONT) {  // Chinese and Japanese are offered only with the 12x12 font
+  if (kOffersCjk) {  // drawn only with the 12x12 font
     CHECK_EQ(r.fake.kv["language"], std::string("zh"));
-    CHECK_EQ(r.app.model().detail, std::string("语言 / Language"));
+    if (HG_CJK_FONT) CHECK_EQ(r.app.model().detail, std::string("语言 / Language"));
     r.app.console("talk");
     r.app.console("release");
     CHECK_EQ(r.fake.kv["language"], std::string("ja"));
-    CHECK_EQ(r.app.model().detail, std::string("言語 / Language"));
+    if (HG_CJK_FONT) CHECK_EQ(r.app.model().detail, std::string("言語 / Language"));
     r.app.console("talk");
     r.app.console("release");
   }
@@ -6209,8 +6211,8 @@ TEST("language: auto is English when Hermes names none, or one this firmware lac
     Rig r;
     r.fake.kv["language"] = "auto";
     welcome_with_language(r, id);
-    // Chinese and Japanese are in a build with the 12x12 font; zh-hant falls back to zh there.
-    const bool has = HG_CJK_FONT && (std::string(id) == "zh-hant" || std::string(id) == "ja");
+    // Chinese and Japanese are in a build that offers them; zh-hant falls back to zh there.
+    const bool has = kOffersCjk && (std::string(id) == "zh-hant" || std::string(id) == "ja");
     CHECK((r.app.model().lang == hg::i18n::Lang::En) == !has);
     if (!has) CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
   }
