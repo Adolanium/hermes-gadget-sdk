@@ -50,7 +50,7 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 
 | Board | Controls | Audio |
 |---|---|---|
-| [FoloToy AI Passport](hardware.md#folotoy-ai-passport) | One tap on ok on the right side records and a second sends; holding it 800 ms cancels; the two keys above it scroll and pick in menus. Settings stay on the USB console, since the three keys share one ADC pin and the Talk+Cancel chord cannot assemble | One ES8311 for the analog microphone and the speaker. 500 mAh cell with a CW2017 gauge. No PSRAM, so replies are text. Experimental; partial physical report on one unit |
+| [FoloToy AI Passport](hardware.md#folotoy-ai-passport) | One tap on ok on the right side records and a second sends; holding it 800 ms cancels; the two keys above it scroll and pick in menus. Settings stay on the USB console, since the three keys share one ADC pin and the Talk+Cancel chord cannot assemble | One ES8311 for the analog microphone and the speaker. 500 mAh cell with a CW2017 gauge. No PSRAM, so no image replies: the screen draws text in bands and the speaker plays the spoken reply. Experimental; partial physical report on one unit |
 
 ## ESP32-P4 boards
 

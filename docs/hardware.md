@@ -1878,11 +1878,11 @@ One consequence of three keys sharing one ADC pin: the core cannot see two of th
 
 The console must stay on USB Serial/JTAG: the UART0 TX pin is the panel's backlight (GPIO 21), so a UART console would fight the LEDC channel.
 
-**Build and flash** it with PlatformIO:
+**Build it** with PlatformIO; nothing is written to the board yet:
 
 ```bash
 cd firmware/esp32
-pio run -e ai-passport -t upload
+pio run -e ai-passport
 ```
 
 or with ESP-IDF 6.x directly:
@@ -1893,19 +1893,20 @@ idf.py set-target esp32c3
 idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ai-passport/sdkconfig.defaults" build
 ```
 
-To keep the factory firmware recoverable, read it back first (the USB-Serial/JTAG peripheral needs no button):
+**Back up the factory firmware before the first write**, so the recovery image is the original: the USB-Serial/JTAG peripheral needs no button.
 
 ```bash
 esptool.py --chip esp32c3 read_flash 0x0 0x800000 ai-passport-factory.bin
 ```
 
-Then flash the merged image over the whole chip; the device reboots into Hermes Gadget, its Wi-Fi setup hotspot starts, and the display shows the pairing prompt:
+**Flash it.** A first install writes a merged image over the whole chip: package one from the build above, then write it at `0x0`, and the device reboots into Hermes Gadget with its Wi-Fi setup hotspot up and the pairing prompt on screen.
 
 ```bash
-esptool.py --chip esp32c3 write_flash 0x0 build/ai-passport.bin
+python tools/package_release.py --board ai-passport --out dist
+esptool.py --chip esp32c3 write_flash 0x0 dist/hermes-gadget-ai-passport-<version>.bin
 ```
 
-A merged image at `0x0` also writes over the NVS partition, so the device comes back with a new identity, no Wi-Fi and no pairing; it is the right first install and the wrong way to update. `pio run -e ai-passport -t upload` and `idf.py flash` write the app partition only and keep the identity.
+A merged image at `0x0` also writes over the NVS partition, so the device comes back with a new identity, no Wi-Fi and no pairing; it is the right first install and the wrong way to update. To update a device that already runs Hermes Gadget, write the app partition only and keep the identity: `pio run -e ai-passport -t upload`, or `idf.py flash` after the build above.
 
 ### First flash: what to check
 
