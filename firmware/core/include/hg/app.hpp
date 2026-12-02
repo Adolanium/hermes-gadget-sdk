@@ -317,6 +317,10 @@ class App {
   bool talk_press_irreversible() const {
     return (mode_ == Mode::Listening && hands_free_) || prompt_showing();
   }
+  // A port whose TALK key also cancels holds the press back until it knows which:
+  // while held, the silence detector must not end the utterance on a pause, or the
+  // recording reaches Hermes before the hold that cancels it can happen.
+  void hold_end_of_speech(bool held) { vad_held_ = held; }
   // The last time Hermes sent a frame other than its heartbeat ping (0: none yet). The
   // port lets Wi-Fi sleep deeper only after a quiet while (wifi_power.hpp).
   uint32_t traffic_at() const { return traffic_at_; }
@@ -838,6 +842,9 @@ class App {
   Mode mode_ = Mode::Idle;
   uint32_t mode_since_ = 0;
   bool hands_free_ = false;
+  // The port holds TALK down with a press still undecided: the VAD skips its input,
+  // so a pause neither ends nor abandons the utterance until the port decides.
+  bool vad_held_ = false;
   uint8_t mic_stream_ = 0;
   uint32_t mic_unsent_ = 0;  // frames of this recording the transport refused (or, buffered, that didn't fit)
   // This recording goes through rec_. rec_live_: the current connection carries its upload

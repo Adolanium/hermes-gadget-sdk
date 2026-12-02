@@ -2040,6 +2040,7 @@ void App::start_listening(bool hands_free) {
   vc.sample_rate = profile_.mic_rate;
   vc.min_threshold = profile_.vad_min_rms;  // the board's microphone level
   vad_.reset(vc);
+  vad_held_ = false;  // a new utterance starts undecided, whatever the last key did
   rec_on_ = rec_.ready();
   rec_.clear();
   rec_done_ = rec_deadline_ = false;
@@ -2313,6 +2314,9 @@ void App::on_mic_samples(const int16_t* samples, size_t count) {
   // A held recording ends with the button; on a board that drops silent ones, the detector
   // only notes whether anyone spoke. The other boards skip its filter in hold mode.
   if (!hands_free_ && !profile_.drop_silent_recordings) return;
+  // Held by the port (see App::hold_end_of_speech): the pause is a decision in
+  // progress, not the end of the utterance.
+  if (vad_held_) return;
   const Vad::Result r = vad_.feed(samples, count);
   if (hands_free_) {
     if (r == Vad::Result::EndOfSpeech) {

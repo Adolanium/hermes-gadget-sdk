@@ -145,6 +145,7 @@ void Buttons::poll_ladder(hg::App& app) {
     // send the recording instead of dropping it.
     if (deferred_press_) {
       deferred_press_ = false;
+      app.hold_end_of_speech(false);
       cancelled_ = true;
       return;
     }
@@ -168,11 +169,13 @@ void Buttons::poll_ladder(hg::App& app) {
     // release is what sends it, so report the press first.
     if (deferred_press_) {
       deferred_press_ = false;
+      app.hold_end_of_speech(false);
+      const bool irrev = app.talk_press_irreversible();
       // Still the same irrecoverable act? Then this release carries it out: the
       // recording is sent, or the question answered. Otherwise the recording ended
       // on its own limit or the question expired while the key was held, and
       // replaying the press would start a new recording instead.
-      if (app.talk_press_irreversible()) {
+      if (irrev) {
         app.on_button(role_to_button(ladder_cfg_.windows[key_].role), true);
       }
     }
@@ -187,11 +190,14 @@ void Buttons::poll_ladder(hg::App& app) {
   pending_since_us_ = now;
   if (key_ >= 0) {
     const bool ok_key = static_cast<int>(ladder_cfg_.cancel_long_press) == key_;
-    if (ok_key && app.talk_press_irreversible()) {
+    const bool irrev = app.talk_press_irreversible();
+    if (ok_key && irrev) {
       // Holding this key voids the press, and reporting it now would send the
       // recording or answer the question the hold means to leave alone: wait for
-      // the release or the hold to decide.
+      // the release or the hold to decide, and keep the silence detector from
+      // ending the utterance (or giving up on it) in the meantime.
       deferred_press_ = true;
+      app.hold_end_of_speech(true);
     } else {
       app.on_button(role_to_button(ladder_cfg_.windows[key_].role), true);
     }
