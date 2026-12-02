@@ -23,6 +23,11 @@ constexpr int kAsciiYOffset = 3;
 constexpr int kCellHeight = 9;
 constexpr int kAsciiYOffset = 0;
 #endif
+// Rows a line of text takes from the y given to Canvas::text(), at scale 1: the 5x7 glyph, or
+// with the CJK font its 12 rows, in which the 5x7 letters sit at rows 3 to 9. What a layout
+// centres or leaves room for is this, not the 5x7 glyph: centred on 7 rows, a 12-row character
+// runs 5 rows past its place and Latin letters sit 3 rows low.
+constexpr int kTextRows = HG_CJK_FONT ? 12 : kGlyphHeight;
 
 // Text is UTF-8. The font draws printable ASCII, Latin-1 (U+00A0..U+00FF) and
 // the Russian alphabet (U+0410..U+044F, U+0401 Ё, U+0451 ё)

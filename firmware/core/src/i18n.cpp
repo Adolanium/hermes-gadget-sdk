@@ -10,6 +10,12 @@ namespace hg::i18n {
 // Translation tables, one per language other than English (i18n_<code>.cpp).
 extern const Entry kSpanish[];
 extern const size_t kSpanishCount;
+extern const Entry kGerman[];
+extern const size_t kGermanCount;
+extern const Entry kChinese[];
+extern const size_t kChineseCount;
+extern const Entry kJapanese[];
+extern const size_t kJapaneseCount;
 
 namespace {
 
@@ -22,6 +28,9 @@ const char* const kEnglish[kMessageCount] = {
 const LangInfo kLangs[kLangCount] = {
     {"en", "English"},
     {"es", "Español"},
+    {"de", "Deutsch"},
+    {"zh", "中文"},
+    {"ja", "日本語"},
 };
 
 struct Table {
@@ -32,17 +41,30 @@ struct Table {
 Table table_for(Lang lang) {
   switch (lang) {
     case Lang::Es: return {kSpanish, kSpanishCount};
+    case Lang::De: return {kGerman, kGermanCount};
+    case Lang::Zh: return {kChinese, kChineseCount};
+    case Lang::Ja: return {kJapanese, kJapaneseCount};
     default: return {nullptr, 0};
   }
 }
 
+// The languages that have a table in this build, and so a cache below. Chinese and Japanese,
+// the last two, are compiled only with the 12x12 font: a build without it keeps no cache for
+// them and reads them as English.
+static_assert(static_cast<size_t>(Lang::Zh) + 2 == kLangCount && static_cast<size_t>(Lang::Ja) + 1 == kLangCount);
+constexpr size_t kTableCount = HG_CJK_FONT ? kLangCount : static_cast<size_t>(Lang::Zh);
+size_t slot(Lang lang) {
+  const size_t l = static_cast<size_t>(lang);
+  return l < kTableCount ? l : static_cast<size_t>(Lang::En);
+}
+
 // Message id -> translation as written, built once per language.
 const std::array<const char*, kMessageCount>& written(Lang lang) {
-  static std::array<std::array<const char*, kMessageCount>, kLangCount> tables{};
-  static std::array<bool, kLangCount> built{};
-  const size_t l = static_cast<size_t>(lang);
+  static std::array<std::array<const char*, kMessageCount>, kTableCount> tables{};
+  static std::array<bool, kTableCount> built{};
+  const size_t l = slot(lang);
   if (!built[l]) {
-    const Table t = table_for(lang);
+    const Table t = table_for(static_cast<Lang>(l));
     for (size_t i = 0; i < t.count; ++i) {
       const size_t id = static_cast<size_t>(t.entries[i].id);
       if (id < kMessageCount) tables[l][id] = t.entries[i].text;
@@ -60,12 +82,12 @@ bool drawable(std::string_view s) {
 
 // Message id -> text as drawn: the translation folded to the font, else English.
 const std::array<const char*, kMessageCount>& drawn(Lang lang) {
-  static std::array<std::array<const char*, kMessageCount>, kLangCount> tables{};
-  static std::array<bool, kLangCount> built{};
+  static std::array<std::array<const char*, kMessageCount>, kTableCount> tables{};
+  static std::array<bool, kTableCount> built{};
   static std::deque<std::string> folded;  // owns the folded copies; a deque never moves them
-  const size_t l = static_cast<size_t>(lang);
+  const size_t l = slot(lang);
   if (!built[l]) {
-    const auto& w = written(lang);
+    const auto& w = written(static_cast<Lang>(l));
     for (size_t i = 0; i < kMessageCount; ++i) {
       const char* s = w[i] ? w[i] : kEnglish[i];
       if (!drawable(s)) {
@@ -97,13 +119,28 @@ const LangInfo& info(Lang lang) {
   return kLangs[l < kLangCount ? l : 0];
 }
 
+#ifndef HG_I18N_OFFER_ALL
+#define HG_I18N_OFFER_ALL 0
+#endif
+
+bool offered(Lang lang) {
+  if (static_cast<size_t>(lang) >= kLangCount) return false;
+  if (lang == Lang::Zh || lang == Lang::Ja) return HG_CJK_FONT || HG_I18N_OFFER_ALL;
+  return true;
+}
+
 std::optional<Lang> parse(std::string_view code) {
   for (size_t i = 0; i < kLangCount; ++i)
-    if (code == kLangs[i].code) return static_cast<Lang>(i);
+    if (code == kLangs[i].code && offered(static_cast<Lang>(i))) return static_cast<Lang>(i);
   return std::nullopt;
 }
 
-Lang next(Lang lang) { return static_cast<Lang>((static_cast<size_t>(lang) + 1) % kLangCount); }
+Lang next(Lang lang) {
+  size_t l = static_cast<size_t>(lang);
+  do l = (l + 1) % kLangCount;
+  while (!offered(static_cast<Lang>(l)));
+  return static_cast<Lang>(l);
+}
 
 const char* english(Msg id) {
   const size_t i = static_cast<size_t>(id);

@@ -45,7 +45,9 @@ if(HG_BUILD_TESTS)
 
   # The CJK font's tests, against a core built with it (docs/cjk.md), whatever HG_CJK_FONT says.
   hg_core_library(hg_core_cjk ON)
-  add_executable(hg_cjk_tests tests/main.cpp tests/test_cjk.cpp)
+  # test_i18n.cpp too: Chinese and Japanese are offered only with the font, so only here are
+  # their tables checked (complete, in the font, fitting where the English fits).
+  add_executable(hg_cjk_tests tests/main.cpp tests/test_cjk.cpp tests/test_i18n.cpp)
   target_link_libraries(hg_cjk_tests PRIVATE hg_core_cjk)
   if(MSVC)
     target_compile_options(hg_cjk_tests PRIVATE /utf-8)

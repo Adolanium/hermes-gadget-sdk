@@ -12,4 +12,9 @@ extern const int kCjkGlyphCount;
 extern const uint32_t kCjkCodepoints[];
 extern const uint8_t kCjkBitmaps[];
 
+// What Japanese needs and the table above lacks (font_cjk_ja_data.cpp): looked up second.
+extern const int kCjkJaGlyphCount;
+extern const uint32_t kCjkJaCodepoints[];
+extern const uint8_t kCjkJaBitmaps[];
+
 }  // namespace hg::font

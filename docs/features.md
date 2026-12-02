@@ -43,8 +43,8 @@ The screenshots come from the desktop simulator, which runs the same device core
 - **Settings menu.** A scrolling list with an icon, a name and a value on each row, including **Hermes profile** and **Profiles per page** when Hermes offers several profiles. On a touchscreen, drag to scroll, tap to change, and use the slider for volume and brightness. [Device settings](using-gadget.md#device-settings-and-hardware-checks)
 - **Hardware checks.** Microphone level, speaker tone, display colours, last button pressed, and device information, from the settings menu. [Device settings](using-gadget.md#device-settings-and-hardware-checks)
 - **Screen timeout.** The screen dims, then goes dark after 30 seconds to 5 minutes of rest. Replies and questions wake it. [Device settings](using-gadget.md#device-settings-and-hardware-checks)
-- **Device language.** The device's own text is in English or Spanish, or follows Hermes's language. [Language](using-gadget.md#language)
-- **Chinese text.** A build option adds a font of about 7,000 Chinese characters. [Chinese text](cjk.md)
+- **Device language.** The device's own text is in English, Spanish or German, with the CJK font also Chinese or Japanese, or follows Hermes's language. [Language](using-gadget.md#language)
+- **Chinese text.** A build option adds a font of about 7,000 Chinese characters and the 1,775 more that Japanese needs. [Chinese text](cjk.md)
 
 ## Battery and power
 
