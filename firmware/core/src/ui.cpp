@@ -647,7 +647,7 @@ void Ui::draw_frame(const UiModel& m) {
   }
   if (m.screen == Screen::Profiles)
     content.val(m.grid).val(m.face_row).val(m.mascot_row).val(m.settings_row).add(m.face ? m.face->hash : std::string())
-        .val(m.thumbs_rev).val(m.thumbs.size());
+        .val(m.thumbs_rev).val(m.thumbs.size()).val(m.item_sel);
   hashes[2] = content.get();
   hashes[3] = Hash().add(m.hint).get();
 
@@ -1488,6 +1488,8 @@ void Ui::draw_profiles(Canvas& c, const UiModel& m) {
     const int cx = ix + g.icon / 2, cy = iy + g.icon / 2;
     const uint16_t* thumb =
         static_cast<size_t>(item) < m.thumbs.size() && m.thumb_px ? m.thumbs[static_cast<size_t>(item)] : nullptr;
+    // The cell the keys highlight sits on the selected row's colour, as in the settings list.
+    if (item == m.item_sel) c.fill_round_rect(r.x + s, r.y, r.w - 2 * s, r.h, 3 * s, kBar);
     if (item == m.settings_row) {
       gear_icon(c, ix, iy, g.icon);
     } else if (item == m.face_row && m.face && m.face->rgb565) {

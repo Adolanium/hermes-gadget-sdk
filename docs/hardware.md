@@ -1696,14 +1696,14 @@ credentials are entered on the phone page or provisioned over USB.
 
 | Control | Action |
 |---|---|
-| Hold G0, speak, release | Voice request; tap selects in settings or answers a prompt |
+| Hold G0, speak, release | Voice request; tap selects in settings or the profile grid, or answers a prompt |
 | Type, then Enter | Open local editor and send a text message (up to 256 ASCII characters) |
 | Shift + character | Uppercase or printed symbol |
 | Backspace | Delete the last draft character |
 | Fn + Esc (the backtick key) | Discard draft, cancel recording/reply, or go Back |
-| Fn + ; / Fn + . | Scroll up / down; navigate settings |
+| Fn + ; / Fn + . | Scroll up / down; navigate settings and the profile grid |
 | Tab or Fn + Enter | Open settings |
-| Enter in settings or a prompt | Select / confirm |
+| Enter in settings, the profile grid or a prompt | Select / confirm |
 | Fn + P | Next configured Hermes profile |
 | Fn + Z | Screen off/on; Wi-Fi stays connected |
 

@@ -747,6 +747,10 @@ def test_devices_switch_hermes_profile_and_keep_it(loop_thread, tmp_path, make_s
         for _ in range(3):
             sim.console("cancel")
         sim.console("talk")
+        sim.console("release")  # this board has UP and DOWN: Hermes profile opens the grid, on Hermes
+        assert sim.wait_screen("profiles", timeout=3)
+        sim.tap("down")
+        sim.console("talk")
         sim.console("release")
         assert sim.wait_for(lambda: sim.status().get("profile") == "ops", timeout=5)
         assert hub.get(sim.status()["device_id"]).profile == "ops"
@@ -775,6 +779,9 @@ def test_a_double_press_of_talk_goes_back_to_the_default_profile(loop_thread, tm
         sim.console("settings")
         for _ in range(3):
             sim.console("cancel")
+        sim.console("talk")
+        sim.console("release")  # the profile grid, on Hermes
+        sim.tap("down")
         sim.console("talk")
         sim.console("release")
         assert sim.wait_for(lambda: sim.status().get("profile") == "ops", timeout=5)
@@ -1276,6 +1283,9 @@ def test_messages_are_read_while_a_switched_profiles_face_is_looked_up(loop_thre
         for _ in range(3):
             sim.console("cancel")
         sim.console("talk")
+        sim.console("release")  # the profile grid, on Hermes
+        sim.tap("down")
+        sim.console("talk")
         sim.console("release")
         sim.console("settings close")
         assert sim.wait_for(lambda: sim.status().get("profile") == "ops", timeout=5)
@@ -1656,11 +1666,43 @@ def test_a_thumbnail_lookup_that_fails_keeps_what_the_device_shows(loop_thread, 
         loop_thread.run(hub.stop())
 
 
-def test_a_board_without_a_touchscreen_or_room_gets_no_thumbnails(loop_thread, tmp_path, make_sim):
+def test_a_board_with_scroll_keys_gets_thumbnails_and_picks_from_the_grid(loop_thread, tmp_path, make_sim):
+    delegate = _Thumbs()
+    hub = _hub(loop_thread, tmp_path, delegate)
+    thumbs = lambda: [m for m in sim.received if m.get("type") == "face.thumb.start"]  # noqa: E731
+    try:
+        sim = make_sim(f"ws://127.0.0.1:{hub.bound_port}/gadget")  # UP and DOWN, no touchscreen
+        assert sim.wait_screen("ready", timeout=10)
+        hello = [m for m in sim.sent if m.get("type") == "hello"][-1]
+        px = hello["caps"]["faces"]["thumbs"]
+        assert 32 <= px <= 128 and hello["thumbs"] == {}
+        assert sim.wait_for(lambda: {m["profile"] for m in thumbs()} == {"ops", "lab"}, timeout=5)
+
+        sim.console("settings")
+        for _ in range(3):
+            sim.console("cancel")
+        sim.console("talk")
+        sim.console("release")  # Hermes profile opens the grid, on Default
+        assert sim.wait_screen("profiles", timeout=3)
+        sim.run_for(0.3)
+        pixels = array("H", sim.device.framebuffer_rows())
+        assert pixels.count(_rgb565(delegate.colours["ops"])) > 500
+        assert pixels.count(_rgb565(delegate.colours["lab"])) > 500
+        sim.tap("down")
+        sim.console("talk")
+        sim.console("release")  # Ops
+        assert sim.wait_for(lambda: sim.status().get("profile") == "ops", timeout=5)
+        assert sim.wait_screen("ready", timeout=3)
+    finally:
+        loop_thread.run(hub.stop())
+
+
+def test_a_board_without_the_profile_grid_gets_no_thumbnails(loop_thread, tmp_path, make_sim):
     delegate = _Thumbs()
     hub = _hub(loop_thread, tmp_path, delegate)
     try:
-        sim = make_sim(f"ws://127.0.0.1:{hub.bound_port}/gadget")  # buttons only
+        # TALK and CANCEL only: neither a touchscreen nor UP and DOWN to work the grid with.
+        sim = make_sim(f"ws://127.0.0.1:{hub.bound_port}/gadget", board="sim-240x240")
         assert sim.wait_screen("ready", timeout=10)
         hello = [m for m in sim.sent if m.get("type") == "hello"][-1]
         faces = hello["caps"].get("faces")

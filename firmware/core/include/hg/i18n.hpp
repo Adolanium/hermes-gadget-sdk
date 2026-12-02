@@ -295,6 +295,7 @@ namespace hg::i18n {
   X(ProfileInSettings,      "Change in Settings") \
   X(ProfileListTitle,       "Talk to") \
   X(ProfileListHint,        "Swipe down to go back") \
+  X(ProfileListHintButtons, "{0}: choose | {1}: back") \
   X(ProfileSwitching,       "Switching to {0}...") \
   X(ProfileSwitched,        "Now talking to {0}") \
   X(ProfileRefusedBusy,     "Finish this turn first") \
