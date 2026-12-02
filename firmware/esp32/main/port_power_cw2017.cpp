@@ -55,7 +55,9 @@ std::optional<hg::PowerStatus> Cw2017Power::read() {
   status.battery_present = true;
   status.battery_mv = mv;
   uint8_t soc = 0;
-  if (regs(kRegSoc, &soc, 1) && soc <= 100) {
+  // Zero is the gauge's value before its first estimate, not an empty cell: take
+  // the voltage curve then, as the header promises.
+  if (regs(kRegSoc, &soc, 1) && soc > 0 && soc <= 100) {
     status.battery_percent = soc;
   } else {
     status.battery_percent = hg::estimate_liion_curve_percent(mv);
