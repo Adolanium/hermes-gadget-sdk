@@ -1872,7 +1872,7 @@ Board option `ai-passport`, for the [FoloToy AI Passport](https://ai-passport.fo
 | Battery | 500 mAh | CW2017 reports millivolts and state of charge |
 | Console | USB Serial/JTAG | GPIO 18 and 19, the USB-C port |
 
-Without PSRAM the full 240×320 framebuffer (150 KB) does not fit, so the port holds a **band of 60 rows** (28 KB), reserved in an early constructor before the heap fragments (`port_display.cpp`), and flushes through a four-row bounce buffer. The UI draws each band once per 60-row window as it does on the CYD, which means this board shows no images either. The board also has no Cancel key: **holding ok for 800 ms is Cancel** (`AdcButtonConfig::cancel_long_press`, `port_buttons.cpp`), sent the way the touch boards send a swipe-down — CANCEL pressed and released while the key is still held, then the key, so the recording is dropped rather than sent.
+Without PSRAM the full 240×320 framebuffer (150 KB) does not fit, so the port holds a **band of 60 rows** (28 KB), reserved in an early constructor before the heap fragments (`port_display.cpp`), and flushes through a four-row bounce buffer. The UI draws each band once per 60-row window as it does on the CYD, which means this board shows no images either. The board also has no Cancel key: **holding ok for 800 ms is Cancel** (`AdcButtonConfig::cancel_long_press`, `port_buttons.cpp`), sent the way the touch boards send a swipe-down — CANCEL pressed and released while the key is still held, then the key, so the recording is dropped rather than sent. A tap on ok that would send an open recording or answer a question is withheld until the key is released, so the hold can discard the recording or answer "no" instead ([porting](porting.md#inputs) has the calls).
 
 That gesture rules out hold-to-talk: a spoken sentence lasts longer than the 800 ms cancel press, so releasing the key would cancel the recording instead of sending it. The profile therefore sets `talk_mode_default = "tap"` (`board.cpp`), and the device starts in tap mode: **one tap records, a second tap sends, and holding ok still cancels**. Switching it to `talk_mode hold` over the console makes replies possible only for utterances shorter than 0.8 s.
 
@@ -1901,12 +1901,14 @@ idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ai-passport/sdkconfig.de
 esptool.py --chip esp32c3 read_flash 0x0 0x800000 ai-passport-factory.bin
 ```
 
-**Flash it.** A first install writes a merged image over the whole chip: package one from the build above, then write it at `0x0`, and the device reboots into Hermes Gadget with its Wi-Fi setup hotspot up and the pairing prompt on screen.
+**Flash it.** A first install writes a merged image over the whole chip: package one from the PlatformIO build above, then write it at `0x0`, and the device reboots into Hermes Gadget with its Wi-Fi setup hotspot up and the pairing prompt on screen. The packager names the file after the firmware version and prints the name; `0.6.0` below stands for it.
 
 ```bash
 python tools/package_release.py --board ai-passport --out dist
-esptool.py --chip esp32c3 write_flash 0x0 dist/hermes-gadget-ai-passport-<version>.bin
+esptool.py --chip esp32c3 write_flash 0x0 dist/hermes-gadget-ai-passport-0.6.0.bin
 ```
+
+`package_release.py` reads the PlatformIO build (`.pio/build/ai-passport`), so it has nothing to package after an `idf.py` build alone. There, `idf.py -p <PORT> flash` after the build writes the bootloader, the partition table and the app, with no merged image.
 
 A merged image at `0x0` also writes over the NVS partition, so the device comes back with a new identity, no Wi-Fi and no pairing; it is the right first install and the wrong way to update. To update a device that already runs Hermes Gadget, write the app partition only and keep the identity: `pio run -e ai-passport -t upload`, or `idf.py flash` after the build above.
 
@@ -1916,7 +1918,7 @@ The pin map comes from FoloToy's own BSP (`components/bsp/include/bsp_pins.h` in
 
 1. **Boot log:** `st7789 240x320 ready`, the `parts:` line naming the display, the codec microphone and the CW2017, and no `the reserved 60-row band does not fit` error.
 2. **Screen:** the mascot in portrait, colours right (an inverted or washed-out picture means `b.lcd.invert` is wrong for this panel revision; a red/blue swap means the colour order differs).
-3. **Keys:** the selection moves with up and down. A tap on ok starts recording and a second tap sends it (the board starts in tap mode — see below); holding ok 800 ms cancels. A key that never fires is an ADC window off the vendor's millivolts — log `hg.buttons` at debug and compare.
+3. **Keys:** the selection moves with up and down. A tap on ok starts recording and a second tap sends it (the board starts in tap mode, as above); holding ok 800 ms cancels. A key that never fires is an ADC window off the vendor's millivolts — log `hg.buttons` at debug and compare.
 4. **Sound:** the reply is audible; silence means the ES8311's path or the amplifier, not the panel.
 5. **Microphone:** the level meter moves while talking. Flat means the ES8311's ADC settings need the vendor's `mic_gain_db`.
 6. **Battery:** the status bar shows a plausible percentage and the log shows `CW2017 reporting version 0x..`. Without a plausible SOC the port falls back to the voltage curve.
