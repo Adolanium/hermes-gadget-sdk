@@ -154,3 +154,5 @@ and [M5GFX 28d47949bdc84f30881623476f555398e2194313](https://github.com/m5stack/
 These specify pin numbers, printed key legends, matrix wiring, the BCLK-derived
 ES8311 clock and the battery divider. No vendor driver or register table is
 included; the existing managed Espressif codec driver initializes the ES8311.
+
+The FoloToy AI Passport pin map, resistor-ladder thresholds, ES8311 parameters and CW2017 register use follow FoloToy's [AI Passport BSP](https://github.com/FoloToy/ai-passport/tree/c1edee11d69904eb9ff5040f368ad4980f40eeb5/components/bsp) at commit `c1edee11d69904eb9ff5040f368ad4980f40eeb5` (MIT License, Copyright (c) 2026 FoloToy), cross-checked against the CellWise CW2017 datasheet. Only hardware facts are used; the drivers are independent implementations and no vendor source is copied. See [NOTICE](NOTICE).

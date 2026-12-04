@@ -228,7 +228,7 @@ void App::load_settings() {
   name_ = setting("name", profile_.default_name);
   server_url_ = setting("server", profile_.default_server_url);
   access_token_ = setting("token", profile_.default_access_token);
-  talk_mode_ = setting("talk_mode", "hold") == "tap" ? TalkMode::Tap : TalkMode::Hold;
+  talk_mode_ = setting("talk_mode", profile_.default_talk_mode) == "tap" ? TalkMode::Tap : TalkMode::Hold;
   int vol = std::atoi(setting("volume", "70").c_str());
   volume_ = static_cast<uint8_t>(std::max(0, std::min(100, vol)));
   if (hal_.speaker) hal_.speaker->set_volume(volume_);
@@ -1659,6 +1659,12 @@ bool App::prompt_armed(uint32_t pressed_at) const {
   return static_cast<int32_t>(pressed_at - prompt_since_) >= static_cast<int32_t>(kPromptArmMs);
 }
 
+bool App::question_takes_press(uint32_t held_ms) const {
+  if (!prompt_showing()) return true;
+  const uint32_t pressed_at = now() - held_ms;
+  return choice_showing() ? choice_armed(pressed_at) : prompt_armed(pressed_at);
+}
+
 void App::answer_prompt(bool yes) {
   if (prompt_id_.empty()) return;
   json::Value reply = proto::message("prompt.reply");
@@ -2084,6 +2090,7 @@ void App::start_listening(bool hands_free) {
   vc.sample_rate = profile_.mic_rate;
   vc.min_threshold = profile_.vad_min_rms;  // the board's microphone level
   vad_.reset(vc);
+  vad_held_ = false;  // a new utterance starts undecided, whatever the last key did
   rec_on_ = rec_.ready();
   rec_.clear();
   rec_done_ = rec_deadline_ = false;
@@ -2357,6 +2364,9 @@ void App::on_mic_samples(const int16_t* samples, size_t count) {
   // A held recording ends with the button; on a board that drops silent ones, the detector
   // only notes whether anyone spoke. The other boards skip its filter in hold mode.
   if (!hands_free_ && !profile_.drop_silent_recordings) return;
+  // Held by the port (see App::hold_end_of_speech): the pause is a decision in
+  // progress, not the end of the utterance.
+  if (vad_held_) return;
   const Vad::Result r = vad_.feed(samples, count);
   if (hands_free_) {
     if (r == Vad::Result::EndOfSpeech) {

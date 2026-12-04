@@ -19,6 +19,12 @@
 #include "sdmmc_cmd.h"
 
 namespace hgp {
+#if !SOC_SDMMC_NUM_SLOTS
+// No SDMMC host on this chip (the ESP32-C3): the sd_log setting stays off and the
+// card is never mounted.
+void SdLogger::begin(const SdConfig&, bool) {}
+void SdLogger::set_enabled(bool) {}
+#else
 namespace {
 
 constexpr const char* TAG = "hg.sdlog";
@@ -227,5 +233,7 @@ void SdLogger::set_enabled(bool enabled) {
   if (enabled) ESP_LOGI(TAG, "SD logging on");
   else ESP_LOGI(TAG, "SD logging off");
 }
+
+#endif  // SOC_SDMMC_NUM_SLOTS
 
 }  // namespace hgp

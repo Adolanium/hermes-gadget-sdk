@@ -55,8 +55,15 @@ i2c_master_bus_handle_t bus(const I2cBusConfig& cfg) {
 }
 
 i2c_master_bus_handle_t touch_bus(const I2cBusConfig& cfg) {
+#if SOC_I2C_NUM > 1
   static i2c_master_bus_handle_t handle = nullptr;
   return open(cfg, I2C_NUM_1, handle);
+#else
+  // One I2C controller (the ESP32-C3): a touch controller wired apart has no
+  // second bus to live on, and no such board exists for this chip.
+  (void)cfg;
+  return nullptr;
+#endif
 }
 }  // namespace i2c
 
@@ -70,9 +77,30 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
     gpio_set_direction(static_cast<gpio_num_t>(cfg.pa), GPIO_MODE_OUTPUT);
     gpio_set_level(static_cast<gpio_num_t>(cfg.pa), 0);
   }
-  i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_1, I2S_ROLE_MASTER);
+  // Port 1 leaves port 0 to the speaker/mic paths on chips with two controllers.
+  // A single-controller chip (the ESP32-C3) has no port 1 at all, so asking for it
+  // only logs `invalid I2S port id`; pick the port at build time there and keep the
+  // runtime fallback for the two-controller parts.
+#if SOC_I2S_NUM > 1
+  int port = I2S_NUM_1;
+#else
+  int port = I2S_NUM_0;
+#endif
+  i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(port, I2S_ROLE_MASTER);
   chan.auto_clear = true;  // silence on underrun instead of repeating the last buffer
-  if (i2s_new_channel(&chan, &tx_, &rx_) != ESP_OK) return false;
+  esp_err_t opened = i2s_new_channel(&chan, &tx_, &rx_);
+#if SOC_I2S_NUM > 1
+  if (opened != ESP_OK) {
+    port = I2S_NUM_0;
+    chan = I2S_CHANNEL_DEFAULT_CONFIG(port, I2S_ROLE_MASTER);
+    chan.auto_clear = true;
+    opened = i2s_new_channel(&chan, &tx_, &rx_);
+  }
+#endif
+  if (opened != ESP_OK) {
+    ESP_LOGE(TAG, "no I2S controller took a duplex channel");
+    return false;
+  }
   i2s_std_config_t std_cfg = {};
   std_cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(kRate);  // MCLK = 256 x fs
   // The classic-ESP32 macro compares its arguments without parenthesizing them,
@@ -93,7 +121,7 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
   i2s_channel_enable(rx_);
 
   audio_codec_i2s_cfg_t i2s_cfg = {};
-  i2s_cfg.port = I2S_NUM_1;
+  i2s_cfg.port = port;
   i2s_cfg.rx_handle = rx_;
   i2s_cfg.tx_handle = tx_;
   const audio_codec_data_if_t* data_if = audio_codec_new_i2s_data(&i2s_cfg);
@@ -121,6 +149,10 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
   dac.pa_reverted = false;
   dac.master_mode = false;
   dac.use_mclk = cfg.dac_mclk;
+  // A shared handle records too. Without this the driver puts the ADC in the left I2S
+  // slot and a copy of the DAC's output in the right (register 0x44, 0x58), an echo
+  // reference nothing here reads; with it both slots carry the microphone (0x08).
+  dac.no_dac_ref = shared;
   dac.hw_gain.pa_voltage = cfg.amp_supply_v;
   dac.hw_gain.codec_dac_voltage = 3.3;
   esp_codec_dev_cfg_t out_cfg = {};

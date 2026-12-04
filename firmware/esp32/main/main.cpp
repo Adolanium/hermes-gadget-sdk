@@ -80,6 +80,7 @@ hgp::OpusSpeakerDecoder g_opus;
 hgp::TouchInput g_touch;
 hgp::MotionInput g_motion;
 hgp::AxpPower g_power;
+hgp::Cw2017Power g_cw2017;
 hgp::LatchPower g_latch_power;
 hgp::CoreS3Board g_cores3;
 hgp::StickS3Board g_sticks3;
@@ -242,12 +243,13 @@ void add_camera_action(hg::App& app, i2c_master_bus_handle_t sccb_bus) {
 
 // A rail's soft start (PowerRail::ramp_ms): an 8-bit PWM at 100 kHz, well above the
 // switch's gate RC, fades from off to on, then the pin goes back to a plain GPIO output
-// held on. Timer 3 and channel 7 are not used by any display backlight. False when the
-// LEDC driver refuses; the pin is then still a GPIO, held off.
+// held on. Timer 3 and the last channel are not used by any display backlight (the
+// ESP32-C3 has six channels, the S3 eight). False when the LEDC driver refuses; the
+// pin is then still a GPIO, held off.
 bool ramp_rail_on(gpio_num_t pin, bool on_level, uint16_t ms) {
   constexpr ledc_mode_t kMode = LEDC_LOW_SPEED_MODE;
   constexpr ledc_timer_t kTimer = LEDC_TIMER_3;
-  constexpr ledc_channel_t kChannel = LEDC_CHANNEL_7;
+  constexpr ledc_channel_t kChannel = static_cast<ledc_channel_t>(SOC_LEDC_CHANNEL_NUM - 1);
   constexpr uint32_t kFull = (1u << 8) - 1;
   const uint32_t off_duty = on_level ? 0 : kFull;
   const uint32_t on_duty = on_level ? kFull : 0;
@@ -562,6 +564,7 @@ extern "C" void app_main(void) {
 #if SOC_MIPI_DSI_SUPPORTED
   if (peripherals_ready && board.stc8_battery && g_stc8_power.begin(i2c_bus)) hal.power = &g_stc8_power;
 #endif
+  if (peripherals_ready && board.cw2017 && g_cw2017.begin(i2c_bus)) hal.power = &g_cw2017;
   if (board.sticks3 && peripherals_ready) {  // peripherals_ready includes g_sticks3.begin()
     hal.power = &g_sticks3;
     g_wifi.on_battery = [] { return g_sticks3.external_power() == std::optional<bool>(false); };
@@ -627,7 +630,7 @@ extern "C" void app_main(void) {
   if (hal.display == &g_display) hal.display = &g_compose;
   parts.key = keyboard;
 #endif
-  g_buttons.begin(board.buttons);
+  g_buttons.begin(board.buttons, board.buttons_adc);
   hgp::diag::set_parts(parts);
   hgp::diag::log_boot_summary();
 
@@ -667,12 +670,18 @@ extern "C" void app_main(void) {
 #endif
   profile.default_server_url = CONFIG_HG_DEFAULT_SERVER_URL;
   profile.default_access_token = CONFIG_HG_DEFAULT_ACCESS_TOKEN;
-  profile.has_cancel_button = board.buttons.cancel >= 0 || touch;
-  profile.has_scroll_buttons = (board.buttons.up >= 0 && board.buttons.down >= 0) || board.encoder.a >= 0;
-  profile.wake_key = board.buttons.talk >= 0 || board.axp_power_key || board.pwr_key.enabled;
-  profile.talk_key = board.buttons.talk >= 0;
+  const hgp::AdcButtonConfig& ladder = board.buttons_adc;
+  profile.has_cancel_button = board.buttons.cancel >= 0 || touch ||
+                              (ladder.enabled && ladder.cancel_long_press >= 0 && ladder.has_role(hgp::ButtonRole::Talk));
+  profile.has_scroll_buttons = (board.buttons.up >= 0 && board.buttons.down >= 0) || board.encoder.a >= 0 ||
+                               (ladder.enabled && ladder.has_role(hgp::ButtonRole::Up) &&
+                                ladder.has_role(hgp::ButtonRole::Down));
+  profile.wake_key = board.buttons.talk >= 0 || board.axp_power_key || board.pwr_key.enabled ||
+                     (ladder.enabled && ladder.has_role(hgp::ButtonRole::Talk));
+  profile.talk_key = board.buttons.talk >= 0 || (ladder.enabled && ladder.has_role(hgp::ButtonRole::Talk));
   profile.talk_label = board.talk_label;
   profile.cancel_label = board.cancel_label;
+  profile.default_talk_mode = board.talk_mode_default;
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
   profile.has_cancel_button = keyboard;
   profile.has_scroll_buttons = keyboard;
@@ -695,7 +704,7 @@ extern "C" void app_main(void) {
   profile.sd_log = board.sd.enabled;
 #endif
 
-#if CONFIG_HG_BOARD_ESP32_CYD
+#if CONFIG_HG_BOARD_ESP32_CYD || CONFIG_HG_BOARD_AI_PASSPORT
   // From the heap, so the early framebuffer can take the one large contiguous
   // block before this claims part of what is left of internal RAM.
   static hg::App& app = *new hg::App(hal, profile);

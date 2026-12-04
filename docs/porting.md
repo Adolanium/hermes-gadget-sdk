@@ -157,6 +157,15 @@ Boards like the ESP32-S3-BOX family and the ESP32-S3-Touch-AMOLED-1.75 route aud
 
 Set `DeviceProfile::has_cancel_button`, `has_scroll_buttons` and the labels so the hint bar and the `hello` capabilities match the hardware. Where a long press of the CANCEL key belongs to something else, such as a Linux launcher that ends the app while ESC is held, set `DeviceProfile::cancel_hold = false`: holding CANCEL then starts no new session (and leaves no interpreter mode), and the port offers `new-session` another way, for example a key chord that runs the console command. A board with `has_scroll_buttons` and no touchscreen works the profile grid with UP, DOWN and TALK, so with colour faces it also sets aside the grid's [thumbnails](protocol.md#profile-thumbnails) from `colour_face_alloc`, as a touchscreen does.
 
+A board whose only `Talk` key is also its Cancel when held (the AI Passport's ok key) reports most presses at once: at rest a press starts the recording, and the hold then cancels it with a whole `Cancel` tap (pressed, then released) followed by `Talk, false`. Only a press that nothing could take back is withheld: `app.talk_press_irreversible()` is true while a tap-mode recording is open, which the press would send, or a question is on screen, which it would answer. For such a press:
+
+- Send nothing when the key goes down, and call `app.hold_end_of_speech(true)`: it freezes the silence detector, so a pause neither ends the utterance (which in tap mode sends it) nor counts as the silence that gives up on one.
+- When the key is released before the hold threshold, call `app.hold_end_of_speech(false)` and send `Talk, true` then `Talk, false`: the tap sends the recording or answers the question.
+- When the hold threshold passes first, call `app.hold_end_of_speech(false)` and send the `Cancel` tap alone, with no `Talk` events: it discards the recording, answers a yes/no question "no" or cancels a choice, as CANCEL does on every board and as the screen says.
+- In both cases send nothing if `app.talk_press_irreversible()` has turned false in the meantime (the recording ended on its own limit, or the question expired), or if `app.question_takes_press(held_ms)` is false: `on_button()` judges a press by the moment it is called, and a key that went down before the question was armed was meant for something else.
+
+`port_buttons.cpp` does this for the AI Passport, and the cases named "one key for TALK and CANCEL" in `firmware/tests/test_app.cpp` run the same calls against the core.
+
 ## Sensors
 
 Call `app.set_sensor("co2_ppm", value)` whenever you have a reading; the core rate-limits reporting. The agent sees the latest values (with their age) through `gadget_devices`. Sensor names are free-form; include the unit (`temperature_c`, `humidity_pct`).

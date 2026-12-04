@@ -1,0 +1,18 @@
+# FoloToy AI Passport: an ESP32-C3 (single-core RISC-V, 400 KB SRAM, no PSRAM)
+# with 8 MB flash, a 240x320 ST7789P3 panel, an ES8311 codec and three keys that
+# share GPIO0 through a resistor ladder.
+# Pins: FoloToy/ai-passport components/bsp/include/bsp_pins.h (MIT).
+CONFIG_IDF_TARGET="esp32c3"
+# The base file selects 4 MB; this board has 8 MB.
+# CONFIG_ESPTOOLPY_FLASHSIZE_4MB is not set
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+# No spare UART pins: the panel's backlight takes GPIO21, which UART0 would need
+# as TX. The console stays on the chip's own USB Serial/JTAG (GPIO18/19).
+# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# There is no PSRAM, and the full 240x320 framebuffer (150 KB) does not fit, so
+# the port reserves a 240x60 band (28 KB) in an early constructor and the UI
+# renders the screen in bands of that size (port_display.cpp,
+# Display::framebuffer_rows).
+# CONFIG_SPIRAM is not set
+CONFIG_HG_BOARD_AI_PASSPORT=y

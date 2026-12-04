@@ -115,6 +115,10 @@ struct LcdConfig {
   // SpiDisplay's SPI mode; -1 picks the controller's (3 for the SPD2010, else 0).
   // After miso for the same reason.
   int8_t spi_mode = -1;
+  // Rows a board with no PSRAM keeps in its framebuffer (0 = the whole panel).
+  // The port reserves that band from an early constructor and the UI draws the
+  // screen in bands of that size (Display::framebuffer_rows).
+  uint16_t frame_rows = 0;
 };
 
 struct I2sMicConfig {
@@ -317,6 +321,36 @@ struct ButtonConfig {
   int talk = -1, cancel = -1, up = -1, down = -1;  // active-low GPIOs, -1 = absent
 };
 
+// What a key does, for boards whose keys aren't one GPIO each.
+enum class ButtonRole : uint8_t { Talk, Cancel, Up, Down };
+
+// Several keys on one ADC pin: each key pulls the node down to its own voltage
+// through a resistor ladder, so only one can be read at a time. Polled with the
+// same cadence as ButtonConfig::GPIO keys (port_buttons.cpp).
+struct AdcButtonConfig {
+  bool enabled = false;
+  int gpio = -1;  // an ADC1 pin; -1 = absent
+  // Voltage windows in millivolts, as measured on the board. A reading above
+  // every window is the released state, so keep the top window well clear of it.
+  struct Window {
+    uint16_t min_mv = 0, max_mv = 0;
+    ButtonRole role = ButtonRole::Talk;
+  };
+  Window windows[4]{};
+  uint8_t count = 0;
+  // Holding this window's key is the CANCEL key on a board that has none: the
+  // app gets Talk released, then Cancel pressed, and Cancel released on lift.
+  int8_t cancel_long_press = -1;  // index into windows, -1 = none
+  uint16_t cancel_long_press_ms = 800;
+
+  constexpr bool has_role(ButtonRole role) const {
+    for (uint8_t i = 0; i < count; ++i) {
+      if (windows[i].role == role) return true;
+    }
+    return false;
+  }
+};
+
 // A quadrature rotary encoder on two GPIOs. Each detent is an Up or Down press.
 struct EncoderConfig {
   int a = -1, b = -1;  // -1 = absent
@@ -364,6 +398,7 @@ struct BoardConfig {
   I2sSpeakerConfig speaker;
   P4SpeakerConfig p4_speaker;
   ButtonConfig buttons;
+  AdcButtonConfig buttons_adc;  // keys on one ADC pin, when the board has them
   EncoderConfig encoder;
   AmoledConfig amoled;
   I2cBusConfig i2c;
@@ -377,6 +412,7 @@ struct BoardConfig {
   PowerRail power_rails[2];
   uint16_t power_rails_settle_ms = 0;  // wait after switching the rails on
   bool axp2101 = false;
+  bool cw2017 = false;  // an I2C fuel gauge on the shared bus (the AI Passport)
   bool stc8_battery = false;  // CrowPanel P4 STC8 companion on the shared I2C0 bus
   bool axp_audio_supply = false;
   bool axp_power_key = false;  // PWR reaches only the AXP2101: read its short press there
@@ -407,6 +443,11 @@ struct BoardConfig {
   int speaker_dac = -1;
   const char* talk_label = "TALK";
   const char* cancel_label = "CANCEL";
+  // How the TALK key records until the user says otherwise: "hold" (release sends)
+  // or "tap" (a second press sends). A board whose only Cancel gesture is a long
+  // press on TALK cannot use "hold" — every utterance longer than that press is
+  // cancelled — so it starts in "tap" instead.
+  const char* talk_mode_default = "hold";
 };
 
 // GPIO held high to power the panel's peripheral rail. Boards without one

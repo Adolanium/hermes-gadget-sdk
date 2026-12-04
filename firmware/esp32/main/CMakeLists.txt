@@ -64,6 +64,7 @@ idf_component_register(
         "port_rgb.cpp"
         "port_sdlog.cpp"
         "port_power.cpp"
+        "port_power_cw2017.cpp"
         "port_latch_power.cpp"
         "port_opus.cpp"
         "../../drivers/axp2101.cpp"
