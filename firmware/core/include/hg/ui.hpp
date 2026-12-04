@@ -153,7 +153,8 @@ struct UiModel {
   // lines, `card_progress` a bar above them (0..100; -1: none) and `card_qr` a code that takes the
   // content band (borrowed like `qr`). Choice screen: `items` are the answers, `item_sel` the
   // highlighted one (-1: none), and `detail` a question too long for the header, wrapped above
-  // them. Both draw from line or row `scroll`.
+  // them. Both draw from line or row `scroll`. Profiles screen: `item_sel` is the highlighted cell
+  // that keys move (-1: none, on a touchscreen).
   std::vector<std::string> items;
   int8_t card_progress = -1;
   const qr::Code* card_qr = nullptr;

@@ -570,7 +570,9 @@ straight from M5Stack's CoreS3 camera table:
 
 Captures are 640×480 tightly packed RGB565, byte-swapped on-device to the
 little-endian layout the gateway documents; the frame buffer lives in PSRAM.
-The driver is [esp32-camera](https://github.com/espressif/esp32-camera).
+The driver is [esp32-camera](https://github.com/espressif/esp32-camera), built
+with only its GC0308 support: the board's `sdkconfig.defaults` turns off the
+other sensors' drivers, which would only add to the image.
 
 The camera also has a **camera mode**: the settings menu's **Camera** item
 (shown only on boards whose port provides a camera) opens the device's own
@@ -1696,14 +1698,14 @@ credentials are entered on the phone page or provisioned over USB.
 
 | Control | Action |
 |---|---|
-| Hold G0, speak, release | Voice request; tap selects in settings or answers a prompt |
+| Hold G0, speak, release | Voice request; tap selects in settings or the profile grid, or answers a prompt |
 | Type, then Enter | Open local editor and send a text message (up to 256 ASCII characters) |
 | Shift + character | Uppercase or printed symbol |
 | Backspace | Delete the last draft character |
 | Fn + Esc (the backtick key) | Discard draft, cancel recording/reply, or go Back |
-| Fn + ; / Fn + . | Scroll up / down; navigate settings |
+| Fn + ; / Fn + . | Scroll up / down; navigate settings and the profile grid |
 | Tab or Fn + Enter | Open settings |
-| Enter in settings or a prompt | Select / confirm |
+| Enter in settings, the profile grid or a prompt | Select / confirm |
 | Fn + P | Next configured Hermes profile |
 | Fn + Z | Screen off/on; Wi-Fi stays connected |
 

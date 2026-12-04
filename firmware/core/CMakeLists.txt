@@ -13,8 +13,12 @@ set(HG_CORE_SOURCES
     src/font5x7.cpp
     src/font_cjk.cpp
     src/font_cjk_data.cpp
+    src/font_cjk_ja_data.cpp
     src/i18n.cpp
     src/i18n_es.cpp
+    src/i18n_de.cpp
+    src/i18n_zh.cpp
+    src/i18n_ja.cpp
     src/frame_stats.cpp
     src/json.cpp
     src/mascot.cpp

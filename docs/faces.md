@@ -204,7 +204,7 @@ reconnects or switches profile.
 
 ### Thumbnails in the profile grid
 
-On a touchscreen board with PSRAM, the [profile grid](using-gadget.md#device-settings-and-hardware-checks)
+On a board with PSRAM and a touchscreen or UP and DOWN keys, the [profile grid](using-gadget.md#device-settings-and-hardware-checks)
 shows each offered profile with a small picture of its face instead of its initial: the idle
 picture of its `gadget-face.bin`, in the colour the device draws one-colour faces in, or else its
 Hermes avatar in colour. A profile with neither keeps its initial, and so does every profile on a

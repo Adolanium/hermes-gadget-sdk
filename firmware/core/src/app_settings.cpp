@@ -20,7 +20,7 @@ bool App::settings_title_hit(int x, int y) const {
 bool App::menu_offered(Menu item) const {
   switch (item) {
     case Menu::Profile: return agent_profiles_.size() > 1;
-    case Menu::ProfileGrid: return profile_.touch_screen && agent_profiles_.size() > 1 && hal_.display != nullptr;
+    case Menu::ProfileGrid: return has_profile_grid() && agent_profiles_.size() > 1 && hal_.display != nullptr;
     case Menu::Power: return hal_.power != nullptr;
     case Menu::BatteryAlert: return hal_.power != nullptr && hal_.display != nullptr;
     case Menu::BatteryAlertSound: return hal_.power != nullptr && hal_.display != nullptr && hal_.speaker != nullptr;
@@ -143,7 +143,7 @@ void App::settings_input(Button button, bool pressed) {
       console(touch_talk_ ? "set touch_talk off" : "set touch_talk on");
       break;
     case Menu::Profile:
-      if (!(profile_.touch_screen ? open_profile_picker() : next_agent_profile()))
+      if (!(has_profile_grid() ? open_profile_picker() : next_agent_profile()))
         check_result_ = tr(i18n::Msg::ProfileCantSwitch);
       break;
     case Menu::ProfileGrid:
@@ -247,7 +247,7 @@ void App::settings_input(Button button, bool pressed) {
       break;
     case Menu::Language: {
       // English, each translation, then auto (follow Hermes), then English again.
-      const bool last = static_cast<size_t>(lang_) + 1 >= i18n::kLangCount;
+      const bool last = static_cast<size_t>(i18n::next(lang_)) <= static_cast<size_t>(lang_);
       console(std::string("set language ") +
               (lang_auto_ ? "en" : last ? "auto" : i18n::info(i18n::next(lang_)).code));
       break;
@@ -406,6 +406,13 @@ App::Menu App::settings_item_at(int row) const {
   return Menu::Closed;
 }
 
+bool App::open_settings_at_language() {
+  if (!settings_open() && !open_settings()) return false;
+  settings_select(Menu::Language);
+  update_model();
+  return true;
+}
+
 void App::settings_select(Menu item) {
   stop_hardware_check();
   check_result_.clear();
@@ -507,7 +514,7 @@ void App::settings_item(Menu item, UiModel& m) const {
       break;
     case Menu::Profile:
       m.detail = tr(Msg::ProfileSetting);
-      m.body = tr(profile_.touch_screen ? Msg::ProfileSettingChoose : Msg::ProfileSettingNext, {agent_profile_name()});
+      m.body = tr(has_profile_grid() ? Msg::ProfileSettingChoose : Msg::ProfileSettingNext, {agent_profile_name()});
       break;
     case Menu::ProfileGrid: {
       const int cols = profile_grid_ == 16 ? 4 : profile_grid_ == 9 ? 3 : 2;

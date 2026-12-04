@@ -15,6 +15,24 @@ CONFIG_HG_BOARD_CORES3=y
 # The GC0308 board support is esp32-camera's default; keep it explicit so the
 # camera port always links against the sensor driver it was tested with.
 CONFIG_GC0308_SUPPORT=y
+# The other sensor drivers esp32-camera turns on by default are left out: the
+# CoreS3 has only the GC0308, and each driver links its register tables into the
+# image, which has to keep 10% of its 1.9 MB slot free.
+# CONFIG_OV7670_SUPPORT is not set
+# CONFIG_OV7725_SUPPORT is not set
+# CONFIG_NT99141_SUPPORT is not set
+# CONFIG_OV2640_SUPPORT is not set
+# CONFIG_OV3660_SUPPORT is not set
+# CONFIG_OV3640_SUPPORT is not set
+# CONFIG_OV5640_SUPPORT is not set
+# CONFIG_GC2145_SUPPORT is not set
+# CONFIG_GC032A_SUPPORT is not set
+# CONFIG_BF3005_SUPPORT is not set
+# CONFIG_BF20A6_SUPPORT is not set
+# CONFIG_SC030IOT_SUPPORT is not set
+# CONFIG_HM1055_SUPPORT is not set
+# CONFIG_HM0360_SUPPORT is not set
+# CONFIG_MEGA_CCM_SUPPORT is not set
 
 # TCP windows for links with a long round trip (a phone hotspot): 5,760 B capped
 # a connection near 33 KB/s at 175 ms, below 24 kHz audio's 48 KB/s.

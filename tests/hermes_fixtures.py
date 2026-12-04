@@ -101,13 +101,25 @@ def _paired_sim(gadget, make_sim, **kw):
 
 
 def _select_next_profile(sim):
-    """Step the device to its next profile from the settings menu."""
-    sim.console("settings")
-    for _ in range(3):
-        sim.console("cancel")
-    sim.console("talk")
-    sim.console("release")
-    sim.console("settings close")
+    """Step the device to its next profile from the settings menu. The simulator's default board has
+    UP and DOWN and no touchscreen, so the menu's Hermes profile opens the profile grid on the current
+    profile, DOWN moves to the next cell and TALK picks it. After the last profile that cell is the
+    grid's Settings, which opens the menu: the next profile is then the first, two cells on."""
+    for steps in (1, 2):
+        sim.console("settings")
+        for _ in range(3):
+            sim.console("cancel")
+        sim.console("talk")
+        sim.console("release")
+        if sim.device.screen() != "profiles":
+            return  # no switching now (a turn still running): the caller's wait for the profile says so
+        for _ in range(steps):
+            sim.tap("down")
+        sim.console("talk")
+        sim.console("release")
+        if sim.device.screen() != "settings":
+            return
+        sim.console("settings close")
 
 
 @pytest.fixture

@@ -9,6 +9,7 @@
 #include "check.hpp"
 #include "hg/app.hpp"
 #include "hg/crypto.hpp"
+#include "hg/font.hpp"
 #include "hg/protocol.hpp"
 #include "hg/qr.hpp"
 #include "hg/setup.hpp"
@@ -5318,11 +5319,16 @@ TEST("language: English by default, and set language switches the device's own t
   CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
 }
 
+// The codes `set language` names: Chinese and Japanese only where the build offers them (with
+// the 12x12 font, or HG_I18N_OFFER_ALL).
+const bool kOffersCjk = hg::i18n::offered(hg::i18n::Lang::Zh);
+const std::string kLanguageCodes = kOffersCjk ? "en es de zh ja auto" : "en es de auto";
+
 TEST("language: an unknown code is refused and changes nothing") {
   Rig r;
   r.bring_online(true);
-  CHECK_EQ(r.app.console("set language xx"), std::string("@error language must be one of: en es auto"));
-  CHECK_EQ(r.app.console("set language ES"), std::string("@error language must be one of: en es auto"));
+  CHECK_EQ(r.app.console("set language xx"), "@error language must be one of: " + kLanguageCodes);
+  CHECK_EQ(r.app.console("set language ES"), "@error language must be one of: " + kLanguageCodes);
   CHECK(r.fake.kv.find("language") == r.fake.kv.end());
   CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
   // A stored value this firmware doesn't know (from a newer one) reads as English.
@@ -5356,7 +5362,24 @@ TEST("language: the settings menu has a Language item that steps through the lan
   CHECK(r.app.model().body.find("Español") != std::string::npos);
   r.app.console("talk");
   r.app.console("release");
-  CHECK_EQ(r.fake.kv["language"], std::string("auto"));  // after the last translation: follow Hermes
+  CHECK_EQ(r.fake.kv["language"], std::string("de"));
+  CHECK_EQ(r.app.model().headline, std::string("Optionen"));
+  CHECK_EQ(r.app.model().detail, std::string("Sprache / Language"));
+  CHECK(r.app.model().body.find("Deutsch") != std::string::npos);
+  r.app.console("talk");
+  r.app.console("release");
+  if (kOffersCjk) {  // drawn only with the 12x12 font
+    CHECK_EQ(r.fake.kv["language"], std::string("zh"));
+    if (HG_CJK_FONT) CHECK_EQ(r.app.model().detail, std::string("语言 / Language"));
+    r.app.console("talk");
+    r.app.console("release");
+    CHECK_EQ(r.fake.kv["language"], std::string("ja"));
+    if (HG_CJK_FONT) CHECK_EQ(r.app.model().detail, std::string("言語 / Language"));
+    r.app.console("talk");
+    r.app.console("release");
+  }
+  // After the last translation this build offers: follow Hermes.
+  CHECK_EQ(r.fake.kv["language"], std::string("auto"));
   CHECK_EQ(r.app.model().detail, std::string("Language"));  // this Hermes named no language: English
   CHECK(r.app.model().body.find("Automatic, as Hermes: English") != std::string::npos);
   r.app.console("talk");
@@ -5378,7 +5401,9 @@ TEST("language: the agent can set it through the screen.language action") {
       if (a["name"].as_string() != "screen.language") continue;
       listed = true;
       const auto& codes = a["params"]["properties"]["language"]["enum"];
-      CHECK_EQ(codes.size(), hg::i18n::kLangCount + 1);  // and "auto"
+      size_t offered = 0;
+      for (size_t i = 0; i < hg::i18n::kLangCount; ++i) offered += hg::i18n::offered(static_cast<hg::i18n::Lang>(i));
+      CHECK_EQ(codes.size(), offered + 1);  // and "auto"
     }
   }
   CHECK(listed);
@@ -5388,7 +5413,7 @@ TEST("language: the agent can set it through the screen.language action") {
   CHECK_EQ(r.app.model().headline, std::string("Hola, soy Hermes"));
   r.server(R"({"type":"action","id":"l2","name":"screen.language","args":{"language":"klingon"}})");
   res = r.fake.last("action.result");
-  CHECK(res && !(*res)["ok"].as_bool() && (*res)["error"].as_string() == "language must be one of: en es auto");
+  CHECK(res && !(*res)["ok"].as_bool() && (*res)["error"].as_string() == "language must be one of: " + kLanguageCodes);
   r.server(R"({"type":"action","id":"l3","name":"screen.language","args":{}})");
   res = r.fake.last("action.result");
   CHECK(res && !(*res)["ok"].as_bool());
@@ -6176,7 +6201,7 @@ TEST("profiles: profile_grid is 4, 6, 9 or 16, and the settings item steps throu
   r.app.on_button(hg::Button::Talk, false);
   CHECK_EQ(r.fake.kv["profile_grid"], std::string("4"));
 
-  Rig buttons;  // no touchscreen: no grid, so no item
+  Rig buttons;  // neither a touchscreen nor UP and DOWN: no grid, so no item
   buttons.bring_online_with_profiles();
   buttons.app.console("settings");
   CHECK(!find_setting(buttons, "Profiles per page"));
@@ -6237,12 +6262,14 @@ TEST("language: auto follows the language Hermes names in welcome") {
 }
 
 TEST("language: auto is English when Hermes names none, or one this firmware lacks") {
-  for (const char* id : {"", "pt-br", "zh-hant", "x"}) {
+  for (const char* id : {"", "pt-br", "zh-hant", "ja", "x"}) {
     Rig r;
     r.fake.kv["language"] = "auto";
     welcome_with_language(r, id);
-    CHECK(r.app.model().lang == hg::i18n::Lang::En);
-    CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+    // Chinese and Japanese are in a build that offers them; zh-hant falls back to zh there.
+    const bool has = kOffersCjk && (std::string(id) == "zh-hant" || std::string(id) == "ja");
+    CHECK((r.app.model().lang == hg::i18n::Lang::En) == !has);
+    if (!has) CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
   }
 }
 
@@ -7718,7 +7745,7 @@ TEST("profile thumbnails: with room only at 32 px, the last fallback is 32 px") 
   CHECK_EQ(thumb_px(r), hg::App::kMinThumbPx);  // 128, 96, 72, 54, 40, then 32: before, 40 was the last try
 }
 
-TEST("profile thumbnails: none without room, without colour faces or without a touchscreen") {
+TEST("profile thumbnails: none without room, without colour faces or without the grid (TALK and CANCEL only)") {
   Rig plain(Rig::touch_profile());  // no PSRAM to spare
   welcome_with_roster(plain, 8);
   CHECK_EQ(thumb_px(plain), 0);
@@ -11080,4 +11107,348 @@ TEST("interpret: an owner's notice and working-state phrase are gone when the mo
   r.advance(20);
   CHECK(r.app.model().detail.find("bank") == std::string::npos);
   CHECK(r.app.model().body.find("bank") == std::string::npos);
+}
+
+// --- The profile grid with keys: UP, DOWN and TALK on a board without a touchscreen ----------------
+
+namespace {
+constexpr uint16_t kBarInk = hg::rgb565(24, 31, 42);  // the selected row's colour (ui.cpp kBar)
+
+// A point just inside a grid cell's left edge, half way down it; {-1, -1} when it is not on screen.
+std::pair<int, int> cell_edge(Rig& r, int item) {
+  int x0 = -1, y0 = -1, y1 = -1;
+  for (int y = 0; y < r.fake.height; ++y)
+    for (int x = 0; x < r.fake.width; ++x)
+      if (r.app.profile_row_hit(x, y) == item) {
+        if (x0 < 0 || x < x0) x0 = x;
+        if (y0 < 0) y0 = y;
+        y1 = y;
+      }
+  return x0 < 0 ? std::make_pair(-1, -1) : std::make_pair(x0 + 4, (y0 + y1) / 2);
+}
+uint16_t ink(Rig& r, std::pair<int, int> p) { return r.fake.fb[static_cast<size_t>(p.second * r.fake.width + p.first)]; }
+}  // namespace
+
+TEST("profiles (keys): Hermes profile in settings opens the grid at the current profile, highlighted") {
+  Rig r(scroll_profile());
+  r.fake.kv["profile_grid"] = "4";
+  welcome_with_roster(r, 16, "p9");
+  CHECK_EQ(r.app.model().detail, std::string("Change in Settings"));  // where the grid opens from
+  r.app.console("settings");
+  CHECK(find_setting(r, "Hermes profile"));
+  CHECK(r.app.model().body.find("Select to choose a profile.") != std::string::npos);
+  r.app.console("talk");
+  CHECK(r.app.settings_open());  // TALK acts on release, as everywhere in the menu
+  r.app.console("release");
+  CHECK(r.app.profile_picker_open());
+  CHECK(!r.app.settings_open());
+  CHECK(r.app.screen() == hg::Screen::Profiles);
+  CHECK_EQ(r.app.profile_per_page(), 4);
+  CHECK_EQ(r.app.model().item_sel, 9);
+  CHECK_EQ(r.app.model().scroll, 8);  // the page that holds it
+  CHECK(row_point(r, 9).first >= 0);
+  CHECK_EQ(r.app.model().hint, std::string("TALK: choose | CANCEL: back"));
+  CHECK(!r.fake.mic_on);
+  CHECK(r.fake.last("profile.select") == nullptr);
+
+  // UP and DOWN but no CANCEL key (a knob): the hint names TALK alone. In Spanish it is translated.
+  hg::DeviceProfile knob = scroll_profile();
+  knob.has_cancel_button = false;
+  Rig k(knob);
+  k.bring_online_with_profiles();
+  CHECK(k.app.open_profile_picker());
+  CHECK_EQ(k.app.model().hint, std::string("TALK: choose"));
+  Rig es(scroll_profile());
+  es.fake.kv["language"] = "es";
+  es.bring_online_with_profiles();
+  CHECK(es.app.open_profile_picker());
+  CHECK_EQ(es.app.model().hint, std::string("TALK: elige | CANCEL: atrás"));
+}
+
+TEST("profiles (keys): UP and DOWN move the highlight over the pages, and round from Settings to the first profile") {
+  Rig r(scroll_profile());
+  r.fake.kv["profile_grid"] = "4";
+  welcome_with_roster(r, 16, "p9");  // four a page: p8..p11 on the third of five; the fifth, Settings alone
+  CHECK(r.app.open_profile_picker());
+  CHECK_EQ(r.app.profile_per_page(), 4);
+  press(r, hg::Button::Down);
+  CHECK_EQ(r.app.model().item_sel, 10);
+  CHECK_EQ(r.app.model().scroll, 8);
+  press(r, hg::Button::Down);
+  press(r, hg::Button::Down);
+  CHECK_EQ(r.app.model().item_sel, 12);  // over the page's edge: the next page
+  CHECK_EQ(r.app.model().scroll, 12);
+  press(r, hg::Button::Up);
+  CHECK_EQ(r.app.model().item_sel, 11);  // and back
+  CHECK_EQ(r.app.model().scroll, 8);
+  for (int i = 0; i < 5; ++i) press(r, hg::Button::Down);
+  CHECK_EQ(r.app.model().item_sel, 16);  // the last cell, Settings
+  CHECK_EQ(r.app.model().settings_row, 16);
+  CHECK_EQ(r.app.model().scroll, 16);
+  press(r, hg::Button::Down);
+  CHECK_EQ(r.app.model().item_sel, 0);  // round to the first profile, as the settings list goes round
+  CHECK_EQ(r.app.model().scroll, 0);
+  press(r, hg::Button::Up);
+  CHECK_EQ(r.app.model().item_sel, 16);
+  CHECK(r.app.profile_picker_open());
+  CHECK(r.app.screen() == hg::Screen::Profiles);
+  CHECK(r.fake.last("profile.select") == nullptr);  // moving picks nothing
+  CHECK(!r.fake.mic_on);
+}
+
+TEST("profiles (keys): changing Profiles per page under the open grid keeps the highlighted cell on the page shown") {
+  Rig r(scroll_profile());
+  r.fake.kv["profile_grid"] = "4";
+  welcome_with_roster(r, 16, "p5");
+  CHECK(r.app.open_profile_picker());
+  press(r, hg::Button::Down);
+  CHECK_EQ(r.app.model().item_sel, 6);
+  CHECK_EQ(r.app.model().scroll, 4);
+  for (const char* grid : {"6", "9", "16", "4"}) {
+    r.app.console(std::string("set profile_grid ") + grid);
+    CHECK(r.app.profile_picker_open());
+    const int per = r.app.profile_per_page();
+    CHECK(per > 0);
+    CHECK_EQ(r.app.model().item_sel, 6);
+    CHECK_EQ(r.app.model().scroll, 6 / per * per);  // the page that holds cell 6
+  }
+}
+
+TEST("profiles (keys): the highlighted cell is drawn on the selected row's colour and moves with the keys") {
+  Rig r(scroll_profile());
+  welcome_with_roster(r, 3, "p0");
+  CHECK(r.app.open_profile_picker());
+  r.advance(20);
+  CHECK(cell_edge(r, 0).first >= 0 && cell_edge(r, 1).first >= 0);
+  CHECK_EQ(ink(r, cell_edge(r, 0)), kBarInk);
+  CHECK(ink(r, cell_edge(r, 1)) != kBarInk);
+  press(r, hg::Button::Down);
+  r.advance(20);
+  CHECK(ink(r, cell_edge(r, 0)) != kBarInk);
+  CHECK_EQ(ink(r, cell_edge(r, 1)), kBarInk);
+
+  Rig touch(Rig::touch_profile());  // a touchscreen highlights nothing
+  welcome_with_roster(touch, 3, "p0");
+  CHECK(touch.app.open_profile_picker());
+  touch.advance(20);
+  CHECK_EQ(touch.app.model().item_sel, -1);
+  CHECK(ink(touch, cell_edge(touch, 0)) != kBarInk);
+}
+
+TEST("profiles (keys): TALK picks the highlighted profile and goes back to Ready; on the current one it only closes") {
+  Rig r(scroll_profile());
+  r.bring_online_with_profiles();  // Hermes and Ops, on Hermes
+  CHECK(r.app.open_profile_picker());
+  CHECK_EQ(r.app.model().item_sel, 0);
+  press(r, hg::Button::Talk);
+  CHECK(!r.app.profile_picker_open());
+  CHECK(r.app.screen() == hg::Screen::Ready);
+  CHECK(r.fake.last("profile.select") == nullptr);
+  CHECK(!r.fake.mic_on);
+
+  CHECK(r.app.open_profile_picker());
+  press(r, hg::Button::Down);
+  r.app.on_button(hg::Button::Talk, true);
+  r.advance(800);  // a hold on the grid never records
+  CHECK(!r.fake.mic_on);
+  CHECK(r.app.profile_picker_open());
+  r.app.on_button(hg::Button::Talk, false);  // the release picks
+  const Value* select = r.fake.last("profile.select");
+  CHECK(select != nullptr);
+  if (select) CHECK_EQ((*select)["profile"].as_string(), std::string("ops"));
+  CHECK(!r.app.profile_picker_open());
+  CHECK(r.app.screen() == hg::Screen::Ready);
+  CHECK_EQ(r.app.model().detail, std::string("Switching to Ops..."));
+  r.server(R"({"type":"profile","profile":"ops"})");
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Ops"));
+}
+
+TEST("profiles (keys): when a turn begins under the open grid, TALK on the current profile still closes it") {
+  Rig r(scroll_profile());
+  r.bring_online_with_profiles();  // Hermes and Ops, on Hermes
+  CHECK(r.app.open_profile_picker());
+  r.server(R"({"type":"turn.start","turn":"t"})");
+  CHECK(r.app.profile_picker_open());  // the grid stays up; no switch is possible during the turn
+  press(r, hg::Button::Down);
+  press(r, hg::Button::Talk);  // Ops: refused, nothing is asked for
+  CHECK(r.fake.last("profile.select") == nullptr);
+  CHECK(r.app.profile_picker_open());
+  press(r, hg::Button::Up);
+  press(r, hg::Button::Talk);  // the current profile: the way out, also without a CANCEL key
+  CHECK(!r.app.profile_picker_open());
+  CHECK(r.app.screen() != hg::Screen::Profiles);
+  CHECK(r.fake.last("profile.select") == nullptr);
+  CHECK(!r.fake.mic_on);
+}
+
+TEST("profiles (keys): a quick TALK after a pick is a press of its own, not a double press that undoes it") {
+  Rig r(scroll_profile());
+  r.bring_online_with_profiles();
+  CHECK(r.app.open_profile_picker());
+  press(r, hg::Button::Down);
+  press_talk(r, 50);  // picks Ops
+  r.server(R"({"type":"profile","profile":"ops"})");
+  CHECK_EQ(sent_count(r, "profile.select"), size_t(1));
+  r.advance(100);
+  r.app.on_button(hg::Button::Talk, true);  // 150 ms after the press that picked
+  CHECK(r.app.screen() == hg::Screen::Listening);
+  CHECK(r.fake.mic_on);
+  CHECK_EQ(sent_count(r, "profile.select"), size_t(1));
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(r.app.agent_profile(), std::string("ops"));
+}
+
+TEST("profiles (keys): CANCEL closes the grid without a switch, and PWR goes back to Ready") {
+  Rig r(scroll_profile());
+  r.fake.backlight = true;
+  r.bring_online_with_profiles();
+  r.server(kDashboard);
+  CHECK(r.app.open_profile_picker());
+  press(r, hg::Button::Down);
+  tap_cancel(r);
+  CHECK(!r.app.profile_picker_open());
+  CHECK(r.app.screen() == hg::Screen::Ready);  // not the dashboard
+  CHECK(r.fake.last("profile.select") == nullptr);
+  CHECK(r.app.open_profile_picker());
+  CHECK_EQ(r.app.model().item_sel, 0);  // it opens at the current profile again
+  r.app.on_power_key();
+  CHECK(!r.app.profile_picker_open());
+  CHECK(r.app.screen() == hg::Screen::Ready);
+  CHECK_EQ(r.fake.brightness, 100);
+}
+
+TEST("profiles (keys): the Settings cell opens Settings without a switch") {
+  Rig r(scroll_profile());
+  r.fake.kv["profile_grid"] = "4";
+  welcome_with_roster(r, 4, "p1");  // four profiles and Settings: two pages of four
+  CHECK(r.app.open_profile_picker());
+  for (int i = 0; i < 3; ++i) press(r, hg::Button::Down);
+  CHECK_EQ(r.app.model().item_sel, 4);
+  CHECK_EQ(r.app.model().settings_row, 4);
+  CHECK_EQ(r.app.model().scroll, 4);
+  press(r, hg::Button::Talk);
+  CHECK(!r.app.profile_picker_open());
+  CHECK(r.app.settings_open());
+  CHECK_EQ(r.app.model().detail, std::string("Speaker volume"));  // at the top, and nothing in it changed
+  CHECK(r.fake.kv.count("volume") == 0);
+  CHECK(r.fake.last("profile.select") == nullptr);
+  CHECK_EQ(r.app.agent_profile(), std::string("p1"));
+}
+
+TEST("profiles (keys): the grid follows Hermes's list, and the highlight stays on its profile") {
+  Rig r(scroll_profile());
+  r.fake.kv["profile_grid"] = "4";
+  welcome_with_roster(r, 8, "p0");  // eight and Settings: three pages of four
+  CHECK(r.app.open_profile_picker());
+  for (int i = 0; i < 6; ++i) press(r, hg::Button::Down);
+  CHECK_EQ(r.app.model().item_sel, 6);
+  CHECK_EQ(r.app.model().scroll, 4);
+  const auto list = [&](std::initializer_list<const char*> ids) {
+    std::string json;
+    for (const char* id : ids) json += std::string(json.empty() ? "" : ",") + R"({"id":")" + id + R"(","name":")" + id + "\"}";
+    r.server(R"({"type":"profiles","profiles":[)" + json + "]}");
+  };
+  list({"p0", "p5", "p6", "p7"});  // p1 to p4 left Hermes: p6 is third now, on the first page
+  CHECK(r.app.profile_picker_open());
+  CHECK_EQ(r.app.model().item_sel, 2);
+  CHECK_EQ(r.app.model().dash[2].value, std::string("p6"));
+  CHECK_EQ(r.app.model().scroll, 0);
+  list({"new", "p0", "p5", "p6", "p7"});  // one created ahead of it
+  CHECK_EQ(r.app.model().item_sel, 3);
+  CHECK_EQ(r.app.model().dash[3].value, std::string("p6"));
+  list({"new", "p0", "p5", "p7"});  // p6 itself left: the cell that took its place
+  CHECK_EQ(r.app.model().item_sel, 3);
+  CHECK_EQ(r.app.model().dash[3].value, std::string("p7"));
+  press(r, hg::Button::Down);
+  CHECK_EQ(r.app.model().item_sel, 4);  // Settings
+  r.server(R"({"type":"profiles","profiles":[)" + roster_of(6) + "]}");
+  CHECK_EQ(r.app.model().item_sel, 6);  // still Settings, on the second page
+  CHECK_EQ(r.app.model().settings_row, 6);
+  CHECK_EQ(r.app.model().scroll, 4);
+  CHECK(r.fake.last("profile.select") == nullptr);
+  CHECK_EQ(r.app.agent_profile(), std::string("p0"));  // the answering profile is Hermes's to change
+  r.server(R"({"type":"profiles","profiles":[)" + roster_of(1) + "]}");  // nothing left to switch to
+  CHECK(!r.app.profile_picker_open());
+}
+
+TEST("profiles (keys): on each key board's panel DOWN reaches every cell, on the page shown, any grid") {
+  struct Panel { int w, h; };
+  for (const Panel& p : {Panel{240, 135}, Panel{320, 240}, Panel{480, 320}}) {
+    for (int grid : {4, 6, 9, 16}) {
+      for (int n : {2, 8, 32}) {
+        Rig r(scroll_profile());
+        r.fake.make_panel(p.w, p.h);
+        r.fake.kv["profile_grid"] = std::to_string(grid);
+        welcome_with_roster(r, n);
+        CHECK(r.app.open_profile_picker());
+        const int per = r.app.profile_per_page();
+        CHECK(per >= 1 && per <= grid);
+        if (per < 1) continue;
+        for (int cell = 0; cell <= n; ++cell) {
+          CHECK_EQ(r.app.model().item_sel, cell);
+          CHECK_EQ(r.app.model().scroll, cell / per * per);  // the page drawn is the one that holds it
+          press(r, hg::Button::Down);
+        }
+        CHECK_EQ(r.app.model().item_sel, 0);
+        if (grid == 4 && n == 8) {  // and the cell is where the panel draws it
+          press(r, hg::Button::Up);
+          CHECK(row_point(r, n).first >= 0);
+        }
+      }
+    }
+  }
+}
+
+TEST("profiles (keys): Profiles per page is offered; a touchscreen with UP and DOWN keeps its own grid") {
+  Rig r(scroll_profile());
+  welcome_with_roster(r, 16);
+  r.app.console("settings");
+  CHECK(find_setting(r, "Profiles per page"));
+  r.app.on_button(hg::Button::Talk, true);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(r.fake.kv["profile_grid"], std::string("16"));
+
+  hg::DeviceProfile tp = Rig::touch_profile();
+  tp.has_scroll_buttons = true;
+  Rig touch(tp);
+  touch.fake.kv["profile_grid"] = "4";
+  welcome_with_roster(touch, 16, "p9");
+  CHECK(touch.app.open_profile_picker());
+  CHECK_EQ(touch.app.model().item_sel, -1);
+  CHECK_EQ(touch.app.model().hint, std::string("Swipe down to go back"));
+  const int page = touch.app.model().scroll;
+  press(touch, hg::Button::Down);
+  CHECK_EQ(touch.app.model().scroll, page);
+  CHECK_EQ(touch.app.model().item_sel, -1);
+  CHECK(touch.app.profile_picker_open());
+}
+
+TEST("profile thumbnails: a board with UP and DOWN and room asks for them too; without colour faces or keys, none") {
+  hg::DeviceProfile p = scroll_profile();
+  p.colour_face_alloc = std::malloc;
+  Rig r(p);
+  welcome_with_roster(r, 8);
+  const int px = thumb_px(r);
+  CHECK(px >= hg::App::kMinThumbPx && px <= hg::App::kMaxThumbPx);
+  CHECK_EQ(px, r.app.thumb_px());
+  const Value* hello = r.fake.last("hello");
+  CHECK(hello && (*hello)["thumbs"].is_object() && (*hello)["thumbs"].members().empty());
+  CHECK(r.app.open_profile_picker());
+  r.advance(50);
+  CHECK_EQ(count_px(r.fake.fb, kRose), size_t(0));
+  send_thumb(r, "p1", "t1", kRose);
+  r.advance(50);
+  CHECK(count_px(r.fake.fb, kRose) > 0);  // p1's cell shows its picture
+  const auto& thumbs = r.app.model().thumbs;
+  CHECK(thumbs.size() == 8 && thumbs[1] != nullptr && thumbs[2] == nullptr);
+
+  Rig plain(scroll_profile());  // no PSRAM to spare: no colour faces
+  welcome_with_roster(plain, 8);
+  CHECK_EQ(thumb_px(plain), 0);
+  CHECK(plain.fake.last("hello") && !(*plain.fake.last("hello"))["thumbs"].is_object());
+
+  Rig buttons(colour_profile());  // TALK and CANCEL only: no grid
+  welcome_with_roster(buttons, 8);
+  CHECK(colour_px(buttons) > 0);
+  CHECK_EQ(thumb_px(buttons), 0);
 }
