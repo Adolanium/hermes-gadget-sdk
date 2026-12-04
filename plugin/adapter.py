@@ -115,10 +115,22 @@ class _Prompt:
     text: str
     confirm_id: str = ""
     ttl_s: Optional[float] = None
+    request_id: Optional[str] = None
+    host_only: bool = False
     created: float = field(default_factory=time.monotonic)
 
     def expired(self) -> bool:
-        return self.kind == "slash" and time.monotonic() - self.created > SLASH_CONFIRM_TTL_S
+        return self.ttl_s is not None and time.monotonic() - self.created >= self.ttl_s
+
+
+def shown_command(command: str, display: dict) -> str | None:
+    """Allow a command on the card only when it fits without wrapping or formatting."""
+    cols = display.get("text_cols")
+    if not command or command != command.strip() or not isinstance(cols, int) or len(command) > cols - 2:
+        return None
+    if "  " in command or any(not " " <= ch <= "~" for ch in command):
+        return None
+    return command
 
 
 def transcript_echo(content: str) -> Optional[str]:
@@ -257,6 +269,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             await self._claim_home(session)
             await self._show_prompt(session)  # a question asked while it was away
             return
+        self._prompts.pop(session.device_id, None)
         cached = self._store.pairing_for(session.device_id)
         if cached:
             await session.send_pairing(*cached)
@@ -534,11 +547,20 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         session = self._session(prompt.chat_id)
         if session is None or not session.paired:
             return SendResult(success=False, error="gadget not connected")
-        text = prompt.command.strip()
-        if prompt.description:
-            text = f"{text}\n{prompt.description}"
+        command = shown_command(prompt.command, session.display)
+        request_id = getattr(prompt, "request_id", None)
+        if command is None:
+            compat.approval_deny_only(prompt.session_key, request_id)
+            title = "Can't show this command"
+            text = "Approve or deny it on the Hermes host."
+        else:
+            title = "Allow this command?"
+            text = command
+            if prompt.description:
+                text += "\n" + textfmt.for_device(prompt.description, session.charset)
         question = _Prompt(id=uuid.uuid4().hex[:8], kind="approval", session_key=prompt.session_key,
-                           title="Allow this command?", text=textfmt.for_device(text, session.charset))
+                           title=title, text=text, ttl_s=compat.approval_timeout_s(),
+                           request_id=request_id, host_only=command is None)
         return await self._ask(session, question)
 
     async def _ask(self, session: DeviceSession, prompt: _Prompt) -> SendResult:
@@ -573,15 +595,18 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             await self._show_prompt(session)
 
     async def on_prompt_reply(self, session: DeviceSession, prompt_id: str, yes: bool) -> None:
+        if not session.paired:
+            return
         prompt = self._take_prompt(session.device_id, prompt_id)
         if prompt is None or prompt.expired():
             await session.send_notice("That question has expired")
+        elif prompt.host_only and yes:
+            self._prompts[session.device_id].insert(0, prompt)
+            await session.send_notice("Approve this command on the host")
         elif prompt.kind == "slash":
             await self._answer_slash(session, prompt.session_key, prompt.confirm_id, "once" if yes else "cancel")
         else:
-            from tools.approval import resolve_gateway_approval
-
-            if resolve_gateway_approval(prompt.session_key, "once" if yes else "deny"):
+            if compat.resolve_approval(prompt.session_key, "once" if yes else "deny", prompt.request_id):
                 await session.send_notice("Approved" if yes else "Denied")
             else:
                 await session.send_notice("That approval has expired")

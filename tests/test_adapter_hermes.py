@@ -431,6 +431,54 @@ def test_command_approvals_queue_on_the_device(gadget, make_sim, monkeypatch):
     assert resolved == [("sk", "once")]
 
 
+def test_approval_reply_targets_the_displayed_request(gadget, make_sim, monkeypatch):
+    from types import SimpleNamespace
+
+    from tools import approval
+
+    sim = _paired_sim(gadget, make_sim)
+    device_id = sim.status()["device_id"]
+    answered, fallback = [], []
+
+    def resolve_card(session_key, choice, request_id):
+        answered.append((session_key, choice, request_id))
+        return 0
+
+    monkeypatch.setattr(approval, "resolve_gateway_approval_card", resolve_card, raising=False)
+    monkeypatch.setattr(approval, "resolve_gateway_approval", lambda *args: fallback.append(args) or 1)
+
+    prompt = SimpleNamespace(chat_id=device_id, session_key="sk", command="ls | sort",
+                             description="", request_id="card-1")
+    assert gadget.run(gadget.adapter._send_exec_approval_prompt(prompt)).success
+    assert sim.wait_screen("prompt", timeout=5)
+    assert sim.last_received("prompt")["text"] == "ls | sort"
+    sim.run_for(0.7)
+    sim.tap("talk")
+    assert sim.wait_for(lambda: sim.last_received("notice") is not None, timeout=5)
+    assert sim.last_received("notice")["text"] == "That approval has expired"
+    assert answered == [("sk", "once", "card-1")]
+    assert fallback == []
+
+
+def test_approval_that_does_not_fit_requires_the_host(gadget, make_sim, monkeypatch):
+    from tools import approval
+
+    sim = _paired_sim(gadget, make_sim)
+    device_id = sim.status()["device_id"]
+    answered = []
+    monkeypatch.setattr(approval, "resolve_gateway_approval", lambda *args: answered.append(args) or 1)
+
+    result = gadget.run(gadget.adapter.send_exec_approval(
+        chat_id=device_id, command="echo first\necho second", session_key="sk"))
+    assert result.success and sim.wait_screen("prompt", timeout=5)
+    assert sim.last_received("prompt")["title"] == "Can't show this command"
+    sim.run_for(0.7)
+    sim.tap("talk")
+    assert sim.wait_for(lambda: (sim.last_received("notice") or {}).get("text") ==
+                        "Approve this command on the host", timeout=5)
+    assert answered == []
+
+
 def test_first_approved_device_becomes_the_home_channel(gadget, make_sim):
     first = make_sim(gadget.url, name="Desk", state="first")
     assert first.wait_screen("pairing", timeout=10)

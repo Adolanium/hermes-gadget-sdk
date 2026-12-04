@@ -4,6 +4,8 @@
 
 ### Fork integration
 
+- Show command approvals verbatim when the command fits, require the host to approve commands the display cannot show in full, and bind answers to the request ID on Hermes versions with approval cards. Withdraw expired prompts and discard them when a device is unpaired. Backported from [Adolanium](https://github.com/Adolanium/hermes-gadget-sdk/commit/716fac5), [momoshamiko](https://github.com/Adolanium/hermes-gadget-sdk/commit/729ff06) and [ai-ag2026](https://github.com/Adolanium/hermes-gadget-sdk/pull/323).
+
 - Keep `hermes gadget update --latest` from downgrading a device or guessing at an unknown firmware version. `--force` overrides the version comparison. Backported from mforce's [#197](https://github.com/Adolanium/hermes-gadget-sdk/pull/197).
 
 - Integrate upstream/main at `66b4af0f51485830b9598669869a82374d5fcb2a`: AMOLED-1.75C battery curves, the optional per-device battery log, battery indicator follow-ups and a dark screen that stays dark through reconnects. A screen turned off with PWR now also stays off while Wi-Fi or Hermes drops and comes back; prompts, Wi-Fi setup and updates still wake it.

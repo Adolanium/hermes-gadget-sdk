@@ -85,3 +85,32 @@ def check(resolve: Callable[[str], object] = importlib.import_module, *, adapter
             "This Hermes Agent lacks what the Hermes Gadget plugin relies on: " + ", ".join(gaps)
             + f". The plugin was tested against Hermes commit {TESTED_HERMES_COMMIT[:12]}; "
             "update the plugin (hermes plugins install) or run that Hermes.")
+
+
+def approval_timeout_s() -> int:
+    """Use Hermes's approval timeout, with its default on older versions."""
+    try:
+        from gateway.platforms.base_exec_approval import approval_timeout_seconds
+
+        return int(approval_timeout_seconds())
+    except (ImportError, TypeError, ValueError):
+        return 300
+
+
+def resolve_approval(session_key: str, choice: str, request_id: str | None) -> int:
+    from tools import approval
+
+    if request_id:
+        resolve_card = getattr(approval, "resolve_gateway_approval_card", None)
+        return resolve_card(session_key, choice, request_id) if resolve_card else 0
+    return approval.resolve_gateway_approval(session_key, choice)
+
+
+def approval_deny_only(session_key: str, request_id: str | None) -> None:
+    if not request_id:
+        return
+    from tools import approval
+
+    restrict_card = getattr(approval, "restrict_gateway_approval_card_to_deny", None)
+    if restrict_card:
+        restrict_card(session_key, request_id)
