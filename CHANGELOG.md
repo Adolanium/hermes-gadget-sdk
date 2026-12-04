@@ -4,6 +4,8 @@
 
 ### Fork integration
 
+- Keep `hermes gadget update --latest` from downgrading a device or guessing at an unknown firmware version. `--force` overrides the version comparison. Backported from mforce's [#197](https://github.com/Adolanium/hermes-gadget-sdk/pull/197).
+
 - Integrate upstream/main at `66b4af0f51485830b9598669869a82374d5fcb2a`: AMOLED-1.75C battery curves, the optional per-device battery log, battery indicator follow-ups and a dark screen that stays dark through reconnects. A screen turned off with PWR now also stays off while Wi-Fi or Hermes drops and comes back; prompts, Wi-Fi setup and updates still wake it.
 
 - Retry Windows file-lock contention without a ten-attempt cutoff, retain encoder detents while the app queue is full, stop on failed CPU frequency locks, and avoid rereading firmware images for OTA status updates or while `hermes gadget update` waits for an offline device. Clarify pairing-code expiry and simulator write errors.

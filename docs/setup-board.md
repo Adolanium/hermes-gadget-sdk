@@ -53,6 +53,8 @@ hermes gadget update "Kitchen" --latest
 
 For OTA updates, the plugin and device refuse an image built for another board. Direct USB flashing does not check the board tag: verify the exact model and revision before selecting a custom `--board` build or binary. For a custom build, follow [Build and flash](hardware.md#build-and-flash). For USB configuration from the SDK checkout, install the serial extra with `python -m pip install -e ".[serial]"` and use `hermes-gadget provision --help`.
 
+`--latest` uses Adolanium's published firmware and skips devices that already run the same version or a newer one. It refuses versions it cannot compare unless you pass `--force`. To keep the fork's firmware features, pass the app image from a build of this fork.
+
 ## Set up Wi-Fi with your phone
 
 Phone setup configures a board that already runs the firmware. A board without a saved Wi-Fi network opens setup automatically at startup. To change an existing connection, open [device settings](using-gadget.md#device-settings-and-hardware-checks) and select **Wi-Fi setup**.

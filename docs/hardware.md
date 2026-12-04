@@ -484,7 +484,7 @@ hermes gadget update "Kitchen" --latest     # the newest release's firmware for 
 hermes gadget update "Kitchen" firmware/esp32/.pio/build/esp32s3-touch-amoled-175/firmware.bin
 ```
 
-- `--latest` reads the newest [release](https://github.com/Adolanium/hermes-gadget-sdk/releases)'s manifest, picks the image for the device's board, and checks its size and SHA-256 against the manifest before using it. A device that already runs that version is left alone; `--force` installs it again. `hermes gadget devices` shows the version each device runs.
+- `--latest` uses the newest [Adolanium release](https://github.com/Adolanium/hermes-gadget-sdk/releases). It picks the image for the device's board and checks its size and SHA-256. It skips devices that report the same version or a newer one and refuses versions it cannot compare. `--force` overrides the version check. To install firmware built from this fork, give the command that build's app image. `hermes gadget devices` shows the version each device runs.
 - The gateway installs the image as soon as the device is online, and the command waits and reports progress (`--no-wait` returns at once).
 - The device shows the progress, restarts into the new firmware, and keeps it once it reaches Hermes again.
 - If the new firmware doesn't reach Hermes within 5 minutes, or crashes before then, the device goes back to the previous one by itself.
