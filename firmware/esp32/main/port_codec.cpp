@@ -149,8 +149,9 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
   dac.pa_reverted = false;
   dac.master_mode = false;
   dac.use_mclk = cfg.dac_mclk;
-  // A shared handle records too: the ES8311's ADC takes its reference from the
-  // analog supply, not the DAC's.
+  // A shared handle records too. Without this the driver puts the ADC in the left I2S
+  // slot and a copy of the DAC's output in the right (register 0x44, 0x58), an echo
+  // reference nothing here reads; with it both slots carry the microphone (0x08).
   dac.no_dac_ref = shared;
   dac.hw_gain.pa_voltage = cfg.amp_supply_v;
   dac.hw_gain.codec_dac_voltage = 3.3;
