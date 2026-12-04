@@ -890,8 +890,9 @@ class Buttons {
   // leaves and returns to the same key must not restart.
   int64_t key_since_us_ = 0;
   // The key is down but its press has not been reported yet: it is the
-  // cancel-long-press key and a tap-mode recording is open, so holding it must
-  // cancel instead of sending. Reported on release, or replaced by Cancel.
+  // cancel-long-press key, and a tap-mode recording is open or a question is on
+  // screen, so holding it must cancel instead of sending or answering yes.
+  // Reported on release, or replaced by a CANCEL tap at the hold threshold.
   bool deferred_press_ = false;
   bool cancelled_ = false;  // a long press turned the key into Cancel
 };

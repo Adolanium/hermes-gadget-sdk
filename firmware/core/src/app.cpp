@@ -1659,6 +1659,12 @@ bool App::prompt_armed(uint32_t pressed_at) const {
   return static_cast<int32_t>(pressed_at - prompt_since_) >= static_cast<int32_t>(kPromptArmMs);
 }
 
+bool App::question_takes_press(uint32_t held_ms) const {
+  if (!prompt_showing()) return true;
+  const uint32_t pressed_at = now() - held_ms;
+  return choice_showing() ? choice_armed(pressed_at) : prompt_armed(pressed_at);
+}
+
 void App::answer_prompt(bool yes) {
   if (prompt_id_.empty()) return;
   json::Value reply = proto::message("prompt.reply");

@@ -137,15 +137,24 @@ void Buttons::poll_ladder(hg::App& app) {
     if (key_ < 0 || cancelled_) return;
     if (static_cast<int>(ladder_cfg_.cancel_long_press) != key_) return;
     if (now - key_since_us_ < static_cast<int64_t>(ladder_cfg_.cancel_long_press_ms) * 1000) return;
-    // A board with no Cancel key holds its OK key instead. A press that was never
-    // reported needs no cancelling: holding it simply voids it, and that is what
-    // keeps a question unanswered and a recording unsent. A reported press is
-    // aborted the way the touch board does it — a whole CANCEL tap while the key
-    // is still held, then the key's release; letting go of the key first would
-    // send the recording instead of dropping it.
+    // A board with no Cancel key holds its OK key instead: the hold is the CANCEL the
+    // screen names, sent the way the touch boards send theirs — a whole CANCEL tap while
+    // the key is still held. For a press that was reported, the key's release follows;
+    // letting go of the key first would send the recording instead of dropping it. A press
+    // that was withheld has no release to send: the CANCEL tap alone discards the tap-mode
+    // recording it would have sent, or answers "no" to the question it would have answered.
     if (deferred_press_) {
       deferred_press_ = false;
       app.hold_end_of_speech(false);
+      const uint32_t held_ms = static_cast<uint32_t>((now - key_since_us_) / 1000);
+      // Only while the act the press was withheld for is still there. A recording that
+      // ended on its own limit or a question that expired while the key was down leaves
+      // nothing to cancel, and a CANCEL now would land on whatever came next. A key that
+      // went down before the question was armed was not meant for it either.
+      if (app.talk_press_irreversible() && app.question_takes_press(held_ms)) {
+        app.on_button(hg::Button::Cancel, true);
+        app.on_button(hg::Button::Cancel, false);
+      }
       cancelled_ = true;
       return;
     }
@@ -170,12 +179,14 @@ void Buttons::poll_ladder(hg::App& app) {
     if (deferred_press_) {
       deferred_press_ = false;
       app.hold_end_of_speech(false);
-      const bool irrev = app.talk_press_irreversible();
       // Still the same irrecoverable act? Then this release carries it out: the
       // recording is sent, or the question answered. Otherwise the recording ended
       // on its own limit or the question expired while the key was held, and
-      // replaying the press would start a new recording instead.
-      if (irrev) {
+      // replaying the press would start a new recording instead. The question is
+      // asked with the key's age: on_button() would judge the replay by this moment,
+      // and a key that went down before the question was armed must not answer it.
+      const uint32_t held_ms = static_cast<uint32_t>((now - key_since_us_) / 1000);
+      if (app.talk_press_irreversible() && app.question_takes_press(held_ms)) {
         app.on_button(role_to_button(ladder_cfg_.windows[key_].role), true);
       }
     }

@@ -324,6 +324,11 @@ class App {
   bool talk_press_irreversible() const {
     return (mode_ == Mode::Listening && hands_free_) || prompt_showing();
   }
+  // Whether a key that went down `held_ms` ago may still answer the question on screen. A port
+  // that reports a withheld press late asks with the key's own age: on_button() can only judge
+  // the moment it is called, and a key that went down before the question was armed was meant
+  // for something else, however long it has been held since. True with no question showing.
+  bool question_takes_press(uint32_t held_ms) const;
   // A port whose TALK key also cancels holds the press back until it knows which:
   // while held, the silence detector must not end the utterance on a pause, or the
   // recording reaches Hermes before the hold that cancels it can happen.
