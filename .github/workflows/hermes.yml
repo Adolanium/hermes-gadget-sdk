@@ -25,9 +25,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The Hermes Agent commit this SDK is verified against. To move it, run this workflow by hand
-  # with hermes_ref: main; when it passes, put the commit it printed here and in plugin/compat.py.
-  HERMES_REF: 2eceb0275501b09febdec88d08b80d1fff730cf8
+  # Hermes Agent v0.23.6. To move the pin, run this workflow by hand
+  # with hermes_ref set to a tag or main; when it passes, update this and plugin/compat.py.
+  HERMES_REF: a6d60eda2aa6d0bf59189a79647ca8e35600a141
 
 jobs:
   integration:

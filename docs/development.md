@@ -29,7 +29,7 @@ assets/mascot/          The mascot master image and its attribution
 
 The Python jobs in `.github/workflows/ci.yml` run under `xvfb-run` so the desktop controls run against the simulator core and development hub. On a headless Linux machine, use `xvfb-run -a pytest`. Without a display, the window tests skip; set `HERMES_GADGET_UI_TESTS=1` to require them.
 
-CI runs the adapter and gateway suites in `.github/workflows/hermes.yml`: against the Hermes commit pinned there (`HERMES_REF`) on every push and pull request, and against Hermes `main` once a day. To move the pin, run that workflow by hand with `hermes_ref: main`. When it passes, put the commit it printed into `HERMES_REF` and into `TESTED_HERMES_COMMIT` in `plugin/compat.py`; a test checks that the two agree.
+On pushes to `main` and on pull requests, `.github/workflows/hermes.yml` tests the adapter and gateway against the pinned Hermes Agent commit (`HERMES_REF`), currently v0.23.6. The workflow also tests Hermes `main` daily. To move the pin, run the workflow with a release tag or `main` as `hermes_ref`. Once it passes, put the commit it printed in both `HERMES_REF` and `TESTED_HERMES_COMMIT` in `plugin/compat.py`. A test checks that they agree.
 
 The Raspberry Pi package installs its runtime dependencies from `linux/requirements.txt`, a lock with hashes compiled from `linux/requirements.in` (the WebSocket client and `[audio,gpio]` extras). Keep base dependencies and extras in `pyproject.toml` synchronized with `requirements.in`, then regenerate the lock as the file's header says; Dependabot proposes updates to it weekly.
 

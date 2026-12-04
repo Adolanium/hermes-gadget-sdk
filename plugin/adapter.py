@@ -425,6 +425,9 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             user_id=session.device_id, user_name=session.name, channel_prompt=session.prompt_context(), **kw)
 
     async def on_text(self, session: DeviceSession, msg_id: str, text: str) -> None:
+        # Hermes can reset a busy session immediately and never send a confirmation.
+        # A subsequent typed command must not inherit the physical hold's approval.
+        self._new_requested.pop(session.device_id, None)
         await self.handle_message(self._event(session, msg_id, text, message_type=MessageType.TEXT))
 
     async def on_utterance(self, session: DeviceSession, msg_id: str, wav: bytes, seconds: float) -> None:

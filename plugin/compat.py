@@ -10,7 +10,7 @@ against, instead of a traceback from deep inside the gateway.
 
 ``TESTED_HERMES_COMMIT`` is the Hermes Agent commit CI verifies the plugin
 against (``.github/workflows/hermes.yml`` reads the same value). To move it,
-run that workflow by hand against ``main``; when it passes, put the commit it
+run that workflow by hand against a release tag or ``main``. When it passes, put the commit it
 printed here.
 """
 
@@ -19,7 +19,7 @@ from __future__ import annotations
 import importlib
 from typing import Callable
 
-TESTED_HERMES_COMMIT = "2eceb0275501b09febdec88d08b80d1fff730cf8"
+TESTED_HERMES_COMMIT = "a6d60eda2aa6d0bf59189a79647ca8e35600a141"  # v0.23.6
 
 # Module -> names the plugin imports from it.
 IMPORTS: dict[str, tuple[str, ...]] = {

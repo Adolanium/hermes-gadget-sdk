@@ -4,6 +4,7 @@
 
 ### Fork integration
 
+- Test the SDK against Hermes Agent v0.23.6. A typed `/new` still asks for confirmation when Hermes reset the previous busy session directly after a CANCEL hold.
 - Keep microphone recordings through a dropped connection on devices with enough free PSRAM. A finished recording waits up to 45 seconds for reconnection before it is discarded. Slow sends retry from the buffer. Adapted from BrOrlandi's [#267](https://github.com/Adolanium/hermes-gadget-sdk/pull/267).
 - Save the status and recent log of a connected, paired gadget over the network with `hermes gadget diag <device>`. Adapted from Adolanium's [#281](https://github.com/Adolanium/hermes-gadget-sdk/pull/281).
 
