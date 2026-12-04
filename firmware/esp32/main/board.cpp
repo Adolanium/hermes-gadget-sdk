@@ -80,6 +80,8 @@ namespace {
 #define HG_BOARD_NAME "waveshare-esp32-s3-touch-lcd-1.83"
 #elif CONFIG_HG_BOARD_ESP32_CYD
 #define HG_BOARD_NAME "esp32-2432s028-cyd"
+#elif CONFIG_HG_BOARD_AI_PASSPORT
+#define HG_BOARD_NAME "ai-passport"
 #else
 #define HG_BOARD_NAME "custom"
 #endif
@@ -1623,6 +1625,10 @@ BoardConfig make() {
   b.mic = {true, 22, -1, 27, true};
   b.buttons = {0, -1, -1, -1};  // BOOT, the only key on the board
   b.talk_label = "BOOT";
+  // A 320x240x2 = 150 KiB framebuffer does not fit: about 137 KiB of internal
+  // RAM is free at boot, and it has to leave room for Wi-Fi and the audio codec
+  // as well. Hold a 320x120x2 = 75 KiB band of rows instead.
+  b.lcd.frame_rows = 120;
   return b;
 }
 #elif CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_3_4C
@@ -1842,6 +1848,69 @@ BoardConfig make() {
 #endif
   b.buttons = {CONFIG_HG_BTN_TALK, CONFIG_HG_BTN_CANCEL, CONFIG_HG_BTN_UP, CONFIG_HG_BTN_DOWN};
   b.status_led = CONFIG_HG_STATUS_LED;
+  return b;
+}
+#elif CONFIG_HG_BOARD_AI_PASSPORT
+// FoloToy AI Passport: an ESP32-C3 with 8 MB flash and no PSRAM. A 2.4" 240x320
+// ST7789P3 on SPI2 at 80 MHz, an ES8311 codec on I2S0 with its amplifier always
+// enabled, and three keys (up, down, ok) sharing GPIO0 through a resistor
+// ladder. A 500 mAh cell sits behind a CW2017 fuel gauge on the codec's I2C bus.
+// Pins: FoloToy/ai-passport components/bsp/include/bsp_pins.h (MIT).
+BoardConfig make() {
+  BoardConfig b{};
+  b.name = kBoardName;
+  b.lcd.enabled = true;
+  b.lcd.width = 240;
+  b.lcd.height = 320;
+  // Portrait, the way the glass is mounted: no axis swap, no mirroring.
+  b.lcd.swap_xy = false;
+  b.lcd.mirror_x = false;
+  b.lcd.mirror_y = false;
+  // The factory firmware sends INVON unconditionally (bsp_pins.h:26).
+  b.lcd.invert = true;
+  b.lcd.mosi = 9;
+  b.lcd.sclk = 8;
+  b.lcd.cs = 1;
+  b.lcd.dc = 20;
+  b.lcd.rst = -1;         // not wired to the MCU: esp_lcd falls back to a software reset
+  b.lcd.backlight = 21;   // active-high, LEDC PWM
+  b.lcd.spi_mhz = 80;
+  // No PSRAM: the full 240x320x2 = 150 KiB frame does not fit. Hold a
+  // 240x60x2 = 28 KiB band and let the UI draw the screen in bands of that size.
+  b.lcd.frame_rows = 60;
+  // ES8311 and the CW2017 fuel gauge share I2C0.
+  b.i2c = {10, 7, 400000};
+  b.codec.enabled = true;
+  b.codec.mclk = 6;
+  b.codec.bclk = 5;
+  b.codec.ws = 3;
+  b.codec.dout = 2;
+  b.codec.din = 4;
+  b.codec.pa = -1;                    // the amplifier's enable is not wired: always on
+  b.codec.speaker = SpeakerCodec::Es8311;
+  b.codec.mic = MicCodec::Es8311;     // the codec's own ADC takes the analog microphone
+  b.codec.dac_addr = 0x18;
+  // FoloToy's BSP opens the ES8311's ADC with 30 dB of analog gain
+  // (bsp_audio.c:467); the codec default of 24 dB would record quietly.
+  b.codec.mic_gain_db = 30.0f;
+  // Three keys on one ADC pin (bsp_pins.h:40-81): up 0 mV, down ~300 mV, ok
+  // ~595 mV, released ~3300 mV.
+  b.buttons_adc.enabled = true;
+  b.buttons_adc.gpio = 0;
+  b.buttons_adc.count = 3;
+  b.buttons_adc.windows[0] = {0, 150, ButtonRole::Up};
+  b.buttons_adc.windows[1] = {150, 447, ButtonRole::Down};
+  b.buttons_adc.windows[2] = {447, 1900, ButtonRole::Talk};  // the ok key
+  // No cancel key on the board: holding ok is cancel.
+  b.buttons_adc.cancel_long_press = 2;
+  b.buttons_adc.cancel_long_press_ms = 800;
+  // That leaves hold-to-talk unusable — a sentence lasts longer than the 800 ms
+  // cancel press, so releasing would drop it. Tap starts the device in tap mode:
+  // one tap records, a second tap sends, and holding ok still cancels.
+  b.talk_mode_default = "tap";
+  b.cw2017 = true;
+  b.talk_label = "OK";
+  b.cancel_label = "HOLD";
   return b;
 }
 #else

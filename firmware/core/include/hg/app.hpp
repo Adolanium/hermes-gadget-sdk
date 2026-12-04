@@ -59,6 +59,10 @@ struct DeviceProfile {
   // CANCEL is a back key, as a keyboard's ESC is to its users: in the settings it ends a check
   // running there, or leaves them, instead of stepping to the next item. Needs Up/Down to move.
   bool cancel_back = false;
+  // The talk_mode setting's default until the user changes it: "hold" or "tap".
+  // A board that can only cancel by holding TALK must default to "tap", or every
+  // recording longer than the cancel press is dropped on release.
+  std::string default_talk_mode = "hold";
   // The screen stands in for the buttons (hold to talk, tap to answer yes,
   // swipe to cancel); on-screen hints are worded for touch.
   bool touch_screen = false;
@@ -313,6 +317,22 @@ class App {
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
   // reply has finished playing. The port keeps Wi-Fi at full power until it ends.
   bool in_turn() const { return mode_ != Mode::Idle; }
+  // Reporting a TALK press starts something no release can take back: the open
+  // tap-mode recording is sent, or the question on screen is answered (a choice,
+  // TALK picks). A board whose only OK key doubles as CANCEL asks this before it
+  // reports the press, so holding the key can void it instead.
+  bool talk_press_irreversible() const {
+    return (mode_ == Mode::Listening && hands_free_) || prompt_showing();
+  }
+  // Whether a key that went down `held_ms` ago may still answer the question on screen. A port
+  // that reports a withheld press late asks with the key's own age: on_button() can only judge
+  // the moment it is called, and a key that went down before the question was armed was meant
+  // for something else, however long it has been held since. True with no question showing.
+  bool question_takes_press(uint32_t held_ms) const;
+  // A port whose TALK key also cancels holds the press back until it knows which:
+  // while held, the silence detector must not end the utterance on a pause, or the
+  // recording reaches Hermes before the hold that cancels it can happen.
+  void hold_end_of_speech(bool held) { vad_held_ = held; }
   // The last time Hermes sent a frame other than its heartbeat ping (0: none yet). The
   // port lets Wi-Fi sleep deeper only after a quiet while (wifi_power.hpp).
   uint32_t traffic_at() const { return traffic_at_; }
@@ -845,6 +865,9 @@ class App {
   Mode mode_ = Mode::Idle;
   uint32_t mode_since_ = 0;
   bool hands_free_ = false;
+  // The port holds TALK down with a press still undecided: the VAD skips its input,
+  // so a pause neither ends nor abandons the utterance until the port decides.
+  bool vad_held_ = false;
   uint8_t mic_stream_ = 0;
   uint32_t mic_unsent_ = 0;  // frames of this recording the transport refused (or, buffered, that didn't fit)
   // This recording goes through rec_. rec_live_: the current connection carries its upload

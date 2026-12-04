@@ -26,6 +26,14 @@
 #include "freertos/task.h"
 
 namespace hgp {
+#if !SOC_LCD_I80_SUPPORTED
+// No LCD_CAM unit on this chip (the ESP32-C3): an i80 panel has no bus here, and
+// no board on this target asks for one.
+bool ParallelDisplay::begin(const LcdConfig&, int) { return false; }
+hg::DisplayInfo ParallelDisplay::info() const { return {}; }
+void ParallelDisplay::flush(uint16_t, uint16_t) {}
+void ParallelDisplay::set_backlight(uint8_t) {}
+#else
 namespace {
 
 const char* TAG = "hg.lcd.i80";
@@ -202,5 +210,7 @@ void ParallelDisplay::set_backlight(uint8_t percent) {
   const uint8_t level = percent == 0 ? 0 : std::max<uint8_t>(1, static_cast<uint8_t>(percent * 16 / 100));
   set_aw9364(cfg_.backlight, level, backlight_level_);
 }
+
+#endif  // SOC_LCD_I80_SUPPORTED
 
 }  // namespace hgp

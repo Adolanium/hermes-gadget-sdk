@@ -787,6 +787,261 @@ TEST("app: a short tap is discarded instead of sent") {
   CHECK(r.app.screen() == hg::Screen::Ready);
 }
 
+TEST("app: a board's profile chooses the talk mode a new device starts in") {
+  // A board whose only CANCEL is a hold on TALK cannot start in hold mode: a sentence outlasts
+  // that hold. Its profile starts it in tap mode, and the user's own setting still wins.
+  hg::DeviceProfile p = Rig::profile("ws://hermes.local:8765/gadget");
+  p.default_talk_mode = "tap";
+  Rig r(p);
+  r.bring_online(true);
+  r.app.on_button(hg::Button::Talk, true);
+  r.advance(1000);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK(r.fake.mic_on);  // the release sent nothing: the recording waits for the second tap
+  CHECK(r.fake.last("audio.end") == nullptr && r.fake.last("audio.cancel") == nullptr);
+  r.app.on_button(hg::Button::Talk, true);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK(r.fake.last("audio.end") != nullptr);
+
+  Rig set(p);
+  set.fake.kv["talk_mode"] = "hold";
+  set.bring_online(true);
+  set.app.on_button(hg::Button::Talk, true);
+  set.advance(1000);
+  set.app.on_button(hg::Button::Talk, false);
+  CHECK(set.fake.last("audio.end") != nullptr);  // hold mode: the release sends
+
+  Rig stock;  // a profile that says nothing starts in hold mode, as before
+  stock.bring_online(true);
+  stock.app.on_button(hg::Button::Talk, true);
+  stock.advance(1000);
+  stock.app.on_button(hg::Button::Talk, false);
+  CHECK(stock.fake.last("audio.end") != nullptr);
+}
+
+namespace {
+// What a port does with a key that is TALK and, held, the board's CANCEL (docs/porting.md,
+// port_buttons.cpp on the AI Passport), reduced to its App calls.
+struct TalkOrCancelKey {
+  hg::App& app;
+  bool withheld = false;
+  void down() {
+    withheld = app.talk_press_irreversible();
+    if (withheld) app.hold_end_of_speech(true);
+    else app.on_button(hg::Button::Talk, true);
+  }
+  void release(uint32_t held_ms) {  // let go before the hold threshold
+    if (withheld) {
+      app.hold_end_of_speech(false);
+      if (app.talk_press_irreversible() && app.question_takes_press(held_ms)) app.on_button(hg::Button::Talk, true);
+    }
+    withheld = false;
+    app.on_button(hg::Button::Talk, false);
+  }
+  void hold(uint32_t held_ms) {  // the hold threshold passed with the key still down
+    if (withheld) {
+      app.hold_end_of_speech(false);
+      if (!app.talk_press_irreversible() || !app.question_takes_press(held_ms)) return;
+    }
+    app.on_button(hg::Button::Cancel, true);
+    app.on_button(hg::Button::Cancel, false);
+    if (!withheld) app.on_button(hg::Button::Talk, false);
+    withheld = false;
+  }
+};
+
+hg::DeviceProfile tap_start_profile() {
+  hg::DeviceProfile p = Rig::profile("ws://hermes.local:8765/gadget");
+  p.default_talk_mode = "tap";
+  p.has_scroll_buttons = true;
+  p.cancel_label = "HOLD";
+  return p;
+}
+
+// 100 ms blocks: speech the detector hears, then the quiet after it.
+void speak(Rig& r, int speech_blocks, int quiet_blocks) {
+  std::vector<int16_t> speech(1600), quiet(1600, 20);
+  for (size_t i = 0; i < speech.size(); ++i) speech[i] = (i / 8) % 2 ? 4000 : -4000;
+  for (int i = 0; i < speech_blocks; ++i) {
+    r.app.on_mic_samples(speech.data(), speech.size());
+    r.advance(100);
+  }
+  for (int i = 0; i < quiet_blocks; ++i) {
+    r.app.on_mic_samples(quiet.data(), quiet.size());
+    r.advance(100);
+  }
+}
+}  // namespace
+
+TEST("app: a TALK press is irreversible over a tap-mode recording or a question, and nowhere else") {
+  Rig r(tap_start_profile());
+  r.bring_online(true);
+  CHECK(!r.app.talk_press_irreversible());  // at rest a press only starts a recording
+  r.app.on_button(hg::Button::Talk, true);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK(r.app.talk_press_irreversible());  // the next press sends it
+  r.app.on_button(hg::Button::Cancel, true);
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK(!r.app.talk_press_irreversible());
+  r.server(R"({"type":"prompt","id":"q","text":"Continue?"})");
+  CHECK(r.app.talk_press_irreversible());  // the next press answers yes
+  r.server(R"({"type":"prompt.close","id":"q"})");
+  CHECK(!r.app.talk_press_irreversible());
+
+  Rig held;  // hold mode: the release, not a press, ends the recording
+  held.bring_online(true);
+  held.app.on_button(hg::Button::Talk, true);
+  CHECK(!held.app.talk_press_irreversible());
+}
+
+TEST("app: a held silence detector ends no utterance, and a new recording starts unheld") {
+  Rig r(tap_start_profile());
+  r.bring_online(true);
+  r.app.on_button(hg::Button::Talk, true);
+  r.app.on_button(hg::Button::Talk, false);
+  speak(r, 10, 0);
+  r.app.hold_end_of_speech(true);
+  speak(r, 0, 40);  // four seconds of quiet: without the hold the pause sends the recording
+  CHECK(r.fake.mic_on);
+  CHECK(r.fake.last("audio.end") == nullptr && r.fake.last("audio.cancel") == nullptr);
+  r.app.hold_end_of_speech(false);
+  speak(r, 0, 40);
+  CHECK(r.fake.last("audio.end") != nullptr);  // released, the same pause ends it
+
+  Rig again(tap_start_profile());
+  again.bring_online(true);
+  again.app.on_button(hg::Button::Talk, true);
+  again.app.on_button(hg::Button::Talk, false);
+  again.app.hold_end_of_speech(true);  // a port that never let go
+  again.app.on_button(hg::Button::Cancel, true);
+  again.app.on_button(hg::Button::Cancel, false);
+  again.advance(1000);
+  again.app.on_button(hg::Button::Talk, true);  // the next recording is not held
+  again.app.on_button(hg::Button::Talk, false);
+  speak(again, 10, 40);
+  CHECK(again.fake.last("audio.end") != nullptr);
+}
+
+TEST("app: one key for TALK and CANCEL: a tap sends the tap-mode recording, a hold discards it") {
+  Rig r(tap_start_profile());
+  r.bring_online(true);
+  TalkOrCancelKey key{r.app};
+  key.down();  // the first tap records
+  r.advance(100);
+  key.release(100);
+  CHECK(r.fake.mic_on && r.app.screen() == hg::Screen::Listening);
+  CHECK_EQ(r.app.model().hint, std::string("HOLD to discard"));
+  speak(r, 10, 0);
+  key.down();  // the second tap is withheld until the key says which it is
+  CHECK(key.withheld);
+  speak(r, 0, 3);  // a pause while the key is down ends nothing
+  CHECK(r.fake.last("audio.end") == nullptr);
+  key.release(300);
+  CHECK(r.fake.last("audio.end") != nullptr);  // a tap: sent
+  CHECK(r.fake.last("audio.cancel") == nullptr);
+
+  Rig h(tap_start_profile());
+  h.bring_online(true);
+  TalkOrCancelKey held{h.app};
+  held.down();
+  h.advance(100);
+  held.release(100);
+  speak(h, 10, 0);
+  held.down();
+  speak(h, 0, 8);  // 800 ms with the key down
+  held.hold(800);
+  CHECK(h.fake.last("audio.cancel") != nullptr);  // a hold: discarded, as the screen said
+  CHECK(h.fake.last("audio.end") == nullptr);
+  CHECK(!h.fake.mic_on && h.app.screen() == hg::Screen::Ready);
+  speak(h, 0, 40);  // and the quiet after it sends nothing
+  h.app.on_button(hg::Button::Talk, false);
+  CHECK(h.fake.last("audio.end") == nullptr);
+}
+
+TEST("app: one key for TALK and CANCEL: over a question a tap answers yes, a hold answers no") {
+  Rig r(tap_start_profile());
+  r.bring_online(true);
+  TalkOrCancelKey key{r.app};
+  r.server(R"({"type":"prompt","id":"q1","title":"Allow?","text":"rm -rf build"})");
+  CHECK_EQ(r.app.model().no, std::string("HOLD: No"));
+  r.advance(700);
+  key.down();
+  CHECK(key.withheld);  // reporting it now would answer yes before a hold could say no
+  CHECK(r.fake.last("prompt.reply") == nullptr);
+  r.advance(800);
+  key.hold(800);
+  const Value* no = r.fake.last("prompt.reply");
+  CHECK(no && (*no)["id"].as_string() == "q1" && (*no)["answer"].as_string() == "no");
+  CHECK(!r.fake.mic_on);
+
+  r.server(R"({"type":"prompt","id":"q2","title":"Allow?","text":"git push"})");
+  r.advance(700);
+  key.down();
+  r.advance(200);
+  key.release(200);
+  const Value* yes = r.fake.last("prompt.reply");
+  CHECK(yes && (*yes)["id"].as_string() == "q2" && (*yes)["answer"].as_string() == "yes");
+  CHECK(!r.fake.mic_on);  // the tap answered; it recorded nothing
+
+  // A key that went down as the question appeared was meant for something else: neither its
+  // release nor its hold answers, though by then the question has been up long enough.
+  r.fake.sent.clear();
+  r.server(R"({"type":"prompt","id":"q3","text":"Continue?"})");
+  r.advance(100);
+  CHECK(r.app.question_takes_press(0) == false);
+  key.down();
+  r.advance(700);
+  CHECK(r.app.question_takes_press(700) == false);
+  CHECK(r.app.question_takes_press(100));  // a key that went down 100 ms ago would count
+  key.release(700);
+  CHECK(r.fake.last("prompt.reply") == nullptr);
+  key.down();
+  r.advance(800);
+  key.hold(800);  // this one went down with the question armed
+  CHECK(r.fake.last("prompt.reply") != nullptr);
+
+  r.fake.sent.clear();
+  r.server(R"({"type":"prompt","id":"q4","text":"Continue?"})");
+  r.advance(100);
+  key.down();
+  r.advance(800);
+  key.hold(800);
+  CHECK(r.fake.last("prompt.reply") == nullptr);
+  r.server(R"({"type":"prompt.close","id":"q4"})");
+  CHECK(r.app.question_takes_press(5000));  // no question: nothing to guard
+
+  // A choice: the tap picks the highlighted answer, the hold cancels the choice.
+  r.fake.sent.clear();
+  r.server(R"({"type":"choice","id":"c1","title":"Which?","options":["One","Two"]})");
+  r.advance(700);
+  key.down();
+  r.advance(800);
+  key.hold(800);
+  const Value* cancelled = r.fake.last("choice.reply");
+  CHECK(cancelled && (*cancelled)["id"].as_string() == "c1" && (*cancelled)["cancelled"].as_bool());
+}
+
+TEST("app: one key for TALK and CANCEL: a withheld press whose recording ended by itself does nothing") {
+  Rig r(tap_start_profile());
+  r.bring_online(true);
+  TalkOrCancelKey key{r.app};
+  key.down();
+  r.advance(100);
+  key.release(100);
+  speak(r, 10, 0);
+  key.down();
+  for (int i = 0; i < 61; ++i) {  // the recording limit passes with the key down: it is sent
+    r.server(R"({"type":"ping","ts":1})");
+    r.advance(1000);
+  }
+  CHECK(r.fake.last("audio.end") != nullptr);
+  const size_t sent = r.fake.sent.size();
+  key.release(61000);
+  CHECK(!r.fake.mic_on);  // the replayed press would have started a new recording
+  CHECK(r.fake.last("cancel") == nullptr);
+  CHECK_EQ(r.fake.sent.size(), sent);
+}
+
 TEST("app: reply audio plays through the speaker and barge-in stops it") {
   Rig r;
   r.bring_online(true);
