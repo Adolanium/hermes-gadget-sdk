@@ -117,6 +117,7 @@ If authentication fails, the server sends `{"type": "error", "code": "auth_faile
 
 - Utterances shorter than 0.25 s are dropped with a `notice`.
 - The server caps an utterance at `max_utterance_s` (60 s by default).
+- If a buffered recording loses its connection before `audio.end`, the device sends a fresh `audio.start` with the same request ID and retransmits all audio frames. The gateway discards the previous connection's incomplete upload.
 
 ### Server → device
 

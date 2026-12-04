@@ -98,12 +98,15 @@ Boards like the ESP32-S3-BOX family and the ESP32-S3-Touch-AMOLED-1.75 route aud
   - `start(rate)` begins capture.
   - Deliver mono PCM16 chunks of about 20 ms with `App::on_mic_samples` through the event queue (`EventType::Mic`). Never call `App` from a driver task.
   - `stop()` ends capture.
+
 - **`AudioOut`:**
   - `begin(rate)` opens a stream.
   - `write()` must not block: buffer about 1.5 s; the server keeps 0.5 s of lead.
   - `end()` drains the buffer.
   - `abort()` drops it immediately.
   - `busy()` stays true until the buffered audio has played out.
+
+For recording recovery, supply `DeviceProfile::recording_alloc` with an allocator whose memory `std::free` can release. The ESP32 port allocates about 1.9 MB at 16 kHz for a one-minute recording and keeps at least 1 MB of PSRAM free. Boards without enough memory stream mic samples directly.
 
 `I2sMic` and `I2sSpeaker` in `port_audio.cpp` are the reference implementations. The device declares its rates in `DeviceProfile`, and the server resamples to the speaker rate, so a 24 kHz or 48 kHz codec works without host changes.
 

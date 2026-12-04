@@ -1,6 +1,8 @@
 // Drives hg::App through a fake HAL the way a Hermes gateway would.
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <map>
 #include <string>
@@ -32,6 +34,7 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
   int connects = 0, closes = 0;
   std::vector<Value> sent;
   std::vector<std::vector<uint8_t>> sent_binary;
+  bool accept_binary = true;
   void connect(const std::string& u, const std::string&) override {
     url = u;
     ++connects;
@@ -42,6 +45,7 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
     return true;
   }
   bool send_binary(const uint8_t* data, size_t len) override {
+    if (!accept_binary) return false;
     sent_binary.emplace_back(data, data + len);
     return true;
   }
@@ -340,6 +344,70 @@ TEST("app: a short tap is discarded instead of sent") {
   CHECK(r.fake.last("audio.cancel") != nullptr);
   CHECK(r.fake.last("audio.end") == nullptr);
   CHECK(r.app.screen() == hg::Screen::Ready);
+}
+
+TEST("app: buffered microphone data survives a disconnect and a full send queue") {
+  auto profile = Rig::profile("ws://hermes.local:8765/gadget");
+  profile.recording_alloc = &std::malloc;
+  Rig r(profile);
+  r.bring_online(true);
+  std::vector<int16_t> samples(1280, 1234);
+  r.app.on_button(hg::Button::Talk, true);
+  r.app.on_mic_samples(samples.data(), 640);
+  CHECK_EQ(r.fake.sent_binary.size(), size_t(1));
+
+  r.app.on_network(false);
+  CHECK(r.fake.mic_on);
+  CHECK(r.app.screen() == hg::Screen::Listening);
+  std::fill(samples.begin() + 640, samples.end(), -4321);
+  r.app.on_mic_samples(samples.data() + 640, 640);
+  r.advance(500);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK(!r.fake.mic_on);
+  CHECK_EQ(r.fake.count("audio.end"), 0);
+
+  r.fake.sent_binary.clear();
+  r.fake.accept_binary = false;
+  r.app.on_network(true);
+  r.advance(1000);
+  r.app.on_transport_open();
+  r.server(R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true})");
+  r.advance(10);
+  CHECK_EQ(r.fake.count("audio.start"), 2);
+  CHECK_EQ(r.fake.count("audio.end"), 0);
+  r.server(R"({"type":"reply","text":"Previous answer"})");
+  CHECK(r.app.screen() == hg::Screen::Thinking);
+
+  r.fake.accept_binary = true;
+  r.advance(20);
+  CHECK_EQ(r.fake.count("audio.end"), 1);
+  CHECK_EQ(r.fake.sent_binary.size(), size_t(2));
+  for (size_t i = 0; i < r.fake.sent_binary.size(); ++i) {
+    const auto& frame = r.fake.sent_binary[i];
+    const size_t bytes = 640 * sizeof(int16_t);
+    CHECK_EQ(frame.size(), hg::proto::kBinaryHeader + bytes);
+    CHECK(std::memcmp(frame.data() + hg::proto::kBinaryHeader, samples.data() + i * 640, bytes) == 0);
+  }
+}
+
+TEST("app: a buffered recording expires before a late reconnect") {
+  auto profile = Rig::profile("ws://hermes.local:8765/gadget");
+  profile.recording_alloc = &std::malloc;
+  Rig r(profile);
+  r.bring_online(true);
+  r.app.on_button(hg::Button::Talk, true);
+  r.advance(500);
+  r.app.on_network(false);
+  r.app.on_button(hg::Button::Talk, false);
+  r.advance(45010);
+  CHECK(r.app.screen() == hg::Screen::Offline);
+  r.app.on_network(true);
+  r.advance(1000);
+  r.app.on_transport_open();
+  r.server(R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true})");
+  r.advance(10);
+  CHECK_EQ(r.fake.count("audio.start"), 1);
+  CHECK_EQ(r.fake.count("audio.end"), 0);
 }
 
 TEST("app: a held recording runs for up to a minute") {

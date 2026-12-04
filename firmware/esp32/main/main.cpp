@@ -7,6 +7,7 @@
 
 #include "driver/gpio.h"
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_pm.h"
 #include "esp_psram.h"
@@ -265,6 +266,13 @@ extern "C" void app_main(void) {
   }
   if (hal.mic == &g_codec_mic) profile.mic_rate = hgp::CodecAudio::kRate;
   if (hal.speaker == &g_codec_speaker) profile.speaker_rate = hgp::CodecAudio::kRate;
+  if (hal.mic && esp_psram_is_initialized()) {
+    profile.recording_alloc = [](size_t bytes) -> void* {
+      constexpr uint32_t caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+      if (!hg::RecordingBuffer::leaves_headroom(heap_caps_get_free_size(caps), bytes)) return nullptr;
+      return heap_caps_malloc(bytes, caps);
+    };
+  }
 
   static hg::App app(hal, profile);
   static hg::TouchGestures gestures(app);

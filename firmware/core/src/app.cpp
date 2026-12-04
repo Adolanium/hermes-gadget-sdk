@@ -16,6 +16,7 @@ constexpr uint32_t kHandshakeTimeoutMs = 10000;
 constexpr uint32_t kStableSessionMs = 30000;
 constexpr uint32_t kMinUtteranceMs = 350;
 constexpr uint32_t kMaxUtteranceMs = 60000;  // the hub's default max_utterance_s
+constexpr uint32_t kRecordingWaitMs = 45000;
 constexpr uint32_t kThinkingTimeoutMs = 180000;
 constexpr uint32_t kSettleAfterReplyMs = 6000;
 constexpr uint32_t kReplyLingerMs = 20000;    // reply text stays up this long before the mascot returns
@@ -148,6 +149,13 @@ void App::begin() {
   }
   device_id_ = proto::device_id_for_key(key_.data(), key_.size());
   load_settings();
+  if (hal_.mic && profile_.recording_alloc) {
+    const size_t bytes = RecordingBuffer::bytes_for(kMaxUtteranceMs, profile_.mic_rate);
+    if (recording_.reserve(profile_.recording_alloc, bytes))
+      log(LogLevel::Info, "recording buffer: " + std::to_string(bytes / 1024) + " KB");
+    else
+      log(LogLevel::Warn, "not enough PSRAM to keep a recording through a disconnect");
+  }
 
   if (hal_.speaker) {
     Action vol;
@@ -277,9 +285,17 @@ void App::drop_session(std::string_view reason) {
     ota_reset();
     log(LogLevel::Warn, "firmware update abandoned: the connection dropped");
   }
-  if (mode_ == Mode::Listening && hal_.mic) hal_.mic->stop();
+  const bool keep_recording = recording_state_ != Recording::None;
+  if (keep_recording) {
+    recording_started_ = false;
+    recording_.rewind();
+    if (recording_state_ == Recording::Uploading && !recording_deadline_)
+      recording_deadline_ = now() + kRecordingWaitMs;
+  } else {
+    if (mode_ == Mode::Listening && hal_.mic) hal_.mic->stop();
+    mode_ = Mode::Idle;
+  }
   stop_playback();
-  mode_ = Mode::Idle;
   overlay_ = Overlay::None;
   image_stream_ = -1;
   clear_prompt();
@@ -307,9 +323,11 @@ void App::on_transport_closed(std::string_view reason) {
   update_model();
 }
 
-void App::send(const json::Value& msg) {
+bool App::send(const json::Value& msg) {
   std::string text = msg.dump();
-  if (!hal_.transport->send_text(text)) log(LogLevel::Warn, "send failed");
+  if (hal_.transport->send_text(text)) return true;
+  log(LogLevel::Warn, "send failed");
+  return false;
 }
 
 void App::send_hello() {
@@ -418,6 +436,8 @@ void App::h_welcome(const json::Value& m) {
   if (paired_) {
     pairing_code_.clear();
     pairing_command_.clear();
+  } else if (recording_state_ != Recording::None) {
+    h_unpaired(m);
   }
   log(LogLevel::Info, paired_ ? "online (paired)" : "online (waiting for pairing approval)");
   // A freshly installed firmware has reached Hermes, so it can take the next update: keep it.
@@ -442,6 +462,8 @@ void App::h_paired(const json::Value&) {
 
 void App::h_unpaired(const json::Value&) {
   paired_ = false;
+  if (mode_ == Mode::Listening && hal_.mic) hal_.mic->stop();
+  discard_recording("unpaired");
   mode_ = Mode::Idle;
   stop_playback();
 }
@@ -452,6 +474,7 @@ void App::h_unpaired(const json::Value&) {
 bool App::can_talk() const { return phase_ == Phase::Online && paired_ && ota_ != Ota::Receiving; }
 
 void App::h_turn_start(const json::Value& m) {
+  if (recording_state_ != Recording::None) return;
   reading_paused_ = false;
   wake_for_activity();
   active_turn_ = m["turn"].as_string();
@@ -470,6 +493,7 @@ void App::h_turn_start(const json::Value& m) {
 }
 
 void App::h_turn_end(const json::Value& m) {
+  if (recording_state_ != Recording::None) return;
   const std::string& turn = m["turn"].as_string();
   if (!active_turn_.empty() && !turn.empty() && turn != active_turn_) return;
   turn_done_ = true;
@@ -485,11 +509,13 @@ void App::h_turn_end(const json::Value& m) {
 }
 
 void App::h_status(const json::Value& m) {
+  if (recording_state_ != Recording::None) return;
   status_ = m["text"].as_string();
   last_turn_rx_ = now();
 }
 
 void App::h_transcript(const json::Value& m) {
+  if (recording_state_ != Recording::None) return;
   // What speech-to-text heard; shown as the user's line while Hermes works.
   user_echo_ = m["text"].as_string();
   last_turn_rx_ = now();
@@ -498,7 +524,7 @@ void App::h_transcript(const json::Value& m) {
 
 void App::h_reply_delta(const json::Value& m) {
   wake_for_activity();
-  if (mode_ == Mode::Listening) return;
+  if (mode_ == Mode::Listening || recording_state_ == Recording::Uploading) return;
   reply_ = m["text"].as_string();
   scroll_ = -1;
   last_turn_rx_ = now();
@@ -516,7 +542,7 @@ void App::h_reply(const json::Value& m) {
     status_ = text;
     return;
   }
-  if (mode_ == Mode::Listening) return;
+  if (mode_ == Mode::Listening || recording_state_ == Recording::Uploading) return;
   reply_ = text;
   reply_final_ = true;
   reading_paused_ = false;
@@ -531,7 +557,7 @@ void App::h_audio_start(const json::Value& m) {
   close_wifi_setup();
   wake_for_activity();
   if (settings_open()) close_settings();
-  if (!hal_.speaker || mode_ == Mode::Listening) return;
+  if (!hal_.speaker || mode_ == Mode::Listening || recording_state_ == Recording::Uploading) return;
   uint32_t rate = static_cast<uint32_t>(m["rate"].as_int(profile_.speaker_rate));
   if (m["format"].str_or("pcm16") != "pcm16") {
     log(LogLevel::Warn, "unsupported audio format");
@@ -795,12 +821,12 @@ void App::on_button(Button button, bool pressed) {
           break;
         }
         if (cancel_held_) return;  // wait for the local settings chord
-        if (!can_talk()) {
-          set_hint_flash(phase_ == Phase::Online ? tr("Approve pairing first") : tr("Not connected to Hermes"));
-          return;
-        }
         if (mode_ == Mode::Listening) {
           if (hands_free_) finish_listening();
+          return;
+        }
+        if (!can_talk()) {
+          set_hint_flash(phase_ == Phase::Online ? tr("Approve pairing first") : tr("Not connected to Hermes"));
           return;
         }
         if (prompt_showing()) {
@@ -917,6 +943,7 @@ void App::start_listening(bool hands_free) {
     set_hint_flash(tr("Microphone unavailable"));
     return;
   }
+  discard_recording("replaced");
   hands_free_ = hands_free;
   talk_release_pending_ = false;
   mic_stream_ = static_cast<uint8_t>(mic_stream_ % 250 + 1);
@@ -929,13 +956,8 @@ void App::start_listening(bool hands_free) {
   vad_.reset(vc);
   recording_cue_pending_ = play_recording_cue(true);
   recording_cue_at_ = now();
-  json::Value start = proto::message("audio.start");
-  start.set("id", request_id_)
-      .set("stream", mic_stream_)
-      .set("rate", profile_.mic_rate)
-      .set("format", "pcm16")
-      .set("mode", hands_free ? "tap" : "hold");
-  send(start);
+  if (recording_.ready()) recording_state_ = Recording::Capturing;
+  recording_started_ = send_audio_start();
   mode_ = Mode::Listening;
   mode_since_ = now();
   reading_paused_ = false;
@@ -959,24 +981,94 @@ void App::release_talk(uint32_t released_at) {
 void App::finish_listening() {
   if (recording_cue_pending_) stop_playback();
   if (hal_.mic) hal_.mic->stop();
-  json::Value end = proto::message("audio.end");
-  end.set("id", request_id_).set("stream", mic_stream_).set("duration_ms", now() - mode_since_);
-  send(end);
+  recording_duration_ms_ = now() - mode_since_;
+  if (recording_state_ == Recording::Capturing) {
+    recording_state_ = Recording::Uploading;
+    if (!recording_started_) recording_deadline_ = now() + kRecordingWaitMs;
+  } else {
+    json::Value end = proto::message("audio.end");
+    end.set("id", request_id_).set("stream", mic_stream_).set("duration_ms", recording_duration_ms_);
+    if (!send(end)) {
+      mode_ = Mode::Idle;
+      notice_ = tr("Couldn't send the recording");
+      notice_until_ = now() + 8000;
+      return;
+    }
+  }
   mode_ = Mode::Thinking;
   mode_since_ = now();
   last_turn_rx_ = now();
   status_ = tr("Sending...");
   play_recording_cue(false);
+  pump_recording();
 }
 
 void App::cancel_listening(std::string_view why) {
   if (recording_cue_pending_) stop_playback();
   if (hal_.mic) hal_.mic->stop();
-  json::Value c = proto::message("audio.cancel");
-  c.set("id", request_id_).set("stream", mic_stream_).set("reason", why);
-  send(c);
+  if (recording_state_ != Recording::None) {
+    discard_recording(why);
+  } else {
+    json::Value c = proto::message("audio.cancel");
+    c.set("id", request_id_).set("stream", mic_stream_).set("reason", why);
+    send(c);
+  }
   mode_ = Mode::Idle;
   mode_since_ = now();
+}
+
+bool App::send_audio_start() {
+  json::Value start = proto::message("audio.start");
+  start.set("id", request_id_).set("stream", mic_stream_).set("rate", profile_.mic_rate)
+      .set("format", "pcm16").set("mode", hands_free_ ? "tap" : "hold");
+  return send(start);
+}
+
+bool App::send_mic_frame(const void* samples, size_t size) {
+  frame_buf_.resize(proto::kBinaryHeader + size);
+  proto::write_binary_header(frame_buf_.data(), proto::Channel::Audio, mic_stream_, mic_seq_);
+  std::memcpy(frame_buf_.data() + proto::kBinaryHeader, samples, size);
+  if (!hal_.transport->send_binary(frame_buf_.data(), frame_buf_.size())) return false;
+  ++mic_seq_;
+  return true;
+}
+
+void App::pump_recording() {
+  if (recording_state_ == Recording::None || !can_talk()) return;
+  if (!recording_started_) {
+    mic_seq_ = 0;
+    if (!send_audio_start()) return;
+    recording_started_ = true;
+  }
+  const bool finished = recording_state_ == Recording::Uploading;
+  constexpr size_t chunk = kMicChunkSamples * sizeof(int16_t);
+  for (unsigned i = 0; i < 8 && (recording_.unsent() >= chunk || (finished && recording_.unsent())); ++i) {
+    const size_t size = std::min(chunk, recording_.unsent());
+    if (!send_mic_frame(recording_.next(), size)) return;
+    recording_.advance(size);
+  }
+  if (!finished || recording_.unsent()) return;
+  json::Value end = proto::message("audio.end");
+  end.set("id", request_id_).set("stream", mic_stream_).set("duration_ms", recording_duration_ms_);
+  if (!send(end)) return;
+  recording_.clear();
+  recording_state_ = Recording::None;
+  recording_started_ = false;
+  recording_deadline_.reset();
+  last_turn_rx_ = now();
+}
+
+void App::discard_recording(std::string_view why) {
+  if (recording_state_ == Recording::None) return;
+  if (recording_started_ && can_talk()) {
+    json::Value cancel = proto::message("audio.cancel");
+    cancel.set("id", request_id_).set("stream", mic_stream_).set("reason", why);
+    send(cancel);
+  }
+  recording_.clear();
+  recording_state_ = Recording::None;
+  recording_started_ = false;
+  recording_deadline_.reset();
 }
 
 void App::start_new_session() {
@@ -986,6 +1078,7 @@ void App::start_new_session() {
     return;
   }
   if (mode_ == Mode::Listening) cancel_listening("new session");
+  discard_recording("new session");
   stop_playback();
   dismiss_overlay();
   clear_prompt();
@@ -1006,7 +1099,8 @@ void App::cancel_turn() {
   if (reading_paused_) reply_until_ = now();
   reading_paused_ = false;
   stop_playback();
-  send(proto::message("cancel"));
+  if (recording_state_ != Recording::None) discard_recording("cancelled");
+  else send(proto::message("cancel"));
   mode_ = Mode::Idle;
   mode_since_ = now();
   set_hint_flash(tr("Cancelled"));
@@ -1021,14 +1115,15 @@ void App::on_mic_samples(const int16_t* samples, size_t count) {
   if (mode_ != Mode::Listening || count == 0) return;
   if (recording_cue_pending_) return;  // don't send the local start cue to STT
   level_ = level_percent(rms(samples, count));
-  size_t off = 0;
-  while (off < count) {
-    size_t n = std::min(kMicChunkSamples, count - off);
-    frame_buf_.resize(proto::kBinaryHeader + n * 2);
-    proto::write_binary_header(frame_buf_.data(), proto::Channel::Audio, mic_stream_, mic_seq_++);
-    std::memcpy(frame_buf_.data() + proto::kBinaryHeader, samples + off, n * 2);
-    hal_.transport->send_binary(frame_buf_.data(), frame_buf_.size());
-    off += n;
+  if (recording_state_ == Recording::Capturing) {
+    recording_.append(samples, count);
+    pump_recording();
+  } else {
+    for (size_t off = 0; off < count;) {
+      const size_t n = std::min(kMicChunkSamples, count - off);
+      if (!send_mic_frame(samples + off, n * sizeof(int16_t))) ++mic_seq_;
+      off += n;
+    }
   }
   if (hands_free_) {
     Vad::Result r = vad_.feed(samples, count);
@@ -1055,6 +1150,8 @@ void App::submit_text(std::string_view text) {
     update_model();
     return;
   }
+  if (mode_ == Mode::Listening) cancel_listening("replaced by text");
+  discard_recording("replaced by text");
   stop_playback();
   dismiss_overlay();
   request_id_ = next_id('t');
@@ -1262,6 +1359,8 @@ void App::h_ota_begin(const json::Value& m) {
     ota_fail("flash", error.empty() ? "can't prepare the update slot" : error);
     return;
   }
+  if (recording_state_ == Recording::Capturing) cancel_listening("firmware update");
+  if (recording_state_ == Recording::Uploading) cancel_turn();
   ota_ = Ota::Receiving;
   quick_controls_open_ = false;
   close_wifi_setup();
@@ -1363,7 +1462,8 @@ void App::tick() {
 
   if (reconnect_pending_ && network_up_ && static_cast<int32_t>(t - reconnect_at_) >= 0) connect_now();
 
-  if (phase_ == Phase::Connecting && !reconnect_pending_ && t - phase_since_ > kConnectTimeoutMs) {
+  if (phase_ == Phase::Connecting && !reconnect_pending_ &&
+      static_cast<int32_t>(t - phase_since_) > static_cast<int32_t>(kConnectTimeoutMs)) {
     hal_.transport->close();
     drop_session("connect timeout");
     update_model();
@@ -1398,8 +1498,17 @@ void App::tick() {
     finish_listening();
     update_model();
   }
+  if (!recording_started_ && recording_deadline_ && static_cast<int32_t>(t - *recording_deadline_) >= 0) {
+    discard_recording("reconnect timed out");
+    mode_ = Mode::Idle;
+    notice_ = tr("Couldn't send the recording");
+    notice_until_ = t + 8000;
+    update_model();
+  }
+  pump_recording();
   if (!prompt_id_.empty()) last_turn_rx_ = t;  // Hermes is waiting for the user, not stuck
   if (mode_ == Mode::Thinking && t - last_turn_rx_ > kThinkingTimeoutMs) {
+    discard_recording("upload timed out");
     mode_ = Mode::Idle;
     notice_ = tr("No reply from Hermes");
     notice_until_ = t + 8000;
@@ -1530,6 +1639,7 @@ void App::update_model() {
   }
 
   const std::string talk = profile_.talk_label;
+  const bool holding_recording = recording_state_ != Recording::None && phase_ != Phase::Online;
   if (phase_ == Phase::Boot) {
     m.screen = Screen::Boot;
     m.hero = true;
@@ -1558,14 +1668,14 @@ void App::update_model() {
     m.detail = fatal_ + "\n" + (server_url_.empty() ? "Serial console: set server ws://<host>:8765/gadget"
                                                      : "Server: " + server_url_);
     m.hint = "see docs/getting-started.md";
-  } else if (phase_ == Phase::NoNetwork) {
+  } else if (phase_ == Phase::NoNetwork && !holding_recording) {
     m.screen = Screen::Offline;
     m.hero = true;
     m.caption_lines = 2;
     m.headline = tr("No network");
     m.detail = network_detail_.empty() ? tr("Waiting for Wi-Fi") : network_detail_;
     m.hint = tr("configure Wi-Fi via serial");
-  } else if (phase_ == Phase::Connecting || phase_ == Phase::Handshake) {
+  } else if ((phase_ == Phase::Connecting || phase_ == Phase::Handshake) && !holding_recording) {
     m.screen = Screen::Connecting;
     m.hero = true;
     m.caption_lines = kCaptionLines;
@@ -1580,7 +1690,7 @@ void App::update_model() {
       std::snprintf(buf, sizeof(buf), tr("attempt %d"), attempts_);
     }
     m.hint = buf;
-  } else if (!paired_) {
+  } else if (!paired_ && !holding_recording) {
     m.screen = Screen::Pairing;
     m.hero = true;
     m.caption_lines = kCaptionLines;
@@ -1599,6 +1709,7 @@ void App::update_model() {
     m.headline = tr("Listening");
     m.detail = hands_free_ ? tr("Speak now - pause to send")
                : profile_.touch_screen ? tr("Lift your finger to send") : tr("Release ") + talk + tr(" to send");
+    if (holding_recording) m.detail = tr("Offline, still recording");
     m.hint = cancel + tr(" to discard");
   } else if (!prompt_id_.empty()) {
     m.screen = Screen::Prompt;
@@ -1631,7 +1742,7 @@ void App::update_model() {
     m.hero = true;
     m.headline = tr("Thinking");
     // The live status phrase when Hermes sends one, else what speech-to-text heard.
-    m.detail = status_;
+    m.detail = holding_recording ? tr("Reconnecting to send...") : status_;
     if (!user_echo_.empty()) {
       m.body = "\"" + user_echo_ + "\"";
       if (m.detail.empty()) m.detail = m.body;
@@ -1728,6 +1839,7 @@ std::string App::diag_report() {
   if (!last_close_.empty()) conn.set("last_close", last_close_);
   if (online_since_) conn.set("online_s", (now() - online_since_) / 1000);
   r.set("connection", conn);
+  r.set("recording_buffer_bytes", static_cast<int64_t>(recording_.capacity()));
   r.set("app", status_value());
   if (on_diag) on_diag(r);
   return "@diag " + r.dump();
@@ -1810,6 +1922,7 @@ std::string App::console(std::string_view raw) {
       fatal_.clear();
       if (phase_ != Phase::Boot && phase_ != Phase::NoNetwork) {
         hal_.transport->close();
+        discard_recording("reconfigured");
         drop_session("reconfigured");
       }
       backoff_ = 0;
@@ -1851,6 +1964,7 @@ std::string App::console(std::string_view raw) {
   if (cmd == "reconnect") {
     if (phase_ != Phase::Boot && phase_ != Phase::NoNetwork) {
       hal_.transport->close();
+      discard_recording("manual reconnect");
       drop_session("manual reconnect");
     }
     backoff_ = 0;

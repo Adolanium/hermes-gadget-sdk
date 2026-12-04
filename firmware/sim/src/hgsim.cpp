@@ -1,6 +1,7 @@
 // Simulator HAL: forwards every driver call to host callbacks.
 #include "hgsim.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -212,6 +213,7 @@ hgsim* hgsim_create(const hgsim_config* cfg, const hgsim_host* host) {
   if (cfg->default_server_url) profile.default_server_url = cfg->default_server_url;
   if (cfg->default_access_token) profile.default_access_token = cfg->default_access_token;
   if (cfg->mic_rate) profile.mic_rate = cfg->mic_rate;
+  if (cfg->has_mic) profile.recording_alloc = &std::malloc;
   if (cfg->speaker_rate) profile.speaker_rate = cfg->speaker_rate;
   profile.has_scroll_buttons = cfg->has_scroll_buttons != 0;
   profile.talk_label = cfg->talk_label ? cfg->talk_label : "SPACE";

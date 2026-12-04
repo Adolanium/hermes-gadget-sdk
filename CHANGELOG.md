@@ -4,6 +4,8 @@
 
 ### Fork integration
 
+- Keep microphone recordings through a dropped connection on devices with enough free PSRAM. A finished recording waits up to 45 seconds for reconnection before it is discarded. Slow sends retry from the buffer. Adapted from BrOrlandi's [#267](https://github.com/Adolanium/hermes-gadget-sdk/pull/267).
+
 - Show command approvals verbatim when the command fits, require the host to approve commands the display cannot show in full, and bind answers to the request ID on Hermes versions with approval cards. Withdraw expired prompts and discard them when a device is unpaired. Backported from [Adolanium](https://github.com/Adolanium/hermes-gadget-sdk/commit/716fac5), [momoshamiko](https://github.com/Adolanium/hermes-gadget-sdk/commit/729ff06) and [ai-ag2026](https://github.com/Adolanium/hermes-gadget-sdk/pull/323).
 
 - Keep `hermes gadget update --latest` from downgrading a device or guessing at an unknown firmware version. `--force` overrides the version comparison. Backported from mforce's [#197](https://github.com/Adolanium/hermes-gadget-sdk/pull/197).

@@ -31,6 +31,8 @@ Quick controls change volume in steps of 10 percent and offer **Normal** or **La
 
 In tap-to-talk mode, the device sends your recording after 900 ms of silence by default. Choose a longer pause in settings if it sends before you finish speaking, or tap again to send sooner. Optional recording sounds play quietly at the beginning and end. They are off by default and respect mute and volume. The device waits for the start sound to finish before sending microphone samples.
 
+On boards with enough free PSRAM, you can keep talking if Wi-Fi or Hermes disconnects during a recording. The gadget sends the complete recording when it reconnects. If you finish while offline, it waits up to 45 seconds for the connection. Press CANCEL to discard it. The board's diagnostics report shows whether the recording buffer was allocated.
+
 Select **Español** under **Language** for Spanish device messages and controls. Reply text supports tildes, ñ, ü, ¿ and ¡ in either interface language. This setting does not change the language Hermes uses to answer; ask Hermes for that in the conversation. Unsupported symbols still use the host's text fallback.
 
 Enable the battery indicator in settings to show the charge: green while charging, red at 10% or less without USB, and `USB` on rectangular displays when no battery is fitted. On boards whose keys sit beside the screen, icons mark them: a microphone next to TALK, lit while recording, and a power symbol next to PWR.
