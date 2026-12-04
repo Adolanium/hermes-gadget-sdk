@@ -201,6 +201,7 @@ class App {
   void h_image_end(const json::Value& m);
   void h_action(const json::Value& m);
   void h_ping(const json::Value& m);
+  void h_diag(const json::Value& m);
   void h_notice(const json::Value& m);
   void h_error(const json::Value& m);
   void h_prompt(const json::Value& m);
@@ -232,6 +233,7 @@ class App {
   json::Value power_value() const;
   json::Value status_value() const;
   std::string diag_report();
+  json::Value diag_value();
   std::string setting(std::string_view key, std::string_view fallback = {}) const;
   void connect_now();
   void schedule_reconnect();

@@ -206,6 +206,7 @@ class DeviceSession:
         self._audio_out: AudioOut | None = None
         self._stream_counter = 0
         self._pending: dict[str, asyncio.Future] = {}
+        self._diag_pending: dict[str, asyncio.Future] = {}
         self._tasks: set[asyncio.Task] = set()
         self._ota_inbox: asyncio.Queue | None = None  # the device's ota.* replies, while an update runs
 
@@ -339,6 +340,20 @@ class DeviceSession:
         finally:
             self._pending.pop(action_id, None)
 
+    async def request_diag(self, timeout: float = 8.0) -> dict:
+        if not self.paired:
+            raise ActionError(f"{self.name} is waiting for pairing approval.")
+        request_id = uuid.uuid4().hex[:12]
+        reply = asyncio.get_running_loop().create_future()
+        self._diag_pending[request_id] = reply
+        try:
+            await self.send_json(protocol.message("diag", id=request_id))
+            return await asyncio.wait_for(reply, timeout)
+        except asyncio.TimeoutError:
+            raise ActionError(f"{self.name} did not answer. For older firmware, use hermes-gadget diag over USB.") from None
+        finally:
+            self._diag_pending.pop(request_id, None)
+
     async def update_firmware(self, image, progress=None) -> str:
         """Install a firmware image (``firmware.bin`` bytes or an ``ota.FirmwareImage``).
 
@@ -376,7 +391,7 @@ class DeviceSession:
 
     def _shutdown(self) -> None:
         self.closed = True
-        for fut in self._pending.values():
+        for fut in (*self._pending.values(), *self._diag_pending.values()):
             if not fut.done():
                 fut.set_exception(ActionError(f"{self.name} disconnected"))
         if self._ota_inbox is not None:
@@ -735,6 +750,16 @@ class DeviceHub:
         else:
             fut.set_exception(ActionError(str(msg.get("error") or "action failed")))
 
+    async def _h_diag(self, session: DeviceSession, msg: dict) -> None:
+        reply = session._diag_pending.get(str(msg.get("id") or ""))
+        if not session.paired or reply is None or reply.done():
+            return
+        report, log_text = msg.get("report"), msg.get("log")
+        if isinstance(report, dict) and isinstance(log_text, str):
+            reply.set_result({"report": report, "log": log_text})
+        else:
+            reply.set_exception(ActionError(str(msg.get("error") or "The gadget sent an invalid report.")[:300]))
+
     async def _h_state(self, session: DeviceSession, msg: dict) -> None:
         sensors = msg.get("sensors")
         if isinstance(sensors, dict):
@@ -766,6 +791,7 @@ class DeviceHub:
         "session.new": _h_session_new,
         "prompt.reply": _h_prompt_reply,
         "action.result": _h_action_result,
+        "diag": _h_diag,
         "state": _h_state,
         "event": _h_event,
         "ping": _h_ping,

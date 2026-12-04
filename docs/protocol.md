@@ -165,7 +165,11 @@ Hermes asks before some actions: destructive commands such as `/new`, a costly m
 - The device shows the title and text with two answers. The reference firmware maps TALK to yes and CANCEL to no, and ignores presses in the first 0.6 s so a press meant for something else doesn't answer it.
 - The device answers with `prompt.reply` exactly once, or not at all if the question expires (`ttl_s`, when present) or is withdrawn with `prompt.close`.
 - The server sends one question at a time. A question asked while a device was offline is sent again when it reconnects.
-- Text is shaped like replies: short, plain and already folded to the device's charset.
+- The gateway shapes question text like replies. For a command approval, it keeps the command as written and requires host approval if it cannot show the entire command on the gadget.
+
+### Diagnostics
+
+The gateway can send `{"type":"diag","id":"d1"}` to a paired device. The response includes the same `type` and `id`, the board diagnostics in `report` and up to 16 KiB of recent device log in `log`. A busy device returns an `error` string. Older firmware may ignore the request. USB diagnostics remain available.
 
 ### Device actions
 

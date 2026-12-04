@@ -102,6 +102,28 @@ def _paired_sim(gadget, make_sim, **kw):
     return sim
 
 
+def test_diag_command_saves_a_report_from_a_connected_simulator(gadget, make_sim, tmp_path):
+    import argparse
+    from concurrent.futures import ThreadPoolExecutor
+
+    from hermes_gadget_plugin import cli
+
+    sim = _paired_sim(gadget, make_sim, name="Desk")
+    path = tmp_path / "report.txt"
+    parser = argparse.ArgumentParser()
+    cli.setup_argparse(parser)
+    args = parser.parse_args(["diag", "Desk", "--out", str(path)])
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        saved = executor.submit(args.func, args)
+        assert sim.wait_for(saved.done, timeout=12)
+        saved.result()
+
+    text = path.read_text(encoding="utf-8")
+    report = json.loads(text.split("== report ==\n", 1)[1].split("\n\n== recent log ==", 1)[0])
+    assert report["device_id"] == sim.status()["device_id"]
+    assert report["recording_buffer_bytes"] > 0
+
+
 def test_unknown_device_gets_a_pairing_code_then_is_approved(gadget, make_sim):
     sim = make_sim(gadget.url)
     assert sim.wait_for(lambda: sim.status().get("pairing_code") == "ABCD2345", timeout=10)

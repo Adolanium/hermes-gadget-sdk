@@ -53,11 +53,12 @@ from gateway.platforms.base import (
     cache_image_from_url,
 )
 from gateway.platforms.event import MessageEvent, MessageType
+from websockets.exceptions import ConnectionClosed
 
 from . import audio as gaudio
-from . import compat, imaging, ota, runtime, textfmt
+from . import compat, diag, imaging, ota, runtime, textfmt
 from .battery_log import BatteryLog
-from .hub import DeviceHub, DeviceSession, HubDelegate
+from .hub import ActionError, DeviceHub, DeviceSession, HubDelegate
 from .store import DeviceStore
 
 # The device a reply is about to be spoken to. Hermes decides to voice a reply
@@ -185,6 +186,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         self._turns: Dict[str, str] = {}
         self._watch_task: Optional[asyncio.Task] = None
         self._update_task: Optional[asyncio.Task] = None
+        self._diag_task: Optional[asyncio.Task] = None
         self._installing: Dict[str, asyncio.Task] = {}  # device id -> staged update being installed
         self._registry_key = "default"
         self._prompts: Dict[str, List[_Prompt]] = {}  # device id -> questions, oldest (shown) first
@@ -226,6 +228,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         runtime.register(self._registry_key, self)
         self._watch_task = asyncio.create_task(self._watch_pairing())
         self._update_task = asyncio.create_task(self._watch_updates())
+        self._diag_task = asyncio.create_task(self._watch_diagnostics())
         self._mark_connected()
         self._wire_plugin_handlers(None)
         logger.info("[%s] devices connect to %s://<this host>:%s%s", self.name,
@@ -234,10 +237,10 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
 
     async def disconnect(self) -> None:
         runtime.unregister(self._registry_key, self)
-        for task in (self._watch_task, self._update_task):
+        for task in (self._watch_task, self._update_task, self._diag_task):
             if task:
                 task.cancel()
-        self._watch_task = self._update_task = None
+        self._watch_task = self._update_task = self._diag_task = None
         if self._hub:
             await self._hub.stop()
             self._hub = None
@@ -311,7 +314,26 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
                 except Exception as exc:
                     logger.debug("[%s] pairing sync failed for %s: %s", self.name, session.device_id, exc)
 
-    # -- firmware updates -------------------------------------------------------------
+    # -- requests from the local CLI --------------------------------------------------
+
+    async def _watch_diagnostics(self) -> None:
+        while self._hub is not None:
+            for request, device_id in diag.pending_reports(self._store.path.parent):
+                session = self._hub.get(device_id)
+                if session is None or session.closed:
+                    result = {"error": "The gadget is offline. Use hermes-gadget diag over USB."}
+                else:
+                    try:
+                        result = await session.request_diag()
+                    except ActionError as exc:
+                        result = {"error": str(exc)}
+                    except ConnectionClosed:
+                        result = {"error": "The gadget disconnected. Reconnect it or use USB."}
+                try:
+                    diag.complete_report(request, result)
+                except OSError as exc:
+                    logger.warning("Could not save diagnostics for %s: %s", device_id, exc)
+            await asyncio.sleep(1)
 
     async def _watch_updates(self) -> None:
         """Install firmware staged with 'hermes gadget update' once its device is online."""

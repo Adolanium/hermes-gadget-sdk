@@ -76,6 +76,7 @@ const App::Route App::kRoutes[] = {
     {"audio.abort", &App::h_audio_abort}, {"display", &App::h_display},
     {"image.start", &App::h_image_start}, {"image.end", &App::h_image_end},
     {"action", &App::h_action},           {"ping", &App::h_ping},
+    {"diag", &App::h_diag},
     {"notice", &App::h_notice},           {"error", &App::h_error},
     {"transcript", &App::h_transcript},   {"prompt", &App::h_prompt},
     {"prompt.close", &App::h_prompt_close}, {"ota.offer", &App::h_ota_offer},
@@ -753,6 +754,26 @@ void App::h_ping(const json::Value& m) {
   json::Value pong = proto::message("pong");
   pong.set("ts", m["ts"]);
   send(pong);
+}
+
+void App::h_diag(const json::Value& m) {
+  const auto& id = m["id"].as_string();
+  if (phase_ != Phase::Online || !paired_ || id.empty() || id.size() > 64) return;
+  json::Value response = proto::message("diag");
+  response.set("id", id);
+  if (mode_ == Mode::Listening || recording_state_ == Recording::Uploading || ota_busy()) {
+    response.set("error", "Finish the recording or update before collecting diagnostics.");
+  } else {
+    std::string log_text = recent_log ? recent_log() : std::string();
+    constexpr size_t limit = 16 * 1024;
+    if (log_text.size() > limit) {
+      const size_t cut = log_text.size() - limit;
+      const size_t next_line = log_text.find('\n', cut);
+      log_text.erase(0, next_line == std::string::npos ? cut : next_line + 1);
+    }
+    response.set("report", diag_value()).set("log", log_text);
+  }
+  send(response);
 }
 
 void App::h_notice(const json::Value& m) {
@@ -1831,7 +1852,7 @@ json::Value App::status_value() const {
   return s;
 }
 
-std::string App::diag_report() {
+json::Value App::diag_value() {
   json::Value r = json::Value::object();
   r.set("device_id", device_id_).set("board", profile_.board).set("firmware", profile_.firmware);
   json::Value conn = json::Value::object();
@@ -1842,8 +1863,10 @@ std::string App::diag_report() {
   r.set("recording_buffer_bytes", static_cast<int64_t>(recording_.capacity()));
   r.set("app", status_value());
   if (on_diag) on_diag(r);
-  return "@diag " + r.dump();
+  return r;
 }
+
+std::string App::diag_report() { return "@diag " + diag_value().dump(); }
 
 bool App::known_setting(std::string_view key) const {
   for (const char* k : kSettingKeys) {

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import re
 import socket
 import sys
@@ -98,6 +99,26 @@ def _cmd_forget(args) -> None:
     store.forget(device_id)
     print(f"Forgot the key for {device_id}; the device will re-enroll on its next connection.")
     print(f"To also remove its chat approval: hermes pairing revoke gadget {device_id}")
+
+
+def _cmd_diag(args) -> None:
+    from .diag import request_report
+
+    store = _store()
+    device_id = _match(store, args.device)
+    if device_id is None:
+        sys.exit(1)
+    path = Path(args.out) if args.out else Path(f"hermes-gadget-diag-{device_id}-{time.strftime('%Y%m%d-%H%M%S')}.txt")
+    try:
+        result = request_report(store.path.parent, device_id)
+        if error := result.get("error"):
+            sys.exit(error)
+        report = json.dumps(result["report"], indent=2)
+        path.write_text(f"Hermes Gadget diagnostics\n\n== report ==\n{report}\n\n== recent log ==\n{result['log']}\n",
+                        encoding="utf-8")
+    except OSError as exc:
+        sys.exit(f"Could not save diagnostics: {exc}")
+    print(f"Saved the report to {path}.")
 
 
 def _version_key(version: object) -> tuple[int, ...] | None:
@@ -307,11 +328,14 @@ def setup_argparse(parser) -> None:
                         help="With --latest, install even if the device runs that version, a newer one, or an unknown one")
     update.add_argument("--no-wait", action="store_true", help="Stage it and return; the gateway installs it")
     update.add_argument("--timeout", type=float, default=600, help="Seconds to wait for the install (default 600)")
+    diag = subs.add_parser("diag", help="Save diagnostics from a connected gadget without USB")
+    diag.add_argument("device", help="Device id or name")
+    diag.add_argument("--out", help="Where to save the report")
     parser.set_defaults(func=handle)
 
 
 _COMMANDS = {"devices": _cmd_devices, "ls": _cmd_devices, "forget": _cmd_forget, "info": _cmd_info,
-             "pair": _cmd_pair, "update": _cmd_update}
+             "pair": _cmd_pair, "update": _cmd_update, "diag": _cmd_diag}
 
 
 def handle(args) -> None:
