@@ -864,6 +864,16 @@ def _admitted(rig, wait_s=1.5):
     return [(e.text, e.source.profile) for e in rig.events if rig.admits(e.source)]
 
 
+def _wait_for_event(rig, text, timeout=5):
+    """handle_message schedules dispatch; wait for the handler to observe this event."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if any(e.text == text for e in rig.events):
+            return
+        time.sleep(0.01)
+    pytest.fail(f"Hermes did not dispatch {text!r}: {[e.text for e in rig.events]}")
+
+
 def test_dropping_the_profile_flag_does_not_reach_ops(live_rig):
     # The device switched once, so it answers to the default profile for good. Ops's own approval and an
     # old static route to ops must not stand in for the default approval once that one is revoked.
@@ -925,6 +935,7 @@ def test_switching_writes_nothing_into_the_target_profile_which_pairs_on_its_own
         assert not rig.runner.pairing_stores["ops"].is_approved("gadget", rig.device)
         assert rig.adapter._store.owner_bound(rig.device)
         rig.run(rig.adapter.on_text(session, "m1", "hi"))
+        _wait_for_event(rig, "hi")
         assert [(e.text, e.source.profile) for e in rig.events if e.text == "hi"] == [("hi", "ops")]
         assert _admitted(rig) == []
         rig.approve("ops")
@@ -1599,6 +1610,7 @@ def test_a_bot_chat_request_switches_the_device_and_sends_the_resume_from_it(liv
         queue.request(rig.device, "ops")
         rig.run(rig.adapter._serve_bot_chat(queue, rig.device))
         assert session.profile == "ops"
+        _wait_for_event(rig, botchat.RESUME_COMMAND)
         sent = [e for e in rig.events if e.text == botchat.RESUME_COMMAND]
         assert [(e.source.chat_id, e.source.profile, e.source.user_id) for e in sent] == [(rig.device, "ops", rig.device)]
         assert queue.pending() == []
@@ -1658,6 +1670,8 @@ def _resumes(rig):
 def test_a_bot_chat_request_waits_while_a_turn_runs_even_on_the_same_profile(live_rig, profile):
     """Hermes refuses /resume during a turn, so the request waits for an idle device, whether or not the
     device must switch first."""
+    from hermes_gadget_plugin import botchat
+
     rig = live_rig
     queue = _bot_chat_rig(rig)
     with rig.connect({"profiles": True}):
@@ -1670,6 +1684,7 @@ def test_a_bot_chat_request_waits_while_a_turn_runs_even_on_the_same_profile(liv
         assert queue.pending() == [rig.device] and queue.status(rig.device) is None and not _resumes(rig)
         rig.adapter._turns.pop(rig.device)  # the turn ends: the next pass sends it
         rig.run(rig.adapter._serve_bot_chat(queue, rig.device))
+        _wait_for_event(rig, botchat.RESUME_COMMAND)
         assert queue.pending() == [] and queue.status(rig.device)["state"] == "sent" and len(_resumes(rig)) == 1
 
 
