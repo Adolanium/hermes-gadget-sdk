@@ -18,6 +18,11 @@ class DeviceImage:
     rgb565: bytes  # little-endian, row-major
 
 
+# The picture formats Pillow may decode here: what agents, cameras and Hermes avatars produce.
+# Naming them keeps the rest, JPEG 2000 among them, away from Pillow's decoders (GHSA-78g4-xqwv-q3g8).
+FORMATS = ("PNG", "JPEG", "GIF", "WEBP", "BMP")
+
+
 def pillow_available() -> bool:
     try:
         import PIL.Image  # noqa: F401
@@ -30,7 +35,7 @@ def to_rgb565(source, max_width: int, max_height: int) -> DeviceImage:
     """``source`` is a path or a file-like object."""
     from PIL import Image, ImageOps
 
-    with Image.open(source) as img:
+    with Image.open(source, formats=FORMATS) as img:
         img = ImageOps.exif_transpose(img)
         if img.mode in ("RGBA", "LA", "P"):
             img = img.convert("RGBA")

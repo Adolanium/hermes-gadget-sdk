@@ -14,7 +14,9 @@ export const CSS = `
 .hg-grid { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 22px; align-items: start; }
 .hg-panel { border: 1px solid var(--ui-stroke-tertiary, rgba(127,127,127,.22)); border-radius: 14px; background: color-mix(in oklab, var(--ui-bg-editor, #111) 86%, var(--ui-text-primary) 3%); padding: 16px 18px; }
 .hg-panel h2 { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--ui-text-tertiary, #888); margin: 0 0 12px; font-weight: 600; }
-.hg-stage { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 26px 18px 22px; }
+.hg-stage { display: flex; flex-direction: column; align-items: center; gap: 18px; padding: 26px 18px 22px; container-type: inline-size; overflow: clip; }
+.hg-stage > .hg-device { --s: min(var(--hg-size), 100cqi); }
+.hg-stage > :not(.hg-device) { position: relative; } /* above the device's light, which spills past its bezel */
 .hg-stage-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
 .hg-talk { appearance: none; border: 0; cursor: pointer; user-select: none; touch-action: none; display: inline-flex; align-items: center; gap: 10px;
   height: 52px; padding: 0 26px; border-radius: 26px; font: 600 14px/1 inherit; color: #04130d; background: #1ee39a; box-shadow: 0 6px 24px rgba(30,227,154,.25);
@@ -49,6 +51,7 @@ textarea.hg-input { height: auto; min-height: 64px; padding: 8px 12px; resize: v
 .hg-pair-code { font: 700 18px/1.2 var(--font-mono, ui-monospace, monospace); letter-spacing: .12em; }
 .hg-field { display: flex; flex-direction: column; gap: 5px; }
 .hg-field > span { font-size: 11px; color: var(--ui-text-tertiary, #888); }
+.hg-field > .hg-input { flex: none; }
 .hg-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hg-result { font-size: 12px; color: var(--ui-text-secondary); }
 .hg-empty { color: var(--ui-text-tertiary, #888); font-size: 12.5px; padding: 6px 2px; }
@@ -73,6 +76,7 @@ textarea.hg-input { height: auto; min-height: 64px; padding: 8px 12px; resize: v
 .hg-mascot--dim { opacity: .35; }
 .hg-label { font-weight: 700; font-size: calc(var(--s) * .05); line-height: 1.1; }
 .hg-text { font-weight: 600; font-size: calc(var(--s) * .036); line-height: 1.22; max-height: 4.9em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; color: #f3f5f9; }
+.hg-label, .hg-text, .hg-hint, .hg-card-title, .hg-card-body { max-width: 100%; }
 .hg-hint { font-size: calc(var(--s) * .03); color: #8fb4ff; margin-top: calc(var(--s) * .01); }
 .hg-code { font: 700 calc(var(--s) * .085)/1 var(--font-mono, ui-monospace, monospace); letter-spacing: .1em; color: #fff; }
 .hg-timer { font: 700 calc(var(--s) * .07)/1 var(--font-mono, ui-monospace, monospace); color: #ffad3b; }

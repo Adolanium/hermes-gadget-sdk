@@ -34,7 +34,8 @@ def _make_adapter(config):
 
 
 def _is_connected(config) -> bool:
-    # No credential is required: enabling the platform in config.yaml is the opt-in.
+    # No credential is required, so Hermes starts the platform whenever the plugin is enabled:
+    # enabling the plugin is the opt-in, and `platforms.gadget.enabled: false` turns the platform off.
     return True
 
 
