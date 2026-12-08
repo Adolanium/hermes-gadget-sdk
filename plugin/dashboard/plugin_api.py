@@ -194,7 +194,7 @@ def info() -> dict[str, Any]:
     try:
         from hermes_cli.config import load_config
 
-        cfg = ((load_config() or {}).get("platforms") or {}).get("gadget") or {}
+        cfg = _gadget_section(load_config() or {})
     except Exception:
         cfg = {}
     extra = cfg.get("extra") or {}
@@ -211,9 +211,42 @@ def info() -> dict[str, Any]:
     elif ":" in host and not host.startswith("["):
         host = f"[{host}]"  # an IPv6 address in a URL
     live = live_status.read(_data_dir())
-    return {"ok": True, "enabled": bool(cfg.get("enabled")), "running": live["running"],
+    return {"ok": True, "enabled": _platform_enabled(cfg), "running": live["running"],
             "url": f"{scheme}://{host}:{port}{path}", "port": port, "path": path,
             "token_required": _token_required(extra)}
+
+
+def _gadget_section(config: dict[str, Any]) -> dict[str, Any]:
+    """The gadget platform's settings from every place Hermes reads them, in Hermes's order (later
+    wins, ``extra`` merged key by key): ``gateway.platforms.gadget``, then ``platforms.gadget``, then
+    the ``gateway.gadget`` shorthand."""
+    gateway = config.get("gateway") if isinstance(config.get("gateway"), dict) else {}
+    nested = gateway.get("platforms") if isinstance(gateway.get("platforms"), dict) else {}
+    top = config.get("platforms") if isinstance(config.get("platforms"), dict) else {}
+    merged: dict[str, Any] = {}
+    extra: dict[str, Any] = {}
+    for block in (nested.get("gadget"), top.get("gadget"), gateway.get("gadget")):
+        if not isinstance(block, dict):
+            continue
+        if isinstance(block.get("extra"), dict):
+            extra.update(block["extra"])
+        merged.update(block)
+    if extra:
+        merged["extra"] = extra
+    return merged
+
+
+def _platform_enabled(cfg: dict[str, Any]) -> bool:
+    """Whether the gateway runs the gadget platform, read as Hermes reads it. With no ``enabled`` key
+    Hermes starts the platform of an enabled plugin, because the plugin's ``is_connected`` needs no
+    credential: enabling the plugin is the opt-in. A written ``enabled`` is taken at its word, and a
+    value that is not clearly true (null, "off", "maybe") counts as false, as in Hermes."""
+    if "enabled" not in cfg:
+        return True
+    value = cfg.get("enabled")
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
 
 
 def _token_required(extra: dict[str, Any]) -> bool:

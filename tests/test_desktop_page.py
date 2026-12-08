@@ -293,10 +293,50 @@ def test_info_says_where_a_local_gadget_connects(api, monkeypatch):
     assert got["enabled"] is True and got["running"] is False
     assert got["url"] == "ws://127.0.0.1:9000/dev" and got["token_required"] is False
 
+    # No `enabled` key: Hermes runs the platform of an enabled plugin anyway, so it is on.
     config.load_config = lambda: {"platforms": {"gadget": {"extra": {"port": "nope"}}}}
     monkeypatch.setenv("GADGET_ACCESS_TOKEN", "t")
     got = api.client.get("/api/plugins/gadget/info").json()
-    assert got["enabled"] is False and got["url"] == "ws://127.0.0.1:8765/gadget" and got["token_required"] is True
+    assert got["enabled"] is True and got["url"] == "ws://127.0.0.1:8765/gadget" and got["token_required"] is True
+    config.load_config = lambda: {}
+    assert api.client.get("/api/plugins/gadget/info").json()["enabled"] is True
+
+
+@pytest.mark.parametrize("value, enabled", [
+    (False, False), ("false", False), ("off", False), ("no", False), (0, False), (None, False),
+    (True, True), ("true", True), ("on", True), (1, True),
+])
+def test_info_reads_a_written_enabled_as_hermes_does(api, monkeypatch, value, enabled):
+    """Hermes enables a plugin platform whose is_connected passes unless the config writes `enabled`;
+    a written value counts as on only when it is clearly true."""
+    cli = types.ModuleType("hermes_cli")
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config = lambda: {"platforms": {"gadget": {"enabled": value}}}
+    monkeypatch.setitem(sys.modules, "hermes_cli", cli)
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", config)
+    assert api.client.get("/api/plugins/gadget/info").json()["enabled"] is enabled
+
+
+@pytest.mark.parametrize("cfg, enabled, port", [
+    # gateway.platforms.gadget alone is read, and a written false there keeps the platform off.
+    ({"gateway": {"platforms": {"gadget": {"enabled": False}}}}, False, 8765),
+    # The top-level block wins over gateway.platforms on a shared key; extra merges key by key.
+    ({"gateway": {"platforms": {"gadget": {"enabled": False, "extra": {"port": 9001}}}},
+      "platforms": {"gadget": {"enabled": True}}}, True, 9001),
+    # The gateway.gadget shorthand comes last.
+    ({"platforms": {"gadget": {"enabled": True, "extra": {"port": 9001}}},
+      "gateway": {"gadget": {"enabled": "off", "extra": {"port": 9002}}}}, False, 9002),
+    # Nothing written anywhere: on, as Hermes runs it.
+    ({"gateway": {"platforms": {}}}, True, 8765),
+])
+def test_info_reads_every_place_hermes_reads_the_platform(api, monkeypatch, cfg, enabled, port):
+    cli = types.ModuleType("hermes_cli")
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config = lambda: cfg
+    monkeypatch.setitem(sys.modules, "hermes_cli", cli)
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", config)
+    got = api.client.get("/api/plugins/gadget/info").json()
+    assert got["enabled"] is enabled and got["port"] == port
 
 
 @pytest.mark.parametrize("host, url", [
