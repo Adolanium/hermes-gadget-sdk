@@ -27,7 +27,7 @@ import wave
 from array import array
 from pathlib import Path
 from typing import Awaitable, Callable, Iterable, Optional, Protocol
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from . import audio
 
@@ -418,19 +418,31 @@ def open_source(source: str, rate: int, *, roots: Iterable[Path],
     return opening["source"]
 
 
+def redirect_target(response) -> Optional[str]:
+    """Where a redirect goes, as seen from an httpx response hook. ``response.next_request`` is often
+    still None inside the hook, so ``Location`` (resolved against the response's URL) comes first."""
+    if not getattr(response, "is_redirect", False):
+        return None
+    location = (getattr(response, "headers", None) or {}).get("location")
+    if location:
+        return urljoin(str(getattr(response, "url", "")), str(location))
+    next_request = getattr(response, "next_request", None)
+    return str(next_request.url) if next_request is not None else None
+
+
 def hermes_fetch(url: str) -> Fetch:
     """Open ``url`` with Hermes's own guarded HTTP client: private and internal addresses are
     refused (unless Hermes's ``security.allow_private_urls`` allows them), at connect time and
     on every redirect, and cloud metadata addresses always. Behind an HTTP(S) proxy Hermes leaves
     name resolution to the proxy, so the connect-time check does not apply there."""
     import httpx
-    from tools.url_safety import create_ssrf_safe_client, is_safe_url, redirect_target_from_response
+    from tools.url_safety import create_ssrf_safe_client, is_safe_url
 
     if not is_safe_url(url):
         raise PlaybackError("Hermes's URL policy refuses that address (private, internal or malformed)")
 
     def guard(response) -> None:
-        target = redirect_target_from_response(response)
+        target = redirect_target(response)
         if target and (urlsplit(target).scheme.lower() not in ("http", "https") or not is_safe_url(target)):
             raise PlaybackError("the URL redirects to an address Hermes's URL policy refuses")
 

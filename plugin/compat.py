@@ -35,9 +35,10 @@ IMPORTS: dict[str, tuple[str, ...]] = {
     "plugins.plugin_storage": ("plugin_data_dir",),
     "tools.slash_confirm": ("get_pending", "resolve"),
     "tools.approval": ("resolve_gateway_approval",),
-    "tools.url_safety": ("create_ssrf_safe_client", "is_safe_url", "redirect_target_from_response"),
+    "tools.url_safety": ("create_ssrf_safe_client", "is_safe_url"),
     "hermes_cli.config": ("load_config", "set_config_value"),
-    "hermes_cli.setup": ("print_header", "print_info", "print_success", "print_warning", "prompt"),
+    "hermes_cli.cli_output": ("print_header", "print_info", "print_success", "print_warning"),
+    "hermes_cli.setup": ("prompt",),
 }
 
 # Private members of BasePlatformAdapter the adapter overrides or calls.
@@ -93,7 +94,7 @@ APPROVAL_TIMEOUT_DEFAULT_S = 300
 def approval_timeout_s() -> int:
     """How long Hermes waits for an answer to a command approval, in seconds."""
     try:
-        from gateway.platforms.base_exec_approval import approval_timeout_seconds
+        from gateway.platforms.base import approval_timeout_seconds  # public module; defined in base_exec_approval
 
         return int(approval_timeout_seconds())
     except Exception:

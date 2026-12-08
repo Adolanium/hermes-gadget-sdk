@@ -678,6 +678,21 @@ def test_hermes_refuses_private_and_internal_addresses(url):
         playback.hermes_fetch(url)
 
 
+def test_the_redirect_guard_reads_location_before_next_request():
+    """Inside an httpx response hook ``next_request`` is often still None, so Location comes first,
+    resolved against the response's own URL; a response that is not a redirect has no target."""
+    from types import SimpleNamespace as NS
+
+    hop = NS(is_redirect=True, url="https://cdn.example/a/b.mp3", headers={"location": "../c.mp3"}, next_request=None)
+    assert playback.redirect_target(hop) == "https://cdn.example/c.mp3"
+    absolute = NS(is_redirect=True, url="https://cdn.example/", headers={"location": "http://169.254.169.254/x"})
+    assert playback.redirect_target(absolute) == "http://169.254.169.254/x"
+    late = NS(is_redirect=True, url="https://cdn.example/", headers={}, next_request=NS(url="https://other.example/d"))
+    assert playback.redirect_target(late) == "https://other.example/d"
+    assert playback.redirect_target(NS(is_redirect=False, headers={"location": "/x"})) is None
+    assert playback.redirect_target(NS(is_redirect=True, url="https://cdn.example/", headers={}, next_request=None)) is None
+
+
 @requires_hermes
 def test_a_redirect_to_an_internal_address_is_refused_and_a_public_file_is_streamed(tmp_path, monkeypatch):
     """Over a real HTTP server on this machine, reached as Hermes's ``security.allow_private_urls``
