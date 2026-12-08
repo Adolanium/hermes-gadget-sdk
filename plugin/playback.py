@@ -419,15 +419,16 @@ def open_source(source: str, rate: int, *, roots: Iterable[Path],
 
 
 def redirect_target(response) -> Optional[str]:
-    """Where a redirect goes, as seen from an httpx response hook. ``response.next_request`` is often
-    still None inside the hook, so ``Location`` (resolved against the response's URL) comes first."""
-    if not getattr(response, "is_redirect", False):
+    """The absolute URL a redirect response sends the client to, or None when it is not a redirect.
+    httpx fills in ``next_request`` only after the response hooks have run, so the ``Location`` header
+    is read first, made absolute against the URL that answered, and ``next_request`` is the fallback."""
+    if not response.is_redirect:
         return None
-    location = (getattr(response, "headers", None) or {}).get("location")
-    if location:
-        return urljoin(str(getattr(response, "url", "")), str(location))
-    next_request = getattr(response, "next_request", None)
-    return str(next_request.url) if next_request is not None else None
+    target = response.headers.get("location")
+    if target:
+        return urljoin(str(response.url), target)
+    follow = getattr(response, "next_request", None)
+    return None if follow is None else str(follow.url)
 
 
 def hermes_fetch(url: str) -> Fetch:
