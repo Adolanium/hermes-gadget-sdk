@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from . import imaging
+
 logger = logging.getLogger(__name__)
 
 SIZES = (64, 96, 144, 192)
@@ -224,7 +226,7 @@ def from_picture(path: Path | io.BytesIO) -> bytes:
     """
     from PIL import Image, ImageOps, ImageStat
 
-    with Image.open(path) as src:
+    with Image.open(path, formats=imaging.FORMATS) as src:
         src = ImageOps.exif_transpose(src).convert("RGBA")
         art = ImageOps.fit(src, (MASTER_SIZE, MASTER_SIZE), Image.Resampling.LANCZOS)
     solid = src.getchannel("A").point(lambda v: 255 if v >= SOLID else 0)
@@ -247,7 +249,7 @@ def from_picture(path: Path | io.BytesIO) -> bytes:
 def _rgba(path: Path | io.BytesIO):
     from PIL import Image, ImageOps
 
-    with Image.open(path) as src:
+    with Image.open(path, formats=imaging.FORMATS) as src:
         return ImageOps.exif_transpose(src).convert("RGBA")
 
 
