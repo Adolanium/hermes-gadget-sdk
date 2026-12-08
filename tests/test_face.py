@@ -936,9 +936,10 @@ def test_pictures_open_only_in_the_formats_named_so_jpeg_2000_never_reaches_pill
     Image = pytest.importorskip("PIL.Image")
     from hermes_gadget_plugin import imaging
 
-    if "JPEG2000" not in Image.SAVE:
-        Image.init()
-    if "JPEG2000" not in Image.SAVE:
+    from PIL import features
+
+    # The save handler is registered even when Pillow was built without OpenJPEG; the codec is what counts.
+    if not features.check("jpg_2000"):
         pytest.skip("this Pillow cannot write JPEG 2000")
     jp2 = tmp_path / "avatar.png"
     Image.new("RGB", (32, 32), (200, 40, 40)).save(jp2, format="JPEG2000")
