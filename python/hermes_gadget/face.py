@@ -28,6 +28,7 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
+from hermes_gadget_plugin.imaging import FORMATS
 from hermes_gadget_plugin.face import (  # shared with the plugin, which sends faces to devices
     FRAMES, MASTER_SIZE, SIZES, THRESHOLD, Options, ink_box, measure, pack, thousandths, to_bits)
 
@@ -71,7 +72,7 @@ def load_master(path: Path, size: int = MASTER_SIZE, mask: str = "alpha",
     needs bright or dark. With alpha and no transparency, say so rather than
     writing a solid block.
     """
-    src = Image.open(path)
+    src = Image.open(path, formats=FORMATS)
     if mask == "alpha":
         art = src.convert("RGBA")
         low, high = art.getchannel("A").getextrema()

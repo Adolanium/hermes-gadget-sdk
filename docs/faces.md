@@ -155,7 +155,8 @@ Some drawings on transparency come out poorly in one colour; for those, make a f
 A still face does not blink or move its mouth; the waves and dots still show. For a face that
 blinks and talks, add the blink and talk pictures on a colour board, or make a face file. Converting
 an avatar needs Pillow on the Hermes host; without it, the plugin uses face files only and says so
-once in the log.
+once in the log. The plugin reads an avatar only as PNG, JPEG, GIF, WebP or BMP, whatever its file
+name says, so a JPEG 2000 file never reaches Pillow's decoders.
 
 Which profile's face shows depends on how the device reaches that profile:
 

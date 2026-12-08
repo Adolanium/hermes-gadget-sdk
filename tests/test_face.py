@@ -927,3 +927,27 @@ def test_a_profile_thumbnail_is_its_avatar_in_colour_or_its_face_files_idle_fram
     assert ink == {0, (r & 0xF8) << 8 | (g & 0xFC) << 3 | b >> 3}
     (home / profile_faces.FACE_FILE).write_bytes(b"not a face")  # a broken face file: the avatar again
     assert profile_faces.thumb_for_profile(home, px=96).hash == thumb.hash
+
+
+def test_pictures_open_only_in_the_formats_named_so_jpeg_2000_never_reaches_pillow(tmp_path):
+    """GHSA-78g4-xqwv-q3g8: the OpenJPEG that Pillow wheels bundle can overflow on a crafted JPEG 2000
+    file. Avatars, agent images and the face command name the formats they read, so a .jp2 renamed to
+    avatar.png is refused before any decoder sees it, on every Pillow version."""
+    Image = pytest.importorskip("PIL.Image")
+    from hermes_gadget_plugin import imaging
+
+    from PIL import features
+
+    # The save handler is registered even when Pillow was built without OpenJPEG; the codec is what counts.
+    if not features.check("jpg_2000"):
+        pytest.skip("this Pillow cannot write JPEG 2000")
+    jp2 = tmp_path / "avatar.png"
+    Image.new("RGB", (32, 32), (200, 40, 40)).save(jp2, format="JPEG2000")
+    assert Image.open(jp2).format == "JPEG2000"  # Pillow itself would decode it
+    for read in (lambda: imaging.to_rgb565(jp2, 64, 64), lambda: profile_faces.from_picture(jp2),
+                 lambda: profile_faces.crops(jp2), lambda: face.load_master(jp2, mask="bright")):
+        with pytest.raises(Image.UnidentifiedImageError):
+            read()
+    png = tmp_path / "ok.png"
+    Image.new("RGB", (32, 32), (200, 40, 40)).save(png)
+    assert imaging.to_rgb565(png, 16, 16).width == 16  # the formats named still open
