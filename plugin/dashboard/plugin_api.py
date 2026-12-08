@@ -211,9 +211,22 @@ def info() -> dict[str, Any]:
     elif ":" in host and not host.startswith("["):
         host = f"[{host}]"  # an IPv6 address in a URL
     live = live_status.read(_data_dir())
-    return {"ok": True, "enabled": bool(cfg.get("enabled")), "running": live["running"],
+    return {"ok": True, "enabled": _platform_enabled(cfg), "running": live["running"],
             "url": f"{scheme}://{host}:{port}{path}", "port": port, "path": path,
             "token_required": _token_required(extra)}
+
+
+def _platform_enabled(cfg: dict[str, Any]) -> bool:
+    """Whether the gateway runs the gadget platform, read as Hermes reads it. With no ``enabled`` key
+    Hermes starts the platform of an enabled plugin, because the plugin's ``is_connected`` needs no
+    credential: enabling the plugin is the opt-in. A written ``enabled`` is taken at its word, and a
+    value that is not clearly true (null, "off", "maybe") counts as false, as in Hermes."""
+    if "enabled" not in cfg:
+        return True
+    value = cfg.get("enabled")
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return bool(value)
 
 
 def _token_required(extra: dict[str, Any]) -> bool:

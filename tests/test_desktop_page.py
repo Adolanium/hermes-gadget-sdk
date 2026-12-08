@@ -293,10 +293,28 @@ def test_info_says_where_a_local_gadget_connects(api, monkeypatch):
     assert got["enabled"] is True and got["running"] is False
     assert got["url"] == "ws://127.0.0.1:9000/dev" and got["token_required"] is False
 
+    # No `enabled` key: Hermes runs the platform of an enabled plugin anyway, so it is on.
     config.load_config = lambda: {"platforms": {"gadget": {"extra": {"port": "nope"}}}}
     monkeypatch.setenv("GADGET_ACCESS_TOKEN", "t")
     got = api.client.get("/api/plugins/gadget/info").json()
-    assert got["enabled"] is False and got["url"] == "ws://127.0.0.1:8765/gadget" and got["token_required"] is True
+    assert got["enabled"] is True and got["url"] == "ws://127.0.0.1:8765/gadget" and got["token_required"] is True
+    config.load_config = lambda: {}
+    assert api.client.get("/api/plugins/gadget/info").json()["enabled"] is True
+
+
+@pytest.mark.parametrize("value, enabled", [
+    (False, False), ("false", False), ("off", False), ("no", False), (0, False), (None, False),
+    (True, True), ("true", True), ("on", True), (1, True),
+])
+def test_info_reads_a_written_enabled_as_hermes_does(api, monkeypatch, value, enabled):
+    """Hermes enables a plugin platform whose is_connected passes unless the config writes `enabled`;
+    a written value counts as on only when it is clearly true."""
+    cli = types.ModuleType("hermes_cli")
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config = lambda: {"platforms": {"gadget": {"enabled": value}}}
+    monkeypatch.setitem(sys.modules, "hermes_cli", cli)
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", config)
+    assert api.client.get("/api/plugins/gadget/info").json()["enabled"] is enabled
 
 
 @pytest.mark.parametrize("host, url", [
