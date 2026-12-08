@@ -386,6 +386,20 @@ These work on current Hermes and are covered by `tests/test_adapter_hermes.py` a
 7. **Dashboard session state** comes from plugin hooks, which are a public API: `pre_llm_call` (busy), `on_session_end` (idle), `pre_approval_request` and `post_approval_response` (waiting), and `on_session_finalize` and `on_session_reset` (gone). It relies on `session_id` in their keyword arguments. The approval hooks carry it only when Hermes binds the approval to a session; an approval without one doesn't show as waiting. Hermes loads a copy of the plugin per profile, and a profile's hooks see only that profile's sessions. A device that switches profiles also gets the sessions of each offered profile that has the plugin enabled ([profile switching](#running-against-a-profile-or-a-multiplexed-gateway)).
 8. **`hermes gadget bot-chat`** sends `/resume --all Bot Chat` as the device and reads the profile's `state.db` (the `sessions` row titled `Bot Chat`) to see that it moved. It relies on Hermes's documented Bot Mode rule that the canonical session is the one titled exactly `Bot Chat`, and on `/resume --all` being allowed to admins listed in `allow_admin_from`.
 
+### Hermes modules outside the public plugin API
+
+`hermes plugins validate` names every import of a Hermes module that is not on Hermes's [public plugin API](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/public-api) (catalog rule 9; a warning, not a refusal). The plugin uses the public one wherever it exists: `gateway.platforms.base` (including its `approval_timeout_seconds`), `gateway.config`, `tools.approval`'s card resolvers, `tools.url_safety`'s guarded client, `hermes_cli.cli_output`, `hermes_cli.setup:prompt` and `hermes_cli.gateway_setup_wizard:print_setup_header` for the setup step, and `plugins.plugin_storage`. These remain, because Hermes publishes nothing that does the same job; each line names the seam that would replace it:
+
+| Import | Used for | Missing public seam |
+|---|---|---|
+| `agent.i18n.get_language`, `agent.i18n.t` | The profile's language for the device's own text, and the gateway's localized transcript echo line ([4](#where-the-sdk-leans-on-behavior-that-is-not-a-formal-api)) | A public "active language" accessor; `send_transcript_echo` (suggested change 3) for the echo |
+| `hermes_cli.profiles.list_profiles`, `profiles_to_serve`, `get_profile_dir` | Which profiles a device may switch to, and each profile's home for its face | A public profile directory API (list the served profiles, resolve a profile's home) |
+| `tools.transcription_tools.transcribe_audio` | Interpreter mode transcribes a recording that is not a turn | A plugin-facing speech-to-text call (`agent.transcription_provider` registers providers but does not transcribe) |
+| `tools.tts_tool.text_to_speech_tool` | Speech for messages sent outside a turn and for interpreter mode | A plugin-facing text-to-speech call (`agent.tts_provider` registers providers only). `ctx.dispatch_tool("text_to_speech", …)` would work only once the gateway has imported its built-in tools |
+| `gateway.outbound.send.send_message_tool` (`tools.send_message_tool` before Hermes moved it) | Forwarding a message a gadget could not speak to `speech_overflow_target` | A public outbound send for platform plugins |
+| `gateway.pairing.PairingStore` | `hermes gadget pair`, and the dashboard and Desktop **Approve** button | A public pairing API (suggested change 1 covers the adapter side; the approve side needs one too) |
+| `tools.approval.restrict_gateway_approval_card_to_deny` | Keeping a request Deny-only when the device cannot show the whole command | A public companion to `resolve_gateway_approval_card` |
+
 ## Suggested upstream changes (optional; nothing here blocks the SDK)
 
 Each would replace a workaround above with a small, generic hook that every platform plugin could use. None of them is specific to gadgets. The first four are open pull requests on Hermes Agent; until they merge, the SDK keeps the workarounds.

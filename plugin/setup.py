@@ -13,9 +13,17 @@ DEFAULT_PORT = 8765
 
 
 def _ui():
-    """Hermes's setup prompts, as the built-in platforms use them; plain input and print if they move."""
+    """Hermes's setup prompts, as the built-in platforms use them; plain input and print if they move.
+    All are on Hermes's public plugin API: ``hermes_cli.cli_output``, ``hermes_cli.setup:prompt`` and
+    ``hermes_cli.gateway_setup_wizard:print_setup_header`` (newer than 0.21.6, hence the fallback)."""
     try:
-        from hermes_cli.setup import print_header, print_info, print_success, print_warning, prompt
+        from hermes_cli.cli_output import print_info, print_success, print_warning
+        from hermes_cli.setup import prompt
+
+        try:
+            from hermes_cli.gateway_setup_wizard import print_setup_header as print_header
+        except ImportError:
+            from hermes_cli.cli_output import print_header
 
         return print_header, print_info, print_success, print_warning, prompt
     except ImportError:

@@ -664,7 +664,7 @@ def test_command_approvals_queue_on_the_device(gadget, make_sim, monkeypatch):
 
 
 def test_approval_cards_carry_the_hermes_approval_timeout(gadget, make_sim, monkeypatch):
-    import gateway.platforms.base_exec_approval as exec_approval
+    import gateway.platforms.base as exec_approval  # where Hermes's own card and the plugin read it
     from hermes_gadget_plugin.adapter import _Prompt
 
     monkeypatch.setattr(exec_approval, "approval_timeout_seconds", lambda: 42)
@@ -683,7 +683,7 @@ def test_approval_cards_carry_the_hermes_approval_timeout(gadget, make_sim, monk
 
 
 def test_an_approval_withdrawn_while_the_device_was_away_stays_gone(gadget, make_sim, monkeypatch):
-    import gateway.platforms.base_exec_approval as exec_approval
+    import gateway.platforms.base as exec_approval  # where Hermes's own card and the plugin read it
 
     monkeypatch.setattr(exec_approval, "approval_timeout_seconds", lambda: 42)
     sim = _paired_sim(gadget, make_sim)

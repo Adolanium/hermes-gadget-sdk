@@ -27,7 +27,7 @@ import wave
 from array import array
 from pathlib import Path
 from typing import Awaitable, Callable, Iterable, Optional, Protocol
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from . import audio
 
@@ -418,19 +418,32 @@ def open_source(source: str, rate: int, *, roots: Iterable[Path],
     return opening["source"]
 
 
+def redirect_target(response) -> Optional[str]:
+    """The absolute URL a redirect response sends the client to, or None when it is not a redirect.
+    httpx fills in ``next_request`` only after the response hooks have run, so the ``Location`` header
+    is read first, made absolute against the URL that answered, and ``next_request`` is the fallback."""
+    if not response.is_redirect:
+        return None
+    target = response.headers.get("location")
+    if target:
+        return urljoin(str(response.url), target)
+    follow = getattr(response, "next_request", None)
+    return None if follow is None else str(follow.url)
+
+
 def hermes_fetch(url: str) -> Fetch:
     """Open ``url`` with Hermes's own guarded HTTP client: private and internal addresses are
     refused (unless Hermes's ``security.allow_private_urls`` allows them), at connect time and
     on every redirect, and cloud metadata addresses always. Behind an HTTP(S) proxy Hermes leaves
     name resolution to the proxy, so the connect-time check does not apply there."""
     import httpx
-    from tools.url_safety import create_ssrf_safe_client, is_safe_url, redirect_target_from_response
+    from tools.url_safety import create_ssrf_safe_client, is_safe_url
 
     if not is_safe_url(url):
         raise PlaybackError("Hermes's URL policy refuses that address (private, internal or malformed)")
 
     def guard(response) -> None:
-        target = redirect_target_from_response(response)
+        target = redirect_target(response)
         if target and (urlsplit(target).scheme.lower() not in ("http", "https") or not is_safe_url(target)):
             raise PlaybackError("the URL redirects to an address Hermes's URL policy refuses")
 
