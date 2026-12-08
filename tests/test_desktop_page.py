@@ -317,6 +317,28 @@ def test_info_reads_a_written_enabled_as_hermes_does(api, monkeypatch, value, en
     assert api.client.get("/api/plugins/gadget/info").json()["enabled"] is enabled
 
 
+@pytest.mark.parametrize("cfg, enabled, port", [
+    # gateway.platforms.gadget alone is read, and a written false there keeps the platform off.
+    ({"gateway": {"platforms": {"gadget": {"enabled": False}}}}, False, 8765),
+    # The top-level block wins over gateway.platforms on a shared key; extra merges key by key.
+    ({"gateway": {"platforms": {"gadget": {"enabled": False, "extra": {"port": 9001}}}},
+      "platforms": {"gadget": {"enabled": True}}}, True, 9001),
+    # The gateway.gadget shorthand comes last.
+    ({"platforms": {"gadget": {"enabled": True, "extra": {"port": 9001}}},
+      "gateway": {"gadget": {"enabled": "off", "extra": {"port": 9002}}}}, False, 9002),
+    # Nothing written anywhere: on, as Hermes runs it.
+    ({"gateway": {"platforms": {}}}, True, 8765),
+])
+def test_info_reads_every_place_hermes_reads_the_platform(api, monkeypatch, cfg, enabled, port):
+    cli = types.ModuleType("hermes_cli")
+    config = types.ModuleType("hermes_cli.config")
+    config.load_config = lambda: cfg
+    monkeypatch.setitem(sys.modules, "hermes_cli", cli)
+    monkeypatch.setitem(sys.modules, "hermes_cli.config", config)
+    got = api.client.get("/api/plugins/gadget/info").json()
+    assert got["enabled"] is enabled and got["port"] == port
+
+
 @pytest.mark.parametrize("host, url", [
     ("0.0.0.0", "ws://127.0.0.1:8765/gadget"),       # a wildcard bind includes loopback
     ("::", "ws://127.0.0.1:8765/gadget"),
