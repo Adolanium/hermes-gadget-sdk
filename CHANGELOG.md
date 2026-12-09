@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Experimental PlatformIO tailnet builds (`CONFIG_HG_TAILNET=y` in `sdkconfig`) pass `--min-free 5` to `tools/check_size.py`, unblocking `pio run` and `-t upload` on boards like the AMOLED-1.75C (~7% slot free) while shipped non-tailnet builds keep the 10% floor. (#329) [Tailnet](docs/hardware-validation.md#tailnet)
+
 ## 0.7.0
 
 Hermes Gadget 0.7.0 lets the agent speak on a gadget from any chat (`gadget_speak`), and speech a busy gadget can't play is forwarded instead of dropped. The Desktop **Gadgets** page works in the redesigned Hermes Desktop, which now opens by default. A gadget's yes or no answers only the approval it was shown for, `profile_mode: virtual` is removed, ffmpeg no longer sees Hermes's environment, and pictures open only in the formats the plugin expects, which allows Pillow 13. The device speaks German, and with the CJK font Chinese and Japanese, and keyboard boards get the profile grid and a back key. Three experimental board profiles arrive: the ESP-SparkBot, FoloToy's AI Passport (the first ESP32-C3 board) and Espressif's ESP-Mosaico (the first ESP32-S31 board). Details by area follow.
