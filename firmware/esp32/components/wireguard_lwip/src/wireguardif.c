@@ -93,11 +93,17 @@ struct wg_link_call {
 
 static err_t wg_netif_set_link_on_tcpip(struct tcpip_api_call_data *call) {
 	struct wg_link_call *c = (struct wg_link_call *)call;
+	/* netif->state holds our wireguard_device here, but ESP-IDF's lwIP status
+	 * callback casts netif->state to esp_netif_t* and dereferences it.  Hide it
+	 * for the duration of the call (same treatment as ml_wg_mgr.c). */
+	void *saved_state = c->netif->state;
+	c->netif->state = NULL;
 	if (c->up) {
 		netif_set_link_up(c->netif);
 	} else {
 		netif_set_link_down(c->netif);
 	}
+	c->netif->state = saved_state;
 	return ERR_OK;
 }
 
