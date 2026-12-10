@@ -294,12 +294,23 @@ static err_t wg_udp_output_cb(uint32_t dest_ip, uint16_t dest_port,
 
 /* Run on tcpip_thread: see ml_tcpip_run() */
 static void wg_netif_down_on_tcpip(void *arg) {
-    netif_set_link_down((struct netif *)arg);
-    netif_set_down((struct netif *)arg);
+    /* netif->state is our wireguard_device, which ESP-IDF's netif status
+     * callback would cast to esp_netif_t* and dereference.  Hide it while
+     * lwIP fires the callback. */
+    struct netif *netif = (struct netif *)arg;
+    void *saved = netif->state;
+    netif->state = NULL;
+    netif_set_link_down(netif);
+    netif_set_down(netif);
+    netif->state = saved;
 }
 
 static void wg_netif_remove_on_tcpip(void *arg) {
-    netif_remove((struct netif *)arg);
+    struct netif *netif = (struct netif *)arg;
+    void *saved = netif->state;
+    netif->state = NULL;
+    netif_remove(netif);
+    netif->state = saved;
 }
 
 /* Runs on tcpip_thread: see ml_tcpip_run() */
@@ -310,9 +321,15 @@ static void wg_netif_attach_on_tcpip(void *arg) {
     netif->next = netif_list;
     netif_list = netif;
 
-    /* Bring interface up */
+    /* Bring interface up.  netif->state is our wireguard_device (set by
+     * wireguardif_init); ESP-IDF's netif status callback casts netif->state to
+     * esp_netif_t* and dereferences it, which panics.  Hide it for the duration
+     * of the calls — the callback then finds no esp_netif and returns. */
+    void *saved_state = netif->state;
+    netif->state = NULL;
     netif_set_up(netif);
     netif_set_link_up(netif);
+    netif->state = saved_state;
 
     /* Create raw UDP PCB for WG output (avoids BSD sendto deadlock on TCPIP
      * thread).  Bind to port 51820 to match the DISCO socket source port.

@@ -43,6 +43,8 @@ struct DeviceProfile {
   std::string default_server_url;
   std::string default_access_token;
   uint32_t mic_rate = 16000;
+  // tap mode: how long a pause after speech ends the recording (a slow talker wants more)
+  uint32_t vad_end_silence_ms = 900;
   float vad_min_rms = 500.0f;  // tap mode: the quietest block that counts as speech (a quiet mic wants less)
   // A held recording in which the microphone heard no speech is dropped, not sent: for boards whose
   // vad_min_rms was measured on the board. Off, hold mode sends whatever was recorded.

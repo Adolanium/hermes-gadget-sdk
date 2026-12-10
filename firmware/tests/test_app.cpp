@@ -680,6 +680,55 @@ TEST("app: a recording whose end can't be sent says so instead of waiting for a 
   CHECK(r.app.screen() == hg::Screen::Thinking);
 }
 
+TEST("app: tap mode waits out the board's end-of-speech pause, and a second tap still ends it") {
+  // Speech, a 1.5 s pause (a breath or an "umm"), then more speech.
+  std::vector<int16_t> speech(1600), silence(1600, 20);  // 100 ms blocks
+  for (size_t i = 0; i < speech.size(); ++i) speech[i] = (i / 8) % 2 ? 300 : -300;
+  auto start = [](Rig& r) {
+    r.fake.kv["talk_mode"] = "tap";
+    r.bring_online(true);
+    r.app.on_button(hg::Button::Talk, true);
+    r.app.on_button(hg::Button::Talk, false);
+  };
+  auto feed = [](Rig& r, const std::vector<int16_t>& pcm, int blocks) {
+    for (int i = 0; i < blocks && r.fake.mic_on; ++i) {
+      r.app.on_mic_samples(pcm.data(), pcm.size());
+      r.advance(100);
+    }
+  };
+  hg::DeviceProfile patient = Rig::profile("ws://hermes.local:8765/gadget");
+  patient.vad_min_rms = 180;
+  patient.vad_end_silence_ms = 2000;
+
+  hg::DeviceProfile brisk = patient;
+  brisk.vad_end_silence_ms = 900;  // v0.6.0's fixed pause
+  Rig d(brisk);  // 900 ms ends the recording during the pause
+  start(d);
+  feed(d, speech, 10);
+  feed(d, silence, 15);
+  CHECK(d.fake.last("audio.end") != nullptr);
+
+  Rig p(patient);  // 2 s: the pause is kept, the recording goes on
+  start(p);
+  feed(p, speech, 10);
+  feed(p, silence, 15);
+  CHECK(p.fake.mic_on);
+  CHECK(p.fake.last("audio.end") == nullptr);
+  feed(p, speech, 10);
+  feed(p, silence, 18);  // 1.8 s: still under the window
+  CHECK(p.fake.last("audio.end") == nullptr);
+  feed(p, silence, 5);  // past 2 s of silence: the recording ends by itself
+  CHECK(p.fake.last("audio.end") != nullptr);
+
+  Rig t(patient);  // a second tap ends it immediately, before any pause
+  start(t);
+  feed(t, speech, 10);
+  CHECK(t.fake.last("audio.end") == nullptr);
+  t.app.on_button(hg::Button::Talk, true);
+  t.app.on_button(hg::Button::Talk, false);
+  CHECK(t.fake.last("audio.end") != nullptr);
+}
+
 TEST("app: tap mode hears speech at the board's microphone level") {
   // A quiet microphone (the AMOLED-2.06's codec) gives speech around 300 RMS: under the default
   // floor that is no speech at all, so the board sets a lower one.

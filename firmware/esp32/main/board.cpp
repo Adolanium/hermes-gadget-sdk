@@ -1128,6 +1128,7 @@ BoardConfig make() {
   b.buttons = {11, 12, -1, -1};
   b.talk_label = "KEY1";
   b.cancel_label = "KEY2";
+  b.tailnet = true;
   return b;
 }
 #elif CONFIG_HG_BOARD_STOPWATCH
@@ -1183,6 +1184,9 @@ BoardConfig make() {
   // room noise 25-100, both below 3.4 kHz: under tap mode's default floor of 500 most
   // speech counted as silence and a recording ended after 900 ms mid-sentence.
   b.codec.vad_min_rms = 180.0f;
+  // Tap mode ended dictation on a breath or an "umm" after 900 ms; two seconds lets a
+  // speaker pause mid-thought. A second tap still ends the recording at once.
+  b.codec.vad_end_silence_ms = 2000;
   // Measured on recordings from one unit, levels below 3.4 kHz: speech is over this floor for
   // 20-43% of a recording, room noise for under 200 ms in 8 of 10 silent ones.
   b.codec.drop_silent_recordings = true;
