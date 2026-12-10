@@ -309,8 +309,9 @@ struct Rig {
            (paired ? "true" : "false") + "}");
   }
 
-  // Like bring_online, against a server that offers two Hermes profiles.
-  void bring_online_with_profiles(bool paired = true, const std::string& current = "default") {
+  // Like bring_online, against a server that offers two Hermes profiles. `extra` adds welcome fields.
+  void bring_online_with_profiles(bool paired = true, const std::string& current = "default",
+                                  const std::string& extra = "") {
     app.begin();
     app.on_network(true, "test-wifi");
     advance(1000);
@@ -318,7 +319,18 @@ struct Rig {
     server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
     server(std::string(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":)") +
            (paired ? "true" : "false") + R"(,"profile":")" + current +
-           R"(","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+           R"(","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}])" + extra + "}");
+  }
+
+  // Like bring_online, with `extra` welcome fields.
+  void bring_online_with(bool paired, const std::string& extra) {
+    app.begin();
+    app.on_network(true, "test-wifi");
+    advance(1000);
+    app.on_transport_open();
+    server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+    server(std::string(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":)") +
+           (paired ? "true" : "false") + extra + "}");
   }
 };
 
@@ -5732,6 +5744,44 @@ TEST("profiles: hello offers switching; welcome brings the roster") {
   CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Ops"));
   CHECK(r.app.status_json().find("\"profile\":\"ops\"") != std::string::npos);
   CHECK_EQ(r.fake.kv["profile"], std::string("ops"));
+}
+
+TEST("greeting: the default profile's own name from welcome.name, in the device's language") {
+  Rig r;
+  r.bring_online_with(true, R"(,"name":"Fuchur")");
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Fuchur"));
+  r.app.console("set language de");
+  CHECK_EQ(r.app.model().headline, std::string("Ich bin Fuchur"));
+  r.app.console("set language en");
+  // Approval revoked: the name goes with it, and a `paired` without one leaves "Hermes".
+  r.server(R"({"type":"unpaired"})");
+  r.server(R"({"type":"paired"})");
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  r.server(R"({"type":"unpaired"})");
+  r.server(R"({"type":"paired","name":"Fuchur"})");
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Fuchur"));
+
+  Rig unpaired;  // a name sent before approval isn't kept
+  unpaired.bring_online_with(false, R"(,"name":"Fuchur")");
+  unpaired.server(R"({"type":"paired"})");
+  CHECK_EQ(unpaired.app.model().headline, std::string("Hi, I'm Hermes"));
+
+  Rig plain;
+  plain.bring_online_with(true, R"(,"name":"")");
+  CHECK_EQ(plain.app.model().headline, std::string("Hi, I'm Hermes"));
+
+  Rig longer;  // 24 bytes at most, cut before the ü that would take bytes 24 and 25, not inside it
+  longer.bring_online_with(true, R"(,"name":"Abcdefghijklmnopqrstuvwü")");
+  CHECK_EQ(longer.app.model().headline, std::string("Hi, I'm Abcdefghijklmnopqrstuvw"));
+}
+
+TEST("greeting: with profiles offered, the default profile keeps its own name and another shows its roster name") {
+  Rig r;
+  r.bring_online_with_profiles(true, "ops", R"(,"name":"Fuchur")");
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Ops"));
+  r.server(R"({"type":"profile","profile":"default"})");
+  CHECK_EQ(r.app.agent_profile(), std::string("default"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Fuchur"));
 }
 
 TEST("profiles: settings ask Hermes for the next profile and keep what it confirms") {

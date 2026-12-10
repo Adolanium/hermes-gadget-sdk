@@ -451,6 +451,7 @@ class App {
   // The profiles offered, from a welcome or a later `profiles` message: the list, and the thumbnails
   // of profiles no longer in it dropped.
   void set_agent_roster(const json::Value& profiles);
+  void set_agent_name(const json::Value& m);
   void h_face(const json::Value& m);
   void h_face_start(const json::Value& m);
   void h_face_end(const json::Value& m);
@@ -636,6 +637,8 @@ class App {
   };
   std::vector<AgentProfile> agent_profiles_;  // offered in welcome; empty = no switching
   std::string agent_profile_ = "default";
+  // The default profile's own name (welcome.name, paired only): the greeting's "Hi, I'm Hermes" names it.
+  std::string agent_name_;
   std::optional<mascot::Face> face_;  // agent_profile_'s, from Hermes; kept through reconnects
   // Where a colour face's pixels live (colour_face_alloc): set aside once, so a face never allocates.
   std::unique_ptr<uint16_t, mascot::Face::Free> colour_;

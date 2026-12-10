@@ -746,6 +746,27 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             accepted = False
         return source.profile if accepted else None
 
+    def agent_name(self, session: DeviceSession) -> Optional[str]:
+        """The name a device greets with in place of "Hermes": the display name, else the Desktop Bots
+        title, of the default profile, or of the profile a gadget route sends the device to. A switching
+        device names its other profiles from the roster, so this stays the default profile's. None when
+        that profile has neither (an id is no name: the device keeps "Hermes")."""
+        profile = "default" if self._switches(session) else self._face_profile(session)
+        if profile is None:
+            return None
+        try:
+            from hermes_cli.profiles import read_profile_meta
+
+            meta = read_profile_meta(self._profile_home(profile))
+        except Exception as exc:  # an older Hermes or an unreadable profile: the device says "Hermes"
+            logger.debug("[%s] cannot read profile %s's name: %s", self.name, profile, exc)
+            return None
+        for key in ("display_name", "bot_title"):
+            label = str(meta.get(key) or "").strip()
+            if label:
+                return label[:24]
+        return None
+
     def language(self, session: DeviceSession) -> Optional[str]:
         # `platforms.gadget.extra.language`, else the profile's language (HERMES_LANGUAGE > display.language > en).
         if self._language != "auto":

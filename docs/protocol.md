@@ -117,12 +117,19 @@ If authentication fails, the server sends `{"type": "error", "code": "auth_faile
 
 `face` is present only when the device named a face in `hello.face` and may keep it; see [Faces](#faces).
 
+```json
+{"type": "welcome", "session": "3f2a9c1b7d4e", "paired": true, "heartbeat_s": 20, "server": "hermes", "proto": 1,
+ "name": "Fuchur"}
+```
+
+`name` is optional and goes only to a paired device: the name the device greets with in place of "Hermes" ("Hi, I'm Fuchur"). The Hermes plugin sends the display name of the default profile, else its Desktop Bots title (`ui_meta['hermes-bots'].title` in `profile.yaml`), at most 24 characters, and nothing when it has neither. For a device a gadget route sends to another profile, it is that profile's name, once that profile has approved the device. A device that switches profiles still gets the default profile's name here and greets another profile by its name in `profiles`. The device drops the name on `unpaired` and on a welcome without it; `paired` carries it again (see [Pairing](#pairing)). A renamed profile shows at the device's next connection. Older firmware ignores it.
+
 ### Pairing
 
 | Message | Direction | Meaning |
 |---|---|---|
 | `{"type": "pairing", "code": "ABCD2345", "command": "hermes pairing approve gadget ABCD2345"}` | server → device | Show this code; the owner approves it on the Hermes host |
-| `{"type": "paired"}` | server → device | Approved (no reconnect needed) |
+| `{"type": "paired"}` | server → device | Approved (no reconnect needed). `name`, when present, is the welcome's [`name`](#welcome-server--device), which an unpaired device didn't get |
 | `{"type": "unpaired"}` | server → device | Approval was revoked |
 | `{"type": "unpaired", "reason": "routed"}` | server → device | Refused, and no pairing code can let it in: a gateway route sends this device, which answers to the default profile, to another profile. The server sends it when the refusal starts, also to a device that is already unpaired, and after `welcome`, in place of a pairing code. The device drops any pairing code it showed and shows why until `paired`, `pairing`, a plain `unpaired` or the next `welcome`; for a reason it doesn't know, it shows the normal pairing screen, but `status` still reports it as `unpaired_reason` |
 
