@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- StickS3 Tap-to-Talk waits two seconds after speech before sending so a natural pause does not cut off dictation. Press Talk again to send immediately. Other boards retain their existing timeout.
+
 ## 0.7.0
 
 Hermes Gadget 0.7.0 lets the agent speak on a gadget from any chat (`gadget_speak`), and speech a busy gadget can't play is forwarded instead of dropped. The Desktop **Gadgets** page works in the redesigned Hermes Desktop, which now opens by default. A gadget's yes or no answers only the approval it was shown for, `profile_mode: virtual` is removed, ffmpeg no longer sees Hermes's environment, and pictures open only in the formats the plugin expects, which allows Pillow 13. The device speaks German, and with the CJK font Chinese and Japanese, and keyboard boards get the profile grid and a back key. Three experimental board profiles arrive: the ESP-SparkBot, FoloToy's AI Passport (the first ESP32-C3 board) and Espressif's ESP-Mosaico (the first ESP32-S31 board). Details by area follow.
@@ -59,6 +61,7 @@ Hardware ports remain experimental until a complete physical report is recorded 
 ### Contributors
 
 Thanks to [@GottZ](https://github.com/GottZ) for German, Chinese and Japanese, the profile grid on keyboard boards, the back key and the CANCEL-hold switch, HGIMG1 update images and the CardputerZero port; [Nick J Lange (@NickJLange)](https://github.com/NickJLange) for `gadget_speak` and forwarding speech a busy gadget couldn't play; [@ai-ag2026](https://github.com/ai-ag2026) for binding a gadget's answer to its approval; [@nsyring](https://github.com/nsyring) for the touch list in questions; [Antonio Lourenco (@tozes)](https://github.com/tozes) for TailTiny 3.2.0; [@anzhen9](https://github.com/anzhen9) for the ESP-SparkBot, finding the unpinned PlatformIO platform and the Hermes dispatch test fix; [@iam1maker](https://github.com/iam1maker) for the AI Passport; [@alanzoppa](https://github.com/alanzoppa) for the AMOLED-1.75 microphone supply; and [@AbeerVaishnav13](https://github.com/AbeerVaishnav13) and [@craftyshaun](https://github.com/craftyshaun) for the ESP-Mosaico and ESP32-S3-BOX-3 reports.
+- StickS3 Tap-to-Talk waits two seconds after speech before sending so a natural pause does not cut off dictation. Press Talk again to send immediately. Other boards retain their existing timeout.
 
 ## 0.6.0
 
