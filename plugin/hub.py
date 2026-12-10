@@ -69,6 +69,10 @@ class HubDelegate:
         """Bind ``session`` to ``profile`` (set ``session.profile``); return None, or why not."""
         return "unknown"
 
+    def agent_name(self, session: "DeviceSession") -> str | None:
+        """The name a paired device greets with in place of "Hermes" (``welcome.name``); None keeps "Hermes"."""
+        return None
+
     async def face(self, session: "DeviceSession") -> ProfileFace | None:
         """The face of the profile answering ``session`` (docs/protocol.md#faces), or None for the mascot.
         Return quickly: the welcome waits for its hash. Slow work belongs in ``ProfileFace.load``."""
@@ -620,6 +624,9 @@ class DeviceSession:
         if paired:
             self.hub.store.confirm(self.device_id)
         extra = {"reason": reason} if reason else {}
+        name = self.hub.delegate.agent_name(self) if paired else None
+        if name:
+            extra["name"] = name  # the welcome's, which an unpaired device didn't get
         await self.send_json(protocol.message("paired" if paired else "unpaired", **extra))
         if not paired:
             self.face_hash = None  # unpaired drops the device's face
@@ -1322,6 +1329,9 @@ class DeviceHub:
             language = self.delegate.language(session)
             if language:
                 welcome["language"] = language
+            name = self.delegate.agent_name(session) if session.paired else None
+            if name:
+                welcome["name"] = name
             if roster:
                 welcome.update(profile=session.profile, profiles=roster)
                 session.roster = list(roster)
