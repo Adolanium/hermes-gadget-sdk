@@ -574,16 +574,20 @@ def test_confirm_text_keeps_the_header_and_detail():
     assert confirm_text("/model", "") == ("/model", "")
 
 
-def _confirming_gateway(gadget, command="new"):
-    """Stand in for GatewayRunner._request_slash_confirm: register, then offer the adapter buttons."""
+def _confirming_gateway(gadget, command="new", busy=0):
+    """Stand in for GatewayRunner._request_slash_confirm: register, then offer the adapter buttons.
+    The first ``busy`` commands take Hermes's busy path instead, which runs them without asking."""
     from tools import slash_confirm
 
-    answers = []
+    answers, unasked = [], [busy]
 
     async def handler(event):
         gadget.events.append(event)
         if event.text != f"/{command}":
             return f"echo: {event.text}"
+        if unasked[0]:
+            unasked[0] -= 1
+            return "Reset without asking."
         session_key = f"agent:main:gadget:dm:{event.source.chat_id}"
         confirm_id = str(len(answers) + len(gadget.events))
 
@@ -609,6 +613,20 @@ def test_holding_cancel_confirms_its_own_new_session(gadget, make_sim):
                         timeout=5)
     assert answers == ["once"]
     assert sim.last_received("prompt") is None  # nothing to answer on the device
+
+
+def test_a_hold_that_hermes_ran_without_asking_does_not_answer_a_later_typed_new(gadget, make_sim):
+    # On a busy session Hermes runs a held CANCEL's /new at once, without "Confirm /new" (its busy
+    # path). The hold's own yes must not answer the next /new: one typed after it still asks.
+    sim = _paired_sim(gadget, make_sim)
+    answers = _confirming_gateway(gadget, busy=1)
+    sim.console("new-session")
+    assert sim.wait_for(lambda: (sim.last_received("reply") or {}).get("text") == "Reset without asking.",
+                        timeout=5)
+    sim.run_for(1.0)
+    sim.type_text("/new")
+    assert sim.wait_screen("prompt", timeout=5), sim.received
+    assert sim.last_received("prompt")["title"] == "Confirm /new" and answers == []
 
 
 def test_a_typed_new_session_is_confirmed_with_the_buttons(gadget, make_sim):
