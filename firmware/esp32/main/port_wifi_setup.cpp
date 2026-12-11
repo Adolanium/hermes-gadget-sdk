@@ -9,6 +9,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
 #include "sdkconfig.h"
@@ -161,7 +162,17 @@ void Wifi::stop_setup() {
     accepting_setup_ = false;
   }
   if (http_) { httpd_stop(http_); http_ = nullptr; }
-  esp_wifi_set_mode(WIFI_MODE_STA);
+  // Leave APSTA so the setup network stops broadcasting. Nothing calls this again once
+  // http_ is cleared, so retry a failed mode change here and say if it stays up.
+  esp_err_t mode_err = ESP_FAIL;
+  for (int attempt = 0; attempt < 3 && mode_err != ESP_OK; ++attempt) {
+    if (attempt) vTaskDelay(pdMS_TO_TICKS(100));
+    mode_err = esp_wifi_set_mode(WIFI_MODE_STA);
+  }
+  if (mode_err != ESP_OK) {
+    ESP_LOGE("hg.wifi", "Wi-Fi setup: could not leave AP+STA mode (%s); the setup network may stay up",
+             esp_err_to_name(mode_err));
+  }
   {
     std::lock_guard<std::mutex> lock(setup_mutex_);
     nonce_.clear();
