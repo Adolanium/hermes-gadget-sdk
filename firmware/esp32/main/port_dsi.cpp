@@ -395,9 +395,10 @@ bool DsiDisplay::begin(const LcdConfig& cfg, const DsiPanelConfig& dsi) {
       return false;
     }
     controller_name_ = "st7123-dsi";
+#if CONFIG_HG_BOARD_M5STACK_TAB5
   } else if (dsi_.controller == DsiController::St7121) {
-    // NULL init_cmds selects the component's own default commands, as M5Stack's
-    // Tab5 BSP does for this glass.
+    // Only the Tab5 build links the ST7121 driver. NULL init_cmds selects the
+    // component's own default commands, as M5Stack's Tab5 BSP does for this glass.
     st7121_vendor_config_t vendor = {};
     vendor.mipi_config.dsi_bus = bus_;
     vendor.mipi_config.dpi_config = &dpi;
@@ -408,6 +409,7 @@ bool DsiDisplay::begin(const LcdConfig& cfg, const DsiPanelConfig& dsi) {
       return false;
     }
     controller_name_ = "st7121-dsi";
+#endif
   } else {
     ek79007_vendor_config_t vendor = {};
     vendor.mipi_config.dsi_bus = bus_;

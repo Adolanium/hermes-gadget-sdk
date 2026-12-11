@@ -67,7 +67,7 @@ bool TouchInput::begin(const TouchConfig& touch, const ExpanderKeyConfig& key, c
     if (managed_touch_ && touch.int_gpio >= 0) gate_on_int();
   } else if (touch.enabled && touch.controller == TouchController::Gt911) {
     begin_gt911(bus);
-#if SOC_MIPI_DSI_SUPPORTED
+#if CONFIG_HG_BOARD_M5STACK_TAB5  // only the Tab5 build links the ST7123 touch driver
   } else if (touch.enabled && touch.controller == TouchController::St7123) {
     // The ST7123/ST7121 panel's own touch (M5Stack Tab5). Its reset rides the
     // expander, already released; INT is not used, the driver is polled.
