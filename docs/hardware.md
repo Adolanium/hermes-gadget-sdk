@@ -1435,6 +1435,43 @@ idf.py -B build/ws-p4-touch-lcd-7b \
 
 This is an experimental profile. Touch input/coordinates, actual microphone capture, audible speaker output, Wi-Fi loss/recovery, OTA and the full physical checklist remain unverified.
 
+## M5Stack Tab5
+
+Board options `m5stack-tab5` (ESP32-P4 rev 1.x, the chip on the units sold so far) and `m5stack-tab5-rev3` (ESP32-P4 rev 3.x; the two images do not boot on each other's chip), for the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5) with the ST7121 glass that M5Stack ships from 2026: a 5-inch 720x1280 MIPI-DSI panel, ST7123-family touch, ES8388 speaker codec plus ES7210 microphone ADC, two PI4IOE5V6416 I/O expanders, an RX8130 clock, and an ESP32-C6 for Wi-Fi 6 over 4-bit SDIO. Check the panel first: the sticker on the back names it, and the earlier ILI9881C and ST7123 glass are not supported by this profile.
+
+| Part | Chip | Connection |
+|---|---|---|
+| Display | ST7121, 720x1280 MIPI-DSI | 2 data lanes @ 965 Mbps, DPI 70 MHz, RGB565, DMA2D copy; DSI PHY from LDO channel 3 @ 2500 mV; Espressif's `esp_lcd_st7121` with its default start-up table |
+| Backlight | GPIO | GPIO 22, active high, on/off (see below) |
+| LCD reset | expander 0x43 P4 | driven low, then released to input with the pull-up; never driven high |
+| Touch | ST7123 family at 0x55 | internal I2C SDA 31, SCL 32; reset on expander 0x43 P5; polled |
+| Microphones | ES7210 (0x40), front pair MIC1 and MIC2 | I2S MCLK 30, BCLK 27, WS 29, DIN 28 |
+| Speaker | ES8388 (0x10) | I2S DOUT 26; amplifier on expander 0x43 P1 |
+| Expanders | PI4IOE5V6416 at 0x43 and 0x44 | 0x44 P0 powers the C6, so `tab5_begin()` runs before Wi-Fi |
+| Clock | RX8130 (0x32) | internal I2C |
+| Wi-Fi / BLE | ESP32-C6 | SDIO slot 1: CMD 13, CLK 12, D0-D3 11, 10, 9, 8 at 10 MHz; C6 reset GPIO 15, active high |
+| MicroSD | SDMMC slot 0, 4-bit | CLK 43, CMD 44, D0-D3 39-42; I/O from LDO channel 4 |
+| Console | ESP32-P4 USB Serial/JTAG | the USB-C port |
+
+There is no user key on the front: hold the screen to talk and swipe down to cancel. The BMI270 IMU stays off until its axes are checked on a board, since a wrong mapping would put the screen to sleep face up.
+
+Pins, expander sequences and panel timing follow M5Stack's own board support package in [M5Tab5-UserDemo](https://github.com/m5stack/M5Tab5-UserDemo/tree/fe8aa051beb9385468f7e46b909e764169df3f7a/platforms/tab5/components/m5stack_tab5). Two places depart from it, both after other Tab5 projects that found the same thing on hardware ([SquachWatch-CYD](https://github.com/skizzophrenic/SquachWatch-CYD/blob/master/docs/TAB5.md), [OrcSDR](https://github.com/hardcoreerik/OrcSDR/blob/main/docs/user-guide/tab5-esp-hosted-3-migration.md)): the C6 reset is active high, and SDIO runs at 10 MHz.
+
+The backlight is switched on and off, not dimmed. With ESP-IDF 6.1.1 on this ESP32-P4 rev v1.3, `ledc_channel_config()` stopped the boot with a store access fault in `ledc_hal_clear_left_off_fade_param` (MTVAL 0x500d34xx), writing LEDC gamma RAM. `LcdConfig::backlight_onoff` drives the pin as a plain GPIO instead, and **Brightness** above zero means on.
+
+Build with `idf.py` (no PlatformIO env). Read the chip revision with `esptool chip-id` first and pick the matching profile:
+
+```bash
+cd firmware/esp32
+idf.py -B build/m5stack-tab5 -D SDKCONFIG=build/m5stack-tab5/sdkconfig \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stack-tab5/sdkconfig.defaults" \
+    set-target esp32p4 build
+```
+
+Both profiles use `partitions-16mb.csv` (4 MB app slots). Back up the factory flash before the first install (`esptool read-flash 0 ALL`, 16 MB). Releases don't include this board, so the browser installer doesn't list it.
+
+Experimental. On one unit the display, touch, Wi-Fi through the stock C6 firmware, pairing and voice turns worked; the speaker, the microSD slot, the clock and OTA are not verified, and `m5stack-tab5-rev3` was built but not run. See the [partial physical report](hardware-validation.md#m5stack-tab5-partial-physical-report).
+
 ## ESP-Mosaico
 
 Board option `esp-mosaico`, for Espressif's [ESP-Mosaico](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide.html) with the **V1.2** CoreBoard (check the silkscreen on the mainboard): an ESP32-S31NRV16 (dual-core RISC-V, 16 MB in-package PSRAM) with 16 MB flash, a square 2.16" 480×480 AMOLED, one analog microphone and a speaker. Nothing needs wiring. V1.0 boards are not supported by this profile: they swap the display's reset and clock pins, switch the codec's supply from GPIO 56 and put the board's I2C bus on GPIO 0/1.

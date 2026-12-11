@@ -14,6 +14,9 @@
 #include "axs5106.hpp"
 #include "cst816.hpp"
 #include "esp_lcd_touch_gt911.h"
+#if SOC_MIPI_DSI_SUPPORTED
+#include "esp_lcd_touch_st7123.h"
+#endif
 #include "esp_lcd_touch_tt21100.h"
 #include "esp_lcd_touch_ft5x06.h"
 #include "esp_lcd_touch_spd2010.h"
@@ -64,6 +67,32 @@ bool TouchInput::begin(const TouchConfig& touch, const ExpanderKeyConfig& key, c
     if (managed_touch_ && touch.int_gpio >= 0) gate_on_int();
   } else if (touch.enabled && touch.controller == TouchController::Gt911) {
     begin_gt911(bus);
+#if SOC_MIPI_DSI_SUPPORTED
+  } else if (touch.enabled && touch.controller == TouchController::St7123) {
+    // The ST7123/ST7121 panel's own touch (M5Stack Tab5). Its reset rides the
+    // expander, already released; INT is not used, the driver is polled.
+    // Same fields as ESP_LCD_TOUCH_IO_I2C_ST7123_CONFIG(), whose out-of-order
+    // designated initializers don't compile as C++.
+    esp_lcd_panel_io_i2c_config_t io_cfg = {};
+    io_cfg.dev_addr = touch.addr;
+    io_cfg.control_phase_bytes = 1;
+    io_cfg.lcd_cmd_bits = 16;
+    io_cfg.flags.disable_control_phase = 1;
+    io_cfg.scl_speed_hz = 400000;
+    esp_lcd_panel_io_handle_t io = nullptr;
+    esp_lcd_touch_config_t cfg = {};
+    cfg.x_max = touch.width;
+    cfg.y_max = touch.height;
+    cfg.rst_gpio_num = GPIO_NUM_NC;
+    cfg.int_gpio_num = GPIO_NUM_NC;
+    cfg.flags.swap_xy = touch.swap_xy;
+    cfg.flags.mirror_x = touch.mirror_x;
+    cfg.flags.mirror_y = touch.mirror_y;
+    if (esp_lcd_new_panel_io_i2c(bus, &io_cfg, &io) == ESP_OK &&
+        esp_lcd_touch_new_i2c_st7123(io, &cfg, &managed_touch_) != ESP_OK) esp_lcd_panel_io_del(io);
+    if (managed_touch_) ESP_LOGI(TAG, "ST7123 touch ready at 0x%02x, %ux%u", touch.addr, touch.width, touch.height);
+    else ESP_LOGE(TAG, "ST7123 touch at 0x%02x did not start", touch.addr);
+#endif
   } else if (touch.enabled && touch.controller == TouchController::Box3) {
     begin_box_touch(bus);
   } else if (touch.enabled && touch.controller == TouchController::Spd2010) {
@@ -654,7 +683,7 @@ void TouchInput::task(void* arg) {
 }
 
 hg::json::Value TouchInput::stats() const {
-  static const char* const kControllers[] = {"cst9217", "box3", "ft5x06", "cst816", "gt911", "spd2010", "axs5106"};
+  static const char* const kControllers[] = {"cst9217", "box3", "ft5x06", "cst816", "gt911", "spd2010", "axs5106", "st7123"};
   const int64_t now = esp_timer_get_time();
   const auto ago_ms = [now](int64_t at) { return at ? static_cast<long long>((now - at) / 1000) : -1LL; };
   hg::json::Value t = hg::json::Value::object();

@@ -72,6 +72,8 @@ namespace {
 #define HG_BOARD_NAME "waveshare-esp32-p4-touch-lcd-3.4c"
 #elif CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B
 #define HG_BOARD_NAME "waveshare-esp32-p4-wifi6-touch-lcd-7b"
+#elif CONFIG_HG_BOARD_M5STACK_TAB5
+#define HG_BOARD_NAME "m5stack-tab5"
 #elif CONFIG_HG_BOARD_WS_ESP32S3_LCD_154
 #define HG_BOARD_NAME "waveshare-esp32s3-lcd-154"
 #elif CONFIG_HG_BOARD_WS_ESP32S3_TOUCH_LCD_147
@@ -1754,6 +1756,70 @@ BoardConfig make() {
   b.codec.es7210_mics = 0x03;
   b.buttons = {0, -1, -1, -1};
   b.talk_label = "BOOT";
+  b.cancel_label = "Swipe down";
+  return b;
+}
+#elif CONFIG_HG_BOARD_M5STACK_TAB5
+// M5Stack Tab5 (ESP32-P4 + ESP32-C6), 2026 revision with the ST7121 glass:
+// 720x1280 MIPI-DSI, ST7123-family touch at 0x55, ES8388 speaker + ES7210 mics,
+// two PI4IOE5V6416 expanders (port_tab5.cpp). Pins and timing follow M5Stack's
+// own BSP in M5Tab5-UserDemo (components/m5stack_tab5). Experimental: run on
+// one unit (docs/hardware-validation.md#m5stack-tab5-partial-physical-report).
+BoardConfig make() {
+  BoardConfig b{};
+  b.name = kBoardName;
+  b.tab5 = true;
+  b.lcd.enabled = true;
+  b.lcd.width = 720;
+  b.lcd.height = 1280;
+  b.lcd.mirror_x = false;
+  b.lcd.mirror_y = false;
+  b.lcd.backlight = 22;  // active high
+  b.lcd.backlight_onoff = true;  // LEDC faults on this P4 v1.3 with ESP-IDF 6.1
+  b.lcd.rst = -1;        // expander 0x43 P4, released by tab5_begin()
+  b.lcd.bus.type = LcdBus::Type::Dsi;
+  b.lcd.dsi.controller = DsiController::St7121;
+  b.lcd.dsi.lanes = 2;
+  b.lcd.dsi.lane_bit_rate_mbps = 965;
+  b.lcd.dsi.dpi_clock_mhz = 70;
+  b.lcd.dsi.ldo_channel = 3;
+  b.lcd.dsi.ldo_voltage_mv = 2500;
+  b.lcd.dsi.use_dma2d = true;
+  b.lcd.dsi.phy_clk_auto = true;
+  b.lcd.dsi.hsync_pulse_width = 2;
+  b.lcd.dsi.hsync_back_porch = 40;
+  b.lcd.dsi.hsync_front_porch = 40;
+  b.lcd.dsi.vsync_pulse_width = 20;
+  b.lcd.dsi.vsync_back_porch = 24;
+  b.lcd.dsi.vsync_front_porch = 200;
+  // Internal I2C0: expanders, touch, codecs, BMI270, RX8130.
+  b.i2c = {31, 32, 400000};
+  b.touch.enabled = true;
+  b.touch.controller = TouchController::St7123;
+  b.touch.addr = 0x55;
+  b.touch.width = 720;
+  b.touch.height = 1280;
+  b.touch.ppi = 294;  // 5.0" 720x1280
+  b.codec.enabled = true;
+  b.codec.mclk = 30;
+  b.codec.bclk = 27;
+  b.codec.ws = 29;
+  b.codec.dout = 26;  // to the ES8388
+  b.codec.din = 28;   // from the ES7210
+  b.codec.pa = -1;    // expander 0x43 P1, switched through CodecSpeaker::board_pa
+  b.codec.speaker = SpeakerCodec::Es8388;
+  b.codec.mic = MicCodec::Es7210;
+  b.codec.dac_mclk = true;
+  b.codec.rmnm_mics = false;
+  b.codec.es7210_mics = 0x03;  // MIC1 | MIC2, the front pair
+  // The BMI270 at 0x68 stays off until its axes are checked on a board: a wrong
+  // mapping would put the screen to sleep face up.
+  b.rtc = {true, 0x32, RtcChip::Rx8130};
+  // microSD on SDMMC slot 0 (LDO channel 4 powers its I/O).
+  b.sd = {true, 43, 44, 39, 40, 41, 42};
+  // No user GPIO key on the front: hold the screen to talk, swipe down to cancel.
+  b.buttons = {-1, -1, -1, -1};
+  b.talk_label = "Hold screen";
   b.cancel_label = "Swipe down";
   return b;
 }

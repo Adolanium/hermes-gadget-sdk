@@ -444,6 +444,14 @@ extern "C" void app_main(void) {
   const bool latch_power = board.latch_power.enabled && g_latch_power.begin(board.latch_power);
   if (early_levels && board.expander_levels.power_hold) g_latch_power.board_power_off = [] { return hgp::expander_power_off(); };
 #endif
+#if SOC_MIPI_DSI_SUPPORTED
+  // The Tab5's C6 is unpowered until its expander switches it on: before Wi-Fi.
+  const bool tab5_ready = !board.tab5 || hgp::tab5_begin(hgp::i2c::bus(board.i2c));
+  if (!tab5_ready) ESP_LOGE(TAG, "Tab5 I/O expanders did not start: no Wi-Fi, display or speaker");
+#else
+  constexpr bool tab5_ready = true;
+  (void)tab5_ready;
+#endif
   const char* version = esp_app_get_description()->version;
   ESP_LOGI(TAG, "Hermes Gadget %s on %s", version, board.name);
 #if CONFIG_SPIRAM
@@ -512,7 +520,7 @@ extern "C" void app_main(void) {
 #endif
   // GPIO45/46 belong to VDD_IO_5 on the P4; acquire LDO4 before creating I2C0.
   i2c_master_bus_handle_t i2c_bus = io_rail_ready ? hgp::i2c::bus(board.i2c) : nullptr;
-  const bool peripherals_ready = io_rail_ready && (!board.cores3 || g_cores3.begin(i2c_bus)) &&
+  const bool peripherals_ready = io_rail_ready && tab5_ready && (!board.cores3 || g_cores3.begin(i2c_bus)) &&
       (!board.sticks3 || g_sticks3.begin(i2c_bus)) &&
       (!board.stopwatch || g_stopwatch.begin(i2c_bus)) &&
       (!board.expander_reset.mask || hgp::tca9554_reset(i2c_bus, board.expander_reset)) &&
@@ -578,6 +586,9 @@ extern "C" void app_main(void) {
   if (!audio_power) ESP_LOGE(TAG, "audio supply unavailable");
   if (board.sticks3) g_codec_speaker.board_pa = [](bool on) { g_sticks3.set_amplifier(on); };
   if (board.stopwatch) g_codec_speaker.board_pa = [](bool on) { g_stopwatch.set_amplifier(on); };
+#if SOC_MIPI_DSI_SUPPORTED
+  if (board.tab5) g_codec_speaker.board_pa = [](bool on) { hgp::tab5_set_amplifier(on); };
+#endif
   if (board.codec.enabled && audio_power && g_codec.begin(board.codec, i2c_bus)) {
     if (g_codec_mic.begin(g_codec.in(), board.codec.rmnm_mics, g_codec.mic_link())) hal.mic = &g_codec_mic;
     g_codec_speaker.es8311_fade_ramp = board.codec.dac_fade_ramp && board.codec.speaker == hgp::SpeakerCodec::Es8311;

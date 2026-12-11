@@ -476,6 +476,10 @@ void tca9554_backlight(uint8_t percent);
 // False when no latch was configured or the write failed.
 bool expander_power_off();
 
+// M5Stack Tab5 PI4IOE5V6416 pair (port_tab5.cpp). P4-only; call before Wi-Fi.
+bool tab5_begin(i2c_master_bus_handle_t bus);
+void tab5_set_amplifier(bool on);
+
 namespace i2c {
 // The board's shared I2C master bus (created on first use).
 i2c_master_bus_handle_t bus(const I2cBusConfig& cfg);

@@ -31,6 +31,7 @@
 #include "esp_lcd_ek79007.h"
 #include "esp_lcd_jd9365.h"
 #include "esp_lcd_st7123.h"
+#include "esp_lcd_st7121.h"
 #include "esp_idf_version.h"
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_panel_ops.h"
@@ -394,6 +395,19 @@ bool DsiDisplay::begin(const LcdConfig& cfg, const DsiPanelConfig& dsi) {
       return false;
     }
     controller_name_ = "st7123-dsi";
+  } else if (dsi_.controller == DsiController::St7121) {
+    // NULL init_cmds selects the component's own default commands, as M5Stack's
+    // Tab5 BSP does for this glass.
+    st7121_vendor_config_t vendor = {};
+    vendor.mipi_config.dsi_bus = bus_;
+    vendor.mipi_config.dpi_config = &dpi;
+    panel_cfg.vendor_config = &vendor;
+    err = esp_lcd_new_panel_st7121(io_, &panel_cfg, &panel_);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "ST7121 panel creation failed: %s", esp_err_to_name(err));
+      return false;
+    }
+    controller_name_ = "st7121-dsi";
   } else {
     ek79007_vendor_config_t vendor = {};
     vendor.mipi_config.dsi_bus = bus_;
@@ -467,7 +481,13 @@ bool DsiDisplay::begin(const LcdConfig& cfg, const DsiPanelConfig& dsi) {
   }
 
   // 7. Backlight. Start dark; the core raises it.
-  if (cfg.backlight >= 0) {
+  if (cfg.backlight >= 0 && cfg.backlight_onoff) {
+    gpio_config_t bl = {};
+    bl.pin_bit_mask = 1ULL << cfg.backlight;
+    bl.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&bl);
+    gpio_set_level(static_cast<gpio_num_t>(cfg.backlight), cfg.backlight_invert ? 1 : 0);
+  } else if (cfg.backlight >= 0) {
     ledc_timer_config_t timer = {};
     timer.speed_mode = LEDC_LOW_SPEED_MODE;
     timer.duty_resolution = LEDC_TIMER_10_BIT;
@@ -551,6 +571,11 @@ void DsiDisplay::flush(uint16_t y0, uint16_t y1) {
 
 void DsiDisplay::set_backlight(uint8_t percent) {
   if (cfg_.backlight < 0) return;
+  if (cfg_.backlight_onoff) {
+    const bool on = percent > 0;
+    gpio_set_level(static_cast<gpio_num_t>(cfg_.backlight), on != cfg_.backlight_invert ? 1 : 0);
+    return;
+  }
   const uint32_t duty = (1023u * std::min<uint8_t>(percent, 100)) / 100u;
   ledc_set_duty(LEDC_LOW_SPEED_MODE, static_cast<ledc_channel_t>(kBacklightChannelNum), duty);
   ledc_update_duty(LEDC_LOW_SPEED_MODE, static_cast<ledc_channel_t>(kBacklightChannelNum));
