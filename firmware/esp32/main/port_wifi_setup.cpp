@@ -3,6 +3,7 @@
 #include <cstring>
 #include <cstdio>
 
+#include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_random.h"
@@ -91,7 +92,13 @@ std::string Wifi::start_setup() {
     if (sta && esp_netif_get_ip_info(sta, &station) == ESP_OK && station.ip.addr &&
         (station.ip.addr & station.netmask.addr) == (inet_addr("192.168.4.1") & station.netmask.addr)) return {};
     uint8_t mac[6];
-    if (esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP) != ESP_OK) return {};
+    // The ESP32-P4 has no radio and no SoftAP MAC of its own: esp_read_mac fails there
+    // ("mac type is incorrect"). Ask the Wi-Fi coprocessor, then fall back to the base MAC.
+    if (esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP) != ESP_OK && esp_wifi_get_mac(WIFI_IF_AP, mac) != ESP_OK &&
+        esp_wifi_get_mac(WIFI_IF_STA, mac) != ESP_OK && esp_efuse_mac_get_default(mac) != ESP_OK) {
+      ESP_LOGE("hg.wifi", "Wi-Fi setup: no MAC address to name the setup network");
+      return {};
+    }
     char name[24];
     std::snprintf(name, sizeof(name), "Hermes-%02X%02X", mac[4], mac[5]);
     {
@@ -111,6 +118,7 @@ std::string Wifi::start_setup() {
     wifi.ap.channel = 1;
     wifi.ap.pmf_cfg.capable = true;
     if (esp_wifi_set_mode(WIFI_MODE_APSTA) != ESP_OK || esp_wifi_set_config(WIFI_IF_AP, &wifi) != ESP_OK) {
+      ESP_LOGE("hg.wifi", "Wi-Fi setup: the access point could not be configured");
       stop_setup(); return {};
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
