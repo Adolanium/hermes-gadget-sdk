@@ -1513,7 +1513,7 @@ idf.py -B build/ws-p4-86-panel -D SDKCONFIG=build/ws-p4-86-panel/sdkconfig \
     set-target esp32p4 build
 ```
 
-It uses `partitions-16mb.csv` and leaves the rest of the 32 MB flash unused. Back up the factory flash first (`esptool read-flash 0 ALL`, 32 MB, about eight minutes at 921600 baud). Releases don't include this board, so the browser installer doesn't list it.
+It uses `partitions-16mb.csv` and leaves the rest of the 32 MB flash unused. Back up the factory flash first (`esptool read-flash 0 ALL p4-86-factory.bin`, 32 MB, about eight minutes at 921600 baud). Releases don't include this board, so the browser installer doesn't list it.
 
 Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware and pairing work; the relay base, Ethernet, RS485, the microSD slot and OTA are not supported or not verified. See the [partial physical report](hardware-validation.md#waveshare-esp32-p4-86-panel-partial-physical-report).
 
