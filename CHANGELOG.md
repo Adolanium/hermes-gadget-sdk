@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- ESP32-P4 boards start the phone setup network. The P4 has no radio, so `esp_read_mac(ESP_MAC_WIFI_SOFTAP)` fails there and Wi-Fi setup returned before the access point came up; the only trace was ESP-IDF's `mac type is incorrect` line. The setup network's name now takes the MAC from the C6 companion (`esp_wifi_get_mac`, AP then station) and falls back to the chip's base MAC; a failure to configure the access point is logged. Closing setup now retries the switch back to station mode and logs if it fails, so the setup network does not stay up silently. On an M5Stack Tab5 (ESP32-P4 rev v1.3, ESP-IDF 6.1.1) the setup network `Hermes-XXXX` came up at 192.168.4.1 afterwards; a Waveshare ESP32-P4-86-Panel started it too.
 - Experimental PlatformIO tailnet builds (`CONFIG_HG_TAILNET=y` in `sdkconfig`) pass `--min-free 5` to `tools/check_size.py`, unblocking `pio run` and `-t upload` on boards like the AMOLED-1.75C (~7% slot free) while shipped non-tailnet builds keep the 10% floor. (#329) [Tailnet](docs/hardware-validation.md#tailnet)
 - A `/new` typed within 15 s of holding CANCEL is no longer answered by the hold's automatic yes. The hold arms that yes for Hermes's "Confirm /new", but on a busy session Hermes runs the hold's `/new` without asking, so the yes stayed armed and answered a typed `/new` instead: the conversation was reset with no question on the screen. A message typed after the hold now ends that window.
 
