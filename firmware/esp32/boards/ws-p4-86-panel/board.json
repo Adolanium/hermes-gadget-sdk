@@ -1,0 +1,6 @@
+{
+  "title": "Waveshare ESP32-P4-86-Panel",
+  "summary": "4-inch 720x720 MIPI-DSI ST7703 wall panel, GT911 touch, ES8311+ES7210 audio, Wi-Fi 6 via C6. Experimental. Source build only.",
+  "docs": "docs/hardware.md#waveshare-esp32-p4-86-panel",
+  "ready_made": false
+}

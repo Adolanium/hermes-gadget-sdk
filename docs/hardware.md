@@ -1483,6 +1483,40 @@ Experimental. On one unit the display, touch, the microphones, the speaker, Wi-F
 4. **Touch:** holding the screen records and releasing sends; a swipe down cancels.
 5. **Microphones and speaker:** a voice turn is transcribed correctly and the reply is heard (`set volume 80`).
 
+## Waveshare ESP32-P4-86-Panel
+
+Board option `ws-p4-86-panel`, for Waveshare's [ESP32-P4-86-Panel](https://www.waveshare.com/wiki/ESP32-P4-86-Panel-ETH-2RO) (sold as ESP32-P4-86-Panel-ETH-2RO with the relay, RS485 and Ethernet base, and as a "Smart 86 Box" without it): a 4-inch 720x720 IPS panel for a European wall box on a MIPI-DSI bus (ST7703), GT911 touch, ES8311 speaker codec plus ES7210 microphone ADC, an ESP32-C6 for Wi-Fi 6 over 4-bit SDIO, and 32 MB flash. The core board is wired like the [3.4C](#waveshare-esp32-p4-wifi6-touch-lcd-34c); the glass is the one on Waveshare's ESP32-P4-WIFI6-Touch-LCD-4B.
+
+| Part | Chip | Connection |
+|---|---|---|
+| Display | ST7703, 720x720 MIPI-DSI | 2 data lanes @ 480 Mbps, DPI 38 MHz (ESP-IDF rounds it to 40 MHz), RGB565, DMA2D copy; DSI PHY from LDO channel 3 @ 2500 mV |
+| Backlight | GPIO | GPIO 26, active low, on/off |
+| LCD reset | | GPIO 27 |
+| Touch | GT911 (0x5D) | I2C SDA 7, SCL 8; reset and interrupt not used |
+| Microphones | ES7210 ADC (0x40) | I2S MCLK 13, BCLK 12, WS 10, DIN 11 |
+| Speaker | ES8311 codec (0x18) + amplifier | I2S DOUT 9; amplifier enable GPIO 53; 8 Ω 2 W speaker on the MX1.25 connector |
+| Wi-Fi / BLE | ESP32-C6 | SDIO CLK 18, CMD 19, D0-D3 14-17; C6 reset GPIO 54, active high |
+| Console | CH343 USB-UART | UART0 (TX 37, RX 38) on the "USB TO UART" Type-C port |
+
+The console is on UART0, not the P4's USB Serial/JTAG: the Type-C port for flashing goes through a CH343 USB-UART. Opening that port can reset the board; wait for `console ready` before typing.
+
+Two settings matter for the panel. The ST7703's start-up table has to be sent in command mode, before the DPI video stream starts, as Waveshare's own 4B board support package does (`init_in_command_mode`); sent in video mode, the default of Espressif's driver, the backlight comes on and the panel stays black. And the table is the 720x720 one from Waveshare's `esp_lcd_st7703`, kept in `port_dsi.cpp`: the default table in Espressif's `esp_lcd_st7703` is for a 720x1280 glass and differs in nine commands, including the resolution. The backlight is switched on and off rather than dimmed, for the LEDC fault described under the [Tab5](#m5stack-tab5).
+
+The side button is BOOT (GPIO 35). The profile reads no buttons: hold the screen to talk and swipe down to cancel.
+
+Build with `idf.py` (no PlatformIO env):
+
+```bash
+cd firmware/esp32
+idf.py -B build/ws-p4-86-panel -D SDKCONFIG=build/ws-p4-86-panel/sdkconfig \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ws-p4-86-panel/sdkconfig.defaults" \
+    set-target esp32p4 build
+```
+
+It uses `partitions-16mb.csv` and leaves the rest of the 32 MB flash unused. Back up the factory flash first (`esptool read-flash 0 ALL`, 32 MB, about eight minutes at 921600 baud). Releases don't include this board, so the browser installer doesn't list it.
+
+Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware and pairing work; the relay base, Ethernet, RS485, the microSD slot and OTA are not supported or not verified. See the [partial physical report](hardware-validation.md#waveshare-esp32-p4-86-panel-partial-physical-report).
+
 ## ESP-Mosaico
 
 Board option `esp-mosaico`, for Espressif's [ESP-Mosaico](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide.html) with the **V1.2** CoreBoard (check the silkscreen on the mainboard): an ESP32-S31NRV16 (dual-core RISC-V, 16 MB in-package PSRAM) with 16 MB flash, a square 2.16" 480×480 AMOLED, one analog microphone and a speaker. Nothing needs wiring. V1.0 boards are not supported by this profile: they swap the display's reset and clock pins, switch the codec's supply from GPIO 56 and put the board's I2C bus on GPIO 0/1.

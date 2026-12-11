@@ -158,6 +158,9 @@ menu "Hermes Gadget"
         config HG_BOARD_WS_P4_TOUCH_LCD_7B
             bool "Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (1024x600 DSI, GT911 touch, ES8311+ES7210 audio, C6 Wi-Fi)"
             depends on IDF_TARGET_ESP32P4
+        config HG_BOARD_WS_P4_86_PANEL
+            bool "Waveshare ESP32-P4-86-Panel (720x720 ST7703 DSI, GT911, ES8311+ES7210 audio, C6 Wi-Fi, experimental)"
+            depends on IDF_TARGET_ESP32P4
         config HG_BOARD_M5STACK_TAB5
             bool "M5Stack Tab5 (720x1280 ST7121 DSI, ST7123 touch, ES8388+ES7210 audio, C6 Wi-Fi, experimental)"
             depends on IDF_TARGET_ESP32P4

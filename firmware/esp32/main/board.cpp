@@ -72,6 +72,8 @@ namespace {
 #define HG_BOARD_NAME "waveshare-esp32-p4-touch-lcd-3.4c"
 #elif CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B
 #define HG_BOARD_NAME "waveshare-esp32-p4-wifi6-touch-lcd-7b"
+#elif CONFIG_HG_BOARD_WS_P4_86_PANEL
+#define HG_BOARD_NAME "waveshare-esp32-p4-86-panel"
 #elif CONFIG_HG_BOARD_M5STACK_TAB5
 // The rev 1.x and rev 3.x images do not boot on each other's chip: keep their names apart so
 // the host never offers one profile's image to the other.
@@ -1762,6 +1764,73 @@ BoardConfig make() {
   b.codec.es7210_mics = 0x03;
   b.buttons = {0, -1, -1, -1};
   b.talk_label = "BOOT";
+  b.cancel_label = "Swipe down";
+  return b;
+}
+#elif CONFIG_HG_BOARD_WS_P4_86_PANEL
+// Waveshare ESP32-P4-86-Panel (wall-box "Smart 86 Box"): 4-inch 720x720
+// MIPI-DSI ST7703 panel, GT911 touch, ES8311 speaker + ES7210 mics, C6 Wi-Fi.
+// Same P4 core-board wiring as the 3.4C (I2C 7/8, I2S 9-13, PA 53, SDIO 14-19,
+// C6 reset 54, LCD reset 27, backlight 26 active low). Panel timing and start-up
+// order follow Waveshare's ESP32-P4-WIFI6-Touch-LCD-4B BSP (same glass). Experimental.
+BoardConfig make() {
+  BoardConfig b{};
+  b.name = kBoardName;
+  b.lcd.enabled = true;
+  b.lcd.width = 720;
+  b.lcd.height = 720;
+  // LcdConfig defaults to swap_xy/mirror_x/invert = true (SPI panels); this
+  // DSI glass needs none of them (mirror_x left the picture reversed).
+  b.lcd.swap_xy = false;
+  b.lcd.mirror_x = false;
+  b.lcd.mirror_y = false;
+  b.lcd.invert = false;
+  b.lcd.backlight = 26;
+  b.lcd.backlight_invert = true;
+  b.lcd.backlight_onoff = true;  // LEDC faults on P4 v1.3 with ESP-IDF 6.1
+  b.lcd.rst = 27;
+  b.lcd.bus.type = LcdBus::Type::Dsi;
+  b.lcd.dsi.controller = DsiController::St7703;
+  b.lcd.dsi.lanes = 2;
+  b.lcd.dsi.lane_bit_rate_mbps = 480;
+  b.lcd.dsi.dpi_clock_mhz = 38;
+  b.lcd.dsi.ldo_channel = 3;
+  b.lcd.dsi.ldo_voltage_mv = 2500;
+  // DMA2D copy and the automatic PHY clock source (phy_clk_src 0), as Waveshare's
+  // 4B BSP and the Tab5 use on ESP-IDF 6.
+  b.lcd.dsi.use_dma2d = true;
+  b.lcd.dsi.phy_clk_auto = true;
+  b.lcd.dsi.hsync_pulse_width = 20;
+  b.lcd.dsi.hsync_back_porch = 50;
+  b.lcd.dsi.hsync_front_porch = 50;
+  b.lcd.dsi.vsync_pulse_width = 4;
+  b.lcd.dsi.vsync_back_porch = 20;
+  b.lcd.dsi.vsync_front_porch = 20;
+  b.i2c = {7, 8, 400000};
+  b.touch.enabled = true;
+  b.touch.controller = TouchController::Gt911;
+  b.touch.width = 720;
+  b.touch.height = 720;
+  b.touch.ppi = 254;  // 720x720 on a 4-inch diagonal
+  b.touch.rst = -1;
+  b.touch.int_gpio = -1;
+  b.codec.enabled = true;
+  b.codec.mclk = 13;
+  b.codec.bclk = 12;
+  b.codec.ws = 10;
+  b.codec.dout = 9;
+  b.codec.din = 11;
+  b.codec.pa = 53;
+  b.codec.speaker_pa = true;
+  b.codec.dac_fade_ramp = true;
+  b.codec.mic = MicCodec::Es7210;
+  b.codec.speaker = SpeakerCodec::Es8311;
+  b.codec.dac_mclk = true;
+  b.codec.rmnm_mics = false;
+  b.codec.es7210_mics = 0x03;
+  // No user key on the front: hold the screen to talk, swipe down to cancel.
+  b.buttons = {-1, -1, -1, -1};
+  b.talk_label = "Hold screen";
   b.cancel_label = "Swipe down";
   return b;
 }

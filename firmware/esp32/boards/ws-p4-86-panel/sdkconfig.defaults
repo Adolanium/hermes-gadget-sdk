@@ -1,0 +1,78 @@
+# Waveshare ESP32-P4-86-Panel (720x720 ST7703, 32 MB flash). Same P4 core wiring as the 3.4C.
+# Stacked over firmware/esp32/sdkconfig.defaults.
+#
+# ESP32-P4 has no on-chip Wi-Fi: connectivity runs on the ESP32-C6 companion
+# over 4-bit SDIO via esp_hosted + esp_wifi_remote.
+CONFIG_IDF_TARGET="esp32p4"
+# The USB-C port goes through a CH343 USB-UART to UART0 (TX37/RX38), so the
+# console and logs run on UART0, not the P4 USB Serial/JTAG.
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+# CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG is not set
+# This unit is an ESP32-P4 rev v1.3; restrict the image to pre-v3 silicon so the
+# bootloader/esptool revision check passes (matches the vendor's P4 defaults).
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+CONFIG_ESP32P4_REV_MAX_FULL=199
+
+# 32 MB flash (esptool flash-id: c8 4019); the 16 MB table leaves the rest unused.
+# CONFIG_ESPTOOLPY_FLASHSIZE_4MB is not set
+# CONFIG_ESPTOOLPY_FLASHSIZE_16MB is not set
+CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-16mb.csv"
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASH_SAMPLE_MODE_STR=y
+
+# 32 MB PSRAM (HEX mode, 200 MHz on rev 1.x).
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_HEX=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+# CONFIG_SPIRAM_XIP_FROM_PSRAM is not set
+
+# Wi-Fi via ESP32-C6 over SDIO. Waveshare schematic: P4 D0..D3 are GPIO14..17;
+# C6 D0..D3 are GPIO20..23. C6_CHIP_PU is driven by P4 GPIO54.
+CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
+CONFIG_ESP_WIFI_REMOTE_LIBRARY_HOSTED=y
+CONFIG_ESP_HOSTED_ENABLED=y
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_NONE=y
+CONFIG_ESP_HOSTED_PRIV_SDIO_OPTION=y
+CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE=y
+# CONFIG_ESP_HOSTED_SPI_HOST_INTERFACE is not set
+CONFIG_ESP_HOSTED_SDIO_4_BIT_BUS=y
+# CONFIG_ESP_HOSTED_SDIO_1_BIT_BUS is not set
+CONFIG_ESP_HOSTED_SDIO_BUS_WIDTH=4
+CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=40000
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CMD_SLOT_1=19
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CLK_SLOT_1=18
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D0_SLOT_1=14
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D1_4BIT_BUS_SLOT_1=15
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D2_4BIT_BUS_SLOT_1=16
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D3_4BIT_BUS_SLOT_1=17
+CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=54
+CONFIG_ESP_HOSTED_IDF_SLAVE_TARGET="esp32c6"
+CONFIG_ESP_HOSTED_SDIO_RESET_ACTIVE_HIGH=y
+
+CONFIG_HG_BOARD_WS_P4_86_PANEL=y
+
+# This board can exhaust early internal DRAM when REGDMA sleep-clock retention
+# links are allocated alongside esp-hosted and PSRAM setup; it never light-sleeps.
+CONFIG_PM_SLEEP_CLK_ICG_ENABLE=n
+
+# TCP windows for links with a long round trip (a phone hotspot): 5,760 B capped
+# a connection near 33 KB/s at 175 ms, below 24 kHz audio's 48 KB/s.
+# Wi-Fi and lwIP buffers in PSRAM first, internal RAM when the module has none.
+# docs/porting.md#network-buffers
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# esp-hosted 2.12 pre-allocates its SDIO + common TX mempools at
+# esp_hosted_init (a constructor, before the main task exists):
+# (20+11) x 1536 B + (20+5) x 1600 B ~= 88 KB from the ~97 KB low
+# RETENT_RAM heap, leaving too little for the 8.7 KB main-task stack
+# (panics in esp_startup_start_app). esp-hosted 2.7 allocated lazily.
+# Allocate transport buffers on demand instead.
+# CONFIG_ESP_HOSTED_USE_MEMPOOL is not set

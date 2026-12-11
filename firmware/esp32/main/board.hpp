@@ -56,7 +56,7 @@ struct RgbPanelConfig {
 // MIPI-DSI panel controller. Only meaningful when bus.type == Type::Dsi.
 // St7123 uses Espressif esp_lcd_st7123 1.0.2 and that component's default init.
 // St7121 uses esp_lcd_st7121 1.0.1 and its default init (M5Stack Tab5, 2026 glass).
-enum class DsiController { Ek79007, Jd9365, St7123, St7121 };
+enum class DsiController { Ek79007, Jd9365, St7123, St7121, St7703 };
 
 // A MIPI-DSI panel: a serial bus on dedicated SoC pins (no GPIO numbers), a
 // PHY that needs its own internal LDO rail, and a DPI clock. The CrowPanel and
