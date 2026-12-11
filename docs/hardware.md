@@ -1468,7 +1468,7 @@ idf.py -B build/m5stack-tab5 -D SDKCONFIG=build/m5stack-tab5/sdkconfig \
     set-target esp32p4 build
 ```
 
-Both profiles use `partitions-16mb.csv` (4 MB app slots). Back up the factory flash before the first install (`esptool read-flash 0 ALL`, 16 MB). Releases don't include this board, so the browser installer doesn't list it.
+Both profiles use `partitions-16mb.csv` (4 MB app slots). Back up the factory flash before the first install (`esptool read-flash 0 ALL tab5-factory.bin`, 16 MB). The rev 3 image reports the board name `m5stack-tab5-rev3`, so an update for one chip revision is never offered to the other. Releases don't include this board, so the browser installer doesn't list it.
 
 Experimental. On one unit the display, touch, Wi-Fi through the stock C6 firmware, pairing and voice turns worked; the speaker, the microSD slot, the clock and OTA are not verified, and `m5stack-tab5-rev3` was built but not run. See the [partial physical report](hardware-validation.md#m5stack-tab5-partial-physical-report).
 

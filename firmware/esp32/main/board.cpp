@@ -73,7 +73,13 @@ namespace {
 #elif CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B
 #define HG_BOARD_NAME "waveshare-esp32-p4-wifi6-touch-lcd-7b"
 #elif CONFIG_HG_BOARD_M5STACK_TAB5
+// The rev 1.x and rev 3.x images do not boot on each other's chip: keep their names apart so
+// the host never offers one profile's image to the other.
+#if CONFIG_ESP32P4_SELECTS_REV_LESS_V3
 #define HG_BOARD_NAME "m5stack-tab5"
+#else
+#define HG_BOARD_NAME "m5stack-tab5-rev3"
+#endif
 #elif CONFIG_HG_BOARD_WS_ESP32S3_LCD_154
 #define HG_BOARD_NAME "waveshare-esp32s3-lcd-154"
 #elif CONFIG_HG_BOARD_WS_ESP32S3_TOUCH_LCD_147
