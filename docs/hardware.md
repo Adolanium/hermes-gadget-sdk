@@ -1466,11 +1466,22 @@ cd firmware/esp32
 idf.py -B build/m5stack-tab5 -D SDKCONFIG=build/m5stack-tab5/sdkconfig \
     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stack-tab5/sdkconfig.defaults" \
     set-target esp32p4 build
+idf.py -B build/m5stack-tab5 -p <port> flash monitor
 ```
+
+For a rev 3.x chip, use `m5stack-tab5-rev3` in all three places (`build/m5stack-tab5-rev3`, its `sdkconfig` and `boards/m5stack-tab5-rev3/sdkconfig.defaults`). The console is the USB-C port (USB Serial/JTAG); opening it resets the P4.
 
 Both profiles use `partitions-16mb.csv` (4 MB app slots). Back up the factory flash before the first install (`esptool read-flash 0 ALL tab5-factory.bin`, 16 MB). The rev 3 image reports the board name `m5stack-tab5-rev3`, so an update for one chip revision is never offered to the other. Releases don't include this board, so the browser installer doesn't list it.
 
 Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware, pairing and voice turns worked; the microSD slot, the clock and OTA are not verified, and `m5stack-tab5-rev3` was built but not run. See the [partial physical report](hardware-validation.md#m5stack-tab5-partial-physical-report).
+
+### First flash: what to check
+
+1. **Boot log:** `I/O expanders ready (C6 powered, LCD reset released)`, `st7121-dsi 720x1280 DSI ready`, `ST7123 touch ready at 0x55` and `codecs: speaker ready, microphones ready (es7210)`. A line `Tab5 I/O expanders did not start` means the C6, the display and the speaker have no power; Wi-Fi then stays off (`Wi-Fi off: the radio has no power`) and the console still starts.
+2. **Wi-Fi:** the C6 answers over SDIO and the device joins a network (`wifi add` and `wifi join` on the console, or the setup network). If esp_hosted reports an incompatible C6 firmware, the C6 needs updating first.
+3. **Display:** upright, readable, colours right; **Brightness** above zero turns the backlight on.
+4. **Touch:** holding the screen records and releasing sends; a swipe down cancels.
+5. **Microphones and speaker:** a voice turn is transcribed correctly and the reply is heard (`set volume 80`).
 
 ## ESP-Mosaico
 

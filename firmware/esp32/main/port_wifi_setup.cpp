@@ -87,6 +87,7 @@ void Wifi::setup_status(std::string status) {
 }
 
 std::string Wifi::start_setup() {
+  if (!radio_) return {};
   if (!http_) {
     esp_netif_ip_info_t station{};
     auto* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
@@ -157,6 +158,7 @@ hg::WifiSetupAp Wifi::setup_ap() {
 }
 
 void Wifi::stop_setup() {
+  if (!radio_) return;
   {
     std::lock_guard<std::mutex> lock(setup_mutex_);
     accepting_setup_ = false;
