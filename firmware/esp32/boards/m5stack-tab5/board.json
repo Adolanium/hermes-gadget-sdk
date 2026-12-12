@@ -1,0 +1,6 @@
+{
+  "title": "M5Stack Tab5 (ST7121)",
+  "summary": "720x1280 MIPI-DSI ST7121 panel, ST7123 touch, ES8388+ES7210 audio, Wi-Fi 6 via C6. Experimental. Source build only.",
+  "docs": "docs/hardware.md#m5stack-tab5",
+  "ready_made": false
+}

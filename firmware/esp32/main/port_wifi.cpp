@@ -21,11 +21,15 @@ uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 esp_netif_t* station() { return esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"); }
 }
 
-void Wifi::begin(NvsStorage& storage) {
+void Wifi::begin(NvsStorage& storage, bool radio_powered) {
   storage_ = &storage;
   fast_.load(storage.get(hg::WifiFastJoin::kStorageKey));
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
+  if (!radio_powered) {
+    ESP_LOGE("hg.wifi", "Wi-Fi off: the radio has no power");
+    return;
+  }
   esp_netif_create_default_wifi_sta();
   esp_netif_create_default_wifi_ap();
   wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
@@ -39,6 +43,7 @@ void Wifi::begin(NvsStorage& storage) {
   if (esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "hg-wifi-join", &attempt_lock_) != ESP_OK) attempt_lock_ = nullptr;
 #endif
   ESP_ERROR_CHECK(esp_wifi_start());
+  radio_ = true;
 }
 
 void Wifi::hold_while_attempting() {
@@ -56,6 +61,7 @@ void Wifi::hold_while_attempting() {
 }
 
 void Wifi::retry_now() {
+  if (!radio_) return;
   retry_.retry_now(now_ms());
 }
 
@@ -153,6 +159,7 @@ void Wifi::join(const std::string& ssid, const std::string& password) {
 }
 
 void Wifi::reconfigure() {
+  if (!radio_) return;
   joining_ = false;
   candidate_ = {};
   networks_ = hg::WifiNetworks::load(*storage_);
@@ -167,6 +174,7 @@ void Wifi::reconfigure() {
 }
 
 void Wifi::networks_changed() {
+  if (!radio_) return;
   networks_ = hg::WifiNetworks::load(*storage_);
   if (networks_.dirty()) networks_.save(*storage_);
   forget_unsaved_ap();
@@ -231,6 +239,7 @@ void Wifi::connected(hg::App& app) {
 }
 
 void Wifi::provision(const hg::WifiCredentials& credentials) {
+  if (!radio_) return;
   if (!http_ || joining_) return;
   candidate_ = credentials;
   wifi_ap_record_t ap = {};
@@ -242,6 +251,7 @@ void Wifi::provision(const hg::WifiCredentials& credentials) {
 }
 
 void Wifi::tick(hg::App& app, uint32_t now) {
+  if (!radio_) return;
   if (auto_setup_) {
     auto_setup_ = false;
     auto_setup_tried_ = true;

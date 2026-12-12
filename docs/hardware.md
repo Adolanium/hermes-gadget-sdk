@@ -1435,6 +1435,101 @@ idf.py -B build/ws-p4-touch-lcd-7b \
 
 This is an experimental profile. Touch input/coordinates, actual microphone capture, audible speaker output, Wi-Fi loss/recovery, OTA and the full physical checklist remain unverified.
 
+## M5Stack Tab5
+
+Board options `m5stack-tab5` (ESP32-P4 rev 1.x, the chip on the units sold so far) and `m5stack-tab5-rev3` (ESP32-P4 rev 3.x; the two images do not boot on each other's chip), for the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5) with the ST7121 glass that M5Stack ships from 2026: a 5-inch 720x1280 MIPI-DSI panel, ST7123-family touch, ES8388 speaker codec plus ES7210 microphone ADC, two PI4IOE5V6416 I/O expanders, an RX8130 clock, and an ESP32-C6 for Wi-Fi 6 over 4-bit SDIO. Check the panel first: the sticker on the back names it, and the earlier ILI9881C and ST7123 glass are not supported by this profile.
+
+| Part | Chip | Connection |
+|---|---|---|
+| Display | ST7121, 720x1280 MIPI-DSI | 2 data lanes @ 965 Mbps, DPI 70 MHz, RGB565, DMA2D copy; DSI PHY from LDO channel 3 @ 2500 mV; Espressif's `esp_lcd_st7121` with its default start-up table |
+| Backlight | GPIO | GPIO 22, active high, on/off (see below) |
+| LCD reset | expander 0x43 P4 | driven low, then released to input with the pull-up; never driven high |
+| Touch | ST7123 family at 0x55 | internal I2C SDA 31, SCL 32; reset on expander 0x43 P5; polled |
+| Microphones | ES7210 (0x40), front pair MIC1 and MIC2 | I2S MCLK 30, BCLK 27, WS 29, DIN 28 |
+| Speaker | ES8388 (0x10) | I2S DOUT 26; amplifier on expander 0x43 P1 |
+| Expanders | PI4IOE5V6416 at 0x43 and 0x44 | 0x44 P0 powers the C6, so `tab5_begin()` runs before Wi-Fi |
+| Clock | RX8130 (0x32) | internal I2C |
+| Wi-Fi / BLE | ESP32-C6 | SDIO slot 1: CMD 13, CLK 12, D0-D3 11, 10, 9, 8 at 10 MHz; C6 reset GPIO 15, active high |
+| MicroSD | SDMMC slot 0, 4-bit | CLK 43, CMD 44, D0-D3 39-42; I/O from LDO channel 4 |
+| Console | ESP32-P4 USB Serial/JTAG | the USB-C port |
+
+There is no user key on the front: hold the screen to talk and swipe down to cancel. The BMI270 IMU stays off until its axes are checked on a board, since a wrong mapping would put the screen to sleep face up.
+
+Pins, expander sequences and panel timing follow M5Stack's own board support package in [M5Tab5-UserDemo](https://github.com/m5stack/M5Tab5-UserDemo/tree/fe8aa051beb9385468f7e46b909e764169df3f7a/platforms/tab5/components/m5stack_tab5). Two places depart from it, both after other Tab5 projects that found the same thing on hardware ([SquachWatch-CYD](https://github.com/skizzophrenic/SquachWatch-CYD/blob/master/docs/TAB5.md), [OrcSDR](https://github.com/hardcoreerik/OrcSDR/blob/main/docs/user-guide/tab5-esp-hosted-3-migration.md)): the C6 reset is active high, and SDIO runs at 10 MHz.
+
+The backlight is switched on and off, not dimmed. With ESP-IDF 6.1.1 on this ESP32-P4 rev v1.3, `ledc_channel_config()` stopped the boot with a store access fault in `ledc_hal_clear_left_off_fade_param` (MTVAL 0x500d34xx), writing LEDC gamma RAM. `LcdConfig::backlight_onoff` drives the pin as a plain GPIO instead, and **Brightness** above zero means on.
+
+Build with `idf.py` (no PlatformIO env). Read the chip revision with `esptool chip-id` first and pick the matching profile:
+
+```bash
+cd firmware/esp32
+idf.py -B build/m5stack-tab5 -D SDKCONFIG=build/m5stack-tab5/sdkconfig \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stack-tab5/sdkconfig.defaults" \
+    set-target esp32p4 build
+idf.py -B build/m5stack-tab5 -p <port> flash monitor
+```
+
+For a rev 3.x chip, use `m5stack-tab5-rev3` in all three places (`build/m5stack-tab5-rev3`, its `sdkconfig` and `boards/m5stack-tab5-rev3/sdkconfig.defaults`). The console is the USB-C port (USB Serial/JTAG); opening it resets the P4.
+
+Both profiles use `partitions-16mb.csv` (4 MB app slots). Back up the factory flash before the first install (`esptool read-flash 0 ALL tab5-factory.bin`, 16 MB). The rev 3 image reports the board name `m5stack-tab5-rev3`, so an update for one chip revision is never offered to the other. Releases don't include this board, so the browser installer doesn't list it.
+
+Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware, pairing and voice turns worked; the microSD slot, the clock and OTA are not verified, and `m5stack-tab5-rev3` was built but not run. See the [partial physical report](hardware-validation.md#m5stack-tab5-partial-physical-report).
+
+### First flash: what to check
+
+1. **Boot log:** `I/O expanders ready (C6 powered, LCD reset released)`, `st7121-dsi 720x1280 DSI ready`, `ST7123 touch ready at 0x55` and `codecs: speaker ready, microphones ready (es7210)`. A line `Tab5 I/O expanders did not start` means the C6, the display and the speaker have no power; Wi-Fi then stays off (`Wi-Fi off: the radio has no power`) and the console still starts.
+2. **Wi-Fi:** the C6 answers over SDIO and the device joins a network (`wifi add` and `wifi join` on the console, or the setup network). If esp_hosted reports an incompatible C6 firmware, the C6 needs updating first.
+3. **Display:** upright, readable, colours right; **Brightness** above zero turns the backlight on.
+4. **Touch:** holding the screen records and releasing sends; a swipe down cancels.
+5. **Microphones and speaker:** a voice turn is transcribed correctly and the reply is heard (`set volume 80`).
+
+## Waveshare ESP32-P4-86-Panel
+
+Board option `ws-p4-86-panel`, for Waveshare's [ESP32-P4-86-Panel](https://www.waveshare.com/wiki/ESP32-P4-86-Panel-ETH-2RO) (sold as ESP32-P4-86-Panel-ETH-2RO with the relay, RS485 and Ethernet base, and as a "Smart 86 Box" without it): a 4-inch 720x720 IPS panel for a European wall box on a MIPI-DSI bus (ST7703), GT911 touch, ES8311 speaker codec plus ES7210 microphone ADC, an ESP32-C6 for Wi-Fi 6 over 4-bit SDIO, and 32 MB flash. The core board is wired like the [3.4C](#waveshare-esp32-p4-wifi6-touch-lcd-34c); the glass is the one on Waveshare's ESP32-P4-WIFI6-Touch-LCD-4B.
+
+| Part | Chip | Connection |
+|---|---|---|
+| Display | ST7703, 720x720 MIPI-DSI | 2 data lanes @ 480 Mbps, DPI 38 MHz (ESP-IDF rounds it to 40 MHz), RGB565, DMA2D copy; DSI PHY from LDO channel 3 @ 2500 mV |
+| Backlight | GPIO | GPIO 26, active low, on/off |
+| LCD reset | | GPIO 27 |
+| Touch | GT911 (0x5D) | I2C SDA 7, SCL 8; reset and interrupt not used |
+| Microphones | ES7210 ADC (0x40) | I2S MCLK 13, BCLK 12, WS 10, DIN 11; all four channels as R M N M, one front microphone (slot 3) at 30 dB with a fixed EQ for the enclosure (−10 dB at 300 Hz, +10 dB at 3 kHz) |
+| Speaker | ES8311 codec (0x18) + amplifier | I2S DOUT 9; amplifier enable GPIO 53; 8 Ω 2 W speaker on the MX1.25 connector |
+| Wi-Fi / BLE | ESP32-C6 | SDIO CLK 18, CMD 19, D0-D3 14-17; C6 reset GPIO 54, active high |
+| Console | CH343 USB-UART | UART0 (TX 37, RX 38) on the "USB TO UART" Type-C port |
+
+The console is on UART0, not the P4's USB Serial/JTAG: the Type-C port for flashing goes through a CH343 USB-UART. Opening that port can reset the board; wait for `console ready` before typing.
+
+Two settings matter for the panel. The ST7703's start-up table has to be sent in command mode, before the DPI video stream starts, as Waveshare's own 4B board support package does (`init_in_command_mode`); sent in video mode, the default of Espressif's driver, the backlight comes on and the panel stays black. And the table is the 720x720 one from Waveshare's `esp_lcd_st7703`, kept in `port_dsi.cpp`: the default table in Espressif's `esp_lcd_st7703` is for a 720x1280 glass and differs in nine commands, including the resolution. The backlight is switched on and off rather than dimmed, for the LEDC fault described under the [Tab5](#m5stack-tab5).
+
+The side button is BOOT (GPIO 35). The profile reads no buttons: hold the screen to talk and swipe down to cancel.
+
+The image is built for ESP32-P4 rev 1.x only (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3`, the chip on the unit tested): read the revision with `esptool chip-id` first. A rev 3.x panel needs its own profile, which does not exist yet; this image does not boot on it.
+
+Build with `idf.py` (no PlatformIO env):
+
+```bash
+cd firmware/esp32
+idf.py -B build/ws-p4-86-panel -D SDKCONFIG=build/ws-p4-86-panel/sdkconfig \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ws-p4-86-panel/sdkconfig.defaults" \
+    set-target esp32p4 build
+idf.py -B build/ws-p4-86-panel -p <port> flash monitor
+```
+
+The port is the board's CH343 USB-UART (UART0, 115200 baud), which is also the console.
+
+It uses `partitions-16mb.csv` and leaves the rest of the 32 MB flash unused. Back up the factory flash first (`esptool read-flash 0 ALL p4-86-factory.bin`, 32 MB, about eight minutes at 921600 baud). Releases don't include this board, so the browser installer doesn't list it.
+
+Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware and pairing work; the relay base, Ethernet, RS485, the microSD slot and OTA are not supported or not verified. See the [partial physical report](hardware-validation.md#waveshare-esp32-p4-86-panel-partial-physical-report).
+
+### First flash: what to check
+
+1. **Boot log:** `st7703-dsi 720x720 DSI ready`, `GT911 ready at 0x5d, 720x720` and `codecs: speaker ready, microphones ready (es7210)`; the C6 comes up over SDIO.
+2. **Display:** the picture is upright, not mirrored, and the colours are right. A lit backlight over a black panel means the start-up table did not reach the ST7703 (see above).
+3. **Touch:** holding the screen records and releasing sends; a swipe down cancels.
+4. **Wi-Fi:** the device joins a network (`wifi add` and `wifi join` on the console, or the setup network).
+5. **Microphone and speaker:** a voice turn is transcribed correctly, and the reply is heard (`set volume 80`). The profile records one front microphone through a fixed EQ; if speech sounds dull or is often misheard, compare against another board as described in the report.
+
 ## ESP-Mosaico
 
 Board option `esp-mosaico`, for Espressif's [ESP-Mosaico](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide.html) with the **V1.2** CoreBoard (check the silkscreen on the mainboard): an ESP32-S31NRV16 (dual-core RISC-V, 16 MB in-package PSRAM) with 16 MB flash, a square 2.16" 480×480 AMOLED, one analog microphone and a speaker. Nothing needs wiring. V1.0 boards are not supported by this profile: they swap the display's reset and clock pins, switch the codec's supply from GPIO 56 and put the board's I2C bus on GPIO 0/1.

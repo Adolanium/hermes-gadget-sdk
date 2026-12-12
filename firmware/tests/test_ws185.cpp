@@ -4,6 +4,8 @@
 #include "cst816.hpp"
 #include "tca9554.hpp"
 #include "ws185.hpp"
+#include "mic_eq.hpp"
+#include <cmath>
 
 TEST("TCA9554 reset: latch low before output mode, preserve all other expander bits") {
   std::array<uint8_t, 4> regs = {0, 0xa5, 0x5a, 0xff};
@@ -99,4 +101,55 @@ TEST("WS185: signed PCM16 expands to stereo32 without negative-shift UB") {
     CHECK_EQ(stereo[2 * i + 1], stereo[2 * i]);
   }
   CHECK_EQ(stereo[0], INT32_MIN);
+}
+
+TEST("RMNM: one microphone slot is taken as is") {
+  const int16_t raw[] = {1, 2, 3, 4, -5, -6, -7, -8};
+  int16_t mono[2] = {};
+  hg::rmnm_slot_mono(raw, mono, 2, 3);
+  CHECK_EQ(mono[0], int16_t(4));
+  CHECK_EQ(mono[1], int16_t(-8));
+  hg::rmnm_slot_mono(raw, mono, 2, 1);
+  CHECK_EQ(mono[0], int16_t(2));
+  CHECK_EQ(mono[1], int16_t(-6));
+}
+
+namespace {
+double eq_gain_db(const hg::Biquad* stages, size_t count, double hz) {
+  hg::MicEq eq;
+  eq.set(stages, count);
+  constexpr size_t kN = 24000;
+  static int16_t pcm[kN];
+  constexpr double kPi = 3.14159265358979323846;  // M_PI is not standard C++ (MSVC lacks it)
+  for (size_t i = 0; i < kN; ++i) pcm[i] = static_cast<int16_t>(3000 * std::sin(2 * kPi * hz * i / 24000.0));
+  eq.process(pcm, kN);
+  double out = 0;
+  for (size_t i = kN / 2; i < kN; ++i) out += double(pcm[i]) * pcm[i];
+  return 20 * std::log10(std::sqrt(out / (kN / 2)) / (3000 / std::sqrt(2.0)));
+}
+}  // namespace
+
+TEST("MicEq: the P4-86 correction cuts 300 Hz, lifts 3 kHz and leaves 1 kHz near flat") {
+  const hg::Biquad eq[] = {
+      {0.95540995f, -1.86381303f, 0.91416636f, -1.86381303f, 0.86957631f},
+      {1.35860251f, -1.17967359f, 0.30970788f, -1.17967359f, 0.66831039f},
+  };
+  CHECK(std::fabs(eq_gain_db(eq, 2, 300) + 10) < 1.5);
+  CHECK(std::fabs(eq_gain_db(eq, 2, 3000) - 10) < 1.5);
+  CHECK(std::fabs(eq_gain_db(eq, 2, 1000)) < 3.5);
+}
+
+TEST("MicEq: saturates instead of wrapping, and does nothing without stages") {
+  const hg::Biquad boost[] = {{4.0f, 0, 0, 0, 0}};
+  hg::MicEq eq;
+  eq.set(boost, 1);
+  int16_t pcm[] = {20000, -20000, 100};
+  eq.process(pcm, 3);
+  CHECK_EQ(pcm[0], int16_t(32767));
+  CHECK_EQ(pcm[1], int16_t(-32768));
+  CHECK_EQ(pcm[2], int16_t(400));
+  hg::MicEq off;
+  int16_t same[] = {1234};
+  off.process(same, 1);
+  CHECK_EQ(same[0], int16_t(1234));
 }

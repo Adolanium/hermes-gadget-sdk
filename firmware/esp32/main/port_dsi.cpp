@@ -31,6 +31,8 @@
 #include "esp_lcd_ek79007.h"
 #include "esp_lcd_jd9365.h"
 #include "esp_lcd_st7123.h"
+#include "esp_lcd_st7121.h"
+#include "esp_lcd_st7703.h"
 #include "esp_idf_version.h"
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_panel_ops.h"
@@ -69,6 +71,39 @@ bool DsiDisplay::on_color_done(esp_lcd_panel_handle_t, esp_lcd_dpi_panel_event_d
   g_dsi_copy_done.store(true, std::memory_order_release);
   return false;
 }
+
+// ST7703 720x720 start-up table (Waveshare ESP32-P4-86-Panel and Touch-LCD-4B, same glass):
+// Waveshare's esp_lcd_st7703 default table at Waveshare-ESP32-components commit
+// c98841fb730c1b9e50f86391d149c872541d0919 (Apache 2.0), values and order unchanged.
+// Espressif's esp_lcd_st7703 default is for a 720x1280 glass.
+#if CONFIG_HG_BOARD_WS_P4_86_PANEL
+static const st7703_lcd_init_cmd_t kSt7703_86InitCmds[] = {
+    {0xB9, (uint8_t[]){0xF1, 0x12, 0x83}, 3, 0},
+    {0xB1, (uint8_t[]){0x00, 0x00, 0x00, 0xDA, 0x80}, 5, 0},
+    {0xB2, (uint8_t[]){0x3C, 0x12, 0x30}, 3, 0},
+    {0xB3, (uint8_t[]){0x10, 0x10, 0x28, 0x28, 0x03, 0xFF, 0x00, 0x00, 0x00, 0x00}, 10, 0},
+    {0xB4, (uint8_t[]){0x80}, 1, 0},
+    {0xB5, (uint8_t[]){0x0A, 0x0A}, 2, 0},
+    {0xB6, (uint8_t[]){0x97, 0x97}, 2, 0},
+    {0xB8, (uint8_t[]){0x26, 0x22, 0xF0, 0x13}, 4, 0},
+    {0xBA, (uint8_t[]){0x31, 0x81, 0x0F, 0xF9, 0x0E, 0x06, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x44, 0x25, 0x00, 0x90, 0x0A, 0x00, 0x00, 0x01, 0x4F, 0x01, 0x00, 0x00, 0x37}, 27, 0},
+    {0xBC, (uint8_t[]){0x47}, 1, 0},
+    {0xBF, (uint8_t[]){0x02, 0x11, 0x00}, 3, 0},
+    {0xC0, (uint8_t[]){0x73, 0x73, 0x50, 0x50, 0x00, 0x00, 0x12, 0x70, 0x00}, 9, 0},
+    {0xC1, (uint8_t[]){0x25, 0x00, 0x32, 0x32, 0x77, 0xE4, 0xFF, 0xFF, 0xCC, 0xCC, 0x77, 0x77}, 12, 0},
+    {0xC6, (uint8_t[]){0x82, 0x00, 0xBF, 0xFF, 0x00, 0xFF}, 6, 0},
+    {0xC7, (uint8_t[]){0xB8, 0x00, 0x0A, 0x10, 0x01, 0x09}, 6, 0},
+    {0xC8, (uint8_t[]){0x10, 0x40, 0x1E, 0x02}, 4, 0},
+    {0xCC, (uint8_t[]){0x0B}, 1, 0},
+    {0xE0, (uint8_t[]){0x00, 0x0B, 0x10, 0x2C, 0x3D, 0x3F, 0x42, 0x3A, 0x07, 0x0D, 0x0F, 0x13, 0x15, 0x13, 0x14, 0x0F, 0x16, 0x00, 0x0B, 0x10, 0x2C, 0x3D, 0x3F, 0x42, 0x3A, 0x07, 0x0D, 0x0F, 0x13, 0x15, 0x13, 0x14, 0x0F, 0x16}, 34, 0},
+    {0xE3, (uint8_t[]){0x07, 0x07, 0x0B, 0x0B, 0x0B, 0x0B, 0x00, 0x00, 0x00, 0x00, 0xFF, 0x00, 0xC0, 0x10}, 14, 0},
+    {0xE9, (uint8_t[]){0xC8, 0x10, 0x0A, 0x00, 0x00, 0x80, 0x81, 0x12, 0x31, 0x23, 0x4F, 0x86, 0xA0, 0x00, 0x47, 0x08, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x00, 0x98, 0x02, 0x8B, 0xAF, 0x46, 0x02, 0x88, 0x88, 0x88, 0x88, 0x88, 0x98, 0x13, 0x8B, 0xAF, 0x57, 0x13, 0x88, 0x88, 0x88, 0x88, 0x88, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}, 63, 0},
+    {0xEA, (uint8_t[]){0x97, 0x0C, 0x09, 0x09, 0x09, 0x78, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9F, 0x31, 0x8B, 0xA8, 0x31, 0x75, 0x88, 0x88, 0x88, 0x88, 0x88, 0x9F, 0x20, 0x8B, 0xA8, 0x20, 0x64, 0x88, 0x88, 0x88, 0x88, 0x88, 0x23, 0x00, 0x00, 0x02, 0x71, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40, 0x80, 0x81, 0x00, 0x00, 0x00, 0x00}, 61, 0},
+    {0xEF, (uint8_t[]){0xFF, 0xFF, 0x01}, 3, 0},
+    {0x11, (uint8_t[]){0x00}, 0, 250},
+    {0x29, (uint8_t[]){0x00}, 0, 50},
+};
+#endif
 
 // JD9365 800x800 panel init sequence (Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C).
 // The values and their order follow Waveshare's board support package
@@ -394,6 +429,41 @@ bool DsiDisplay::begin(const LcdConfig& cfg, const DsiPanelConfig& dsi) {
       return false;
     }
     controller_name_ = "st7123-dsi";
+#if CONFIG_HG_BOARD_M5STACK_TAB5
+  } else if (dsi_.controller == DsiController::St7121) {
+    // Only the Tab5 build links the ST7121 driver. NULL init_cmds selects the
+    // component's own default commands, as M5Stack's Tab5 BSP does for this glass.
+    st7121_vendor_config_t vendor = {};
+    vendor.mipi_config.dsi_bus = bus_;
+    vendor.mipi_config.dpi_config = &dpi;
+    panel_cfg.vendor_config = &vendor;
+    err = esp_lcd_new_panel_st7121(io_, &panel_cfg, &panel_);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "ST7121 panel creation failed: %s", esp_err_to_name(err));
+      return false;
+    }
+    controller_name_ = "st7121-dsi";
+#endif
+#if CONFIG_HG_BOARD_WS_P4_86_PANEL
+  } else if (dsi_.controller == DsiController::St7703) {
+    // Only the 86-panel build links the ST7703 driver. The panel's own 720x720
+    // sequence; Espressif's component default is for a 720x1280 glass.
+    st7703_vendor_config_t vendor = {};
+    vendor.init_cmds = kSt7703_86InitCmds;
+    vendor.init_cmds_size = sizeof(kSt7703_86InitCmds) / sizeof(kSt7703_86InitCmds[0]);
+    // Waveshare's own BSP (4B, same glass) sends the whole sequence before the
+    // DPI video stream starts; init in video mode left this panel black.
+    vendor.init_in_command_mode = true;
+    vendor.mipi_config.dsi_bus = bus_;
+    vendor.mipi_config.dpi_config = &dpi;
+    panel_cfg.vendor_config = &vendor;
+    err = esp_lcd_new_panel_st7703(io_, &panel_cfg, &panel_);
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "ST7703 panel creation failed: %s", esp_err_to_name(err));
+      return false;
+    }
+    controller_name_ = "st7703-dsi";
+#endif
   } else {
     ek79007_vendor_config_t vendor = {};
     vendor.mipi_config.dsi_bus = bus_;
@@ -467,7 +537,13 @@ bool DsiDisplay::begin(const LcdConfig& cfg, const DsiPanelConfig& dsi) {
   }
 
   // 7. Backlight. Start dark; the core raises it.
-  if (cfg.backlight >= 0) {
+  if (cfg.backlight >= 0 && cfg.backlight_onoff) {
+    gpio_config_t bl = {};
+    bl.pin_bit_mask = 1ULL << cfg.backlight;
+    bl.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&bl);
+    gpio_set_level(static_cast<gpio_num_t>(cfg.backlight), cfg.backlight_invert ? 1 : 0);
+  } else if (cfg.backlight >= 0) {
     ledc_timer_config_t timer = {};
     timer.speed_mode = LEDC_LOW_SPEED_MODE;
     timer.duty_resolution = LEDC_TIMER_10_BIT;
@@ -551,6 +627,11 @@ void DsiDisplay::flush(uint16_t y0, uint16_t y1) {
 
 void DsiDisplay::set_backlight(uint8_t percent) {
   if (cfg_.backlight < 0) return;
+  if (cfg_.backlight_onoff) {
+    const bool on = percent > 0;
+    gpio_set_level(static_cast<gpio_num_t>(cfg_.backlight), on != cfg_.backlight_invert ? 1 : 0);
+    return;
+  }
   const uint32_t duty = (1023u * std::min<uint8_t>(percent, 100)) / 100u;
   ledc_set_duty(LEDC_LOW_SPEED_MODE, static_cast<ledc_channel_t>(kBacklightChannelNum), duty);
   ledc_update_duty(LEDC_LOW_SPEED_MODE, static_cast<ledc_channel_t>(kBacklightChannelNum));
