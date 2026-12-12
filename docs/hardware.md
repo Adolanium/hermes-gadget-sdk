@@ -1504,6 +1504,8 @@ Two settings matter for the panel. The ST7703's start-up table has to be sent in
 
 The side button is BOOT (GPIO 35). The profile reads no buttons: hold the screen to talk and swipe down to cancel.
 
+The image is built for ESP32-P4 rev 1.x only (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3`, the chip on the unit tested): read the revision with `esptool chip-id` first. A rev 3.x panel needs its own profile, which does not exist yet; this image does not boot on it.
+
 Build with `idf.py` (no PlatformIO env):
 
 ```bash
@@ -1511,11 +1513,22 @@ cd firmware/esp32
 idf.py -B build/ws-p4-86-panel -D SDKCONFIG=build/ws-p4-86-panel/sdkconfig \
     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ws-p4-86-panel/sdkconfig.defaults" \
     set-target esp32p4 build
+idf.py -B build/ws-p4-86-panel -p <port> flash monitor
 ```
+
+The port is the board's CH343 USB-UART (UART0, 115200 baud), which is also the console.
 
 It uses `partitions-16mb.csv` and leaves the rest of the 32 MB flash unused. Back up the factory flash first (`esptool read-flash 0 ALL p4-86-factory.bin`, 32 MB, about eight minutes at 921600 baud). Releases don't include this board, so the browser installer doesn't list it.
 
 Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware and pairing work; the relay base, Ethernet, RS485, the microSD slot and OTA are not supported or not verified. See the [partial physical report](hardware-validation.md#waveshare-esp32-p4-86-panel-partial-physical-report).
+
+### First flash: what to check
+
+1. **Boot log:** `st7703-dsi 720x720 DSI ready`, `GT911 ready at 0x5d, 720x720` and `codecs: speaker ready, microphones ready (es7210)`; the C6 comes up over SDIO.
+2. **Display:** the picture is upright, not mirrored, and the colours are right. A lit backlight over a black panel means the start-up table did not reach the ST7703 (see above).
+3. **Touch:** holding the screen records and releasing sends; a swipe down cancels.
+4. **Wi-Fi:** the device joins a network (`wifi add` and `wifi join` on the console, or the setup network).
+5. **Microphone and speaker:** a voice turn is transcribed correctly, and the reply is heard (`set volume 80`). The profile records one front microphone through a fixed EQ; if speech sounds dull or is often misheard, compare against another board as described in the report.
 
 ## ESP-Mosaico
 

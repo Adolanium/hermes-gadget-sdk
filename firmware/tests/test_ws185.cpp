@@ -120,7 +120,8 @@ double eq_gain_db(const hg::Biquad* stages, size_t count, double hz) {
   eq.set(stages, count);
   constexpr size_t kN = 24000;
   static int16_t pcm[kN];
-  for (size_t i = 0; i < kN; ++i) pcm[i] = static_cast<int16_t>(3000 * std::sin(2 * M_PI * hz * i / 24000.0));
+  constexpr double kPi = 3.14159265358979323846;  // M_PI is not standard C++ (MSVC lacks it)
+  for (size_t i = 0; i < kN; ++i) pcm[i] = static_cast<int16_t>(3000 * std::sin(2 * kPi * hz * i / 24000.0));
   eq.process(pcm, kN);
   double out = 0;
   for (size_t i = kN / 2; i < kN; ++i) out += double(pcm[i]) * pcm[i];
