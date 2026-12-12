@@ -403,6 +403,19 @@ The Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C build downloads the same
 esp_hosted and esp_wifi_remote components and esp_lcd_jd9365 2.0.2, also under
 the Apache License 2.0.
 
+The M5Stack Tab5 build downloads the same esp_hosted and esp_wifi_remote
+components and esp_lcd_st7121 1.0.1 and esp_lcd_touch_st7123 1.0.2, also under
+the Apache License 2.0.
+
+The M5Stack Tab5 pin map, PI4IOE5V6416 expander register sequences, panel timing
+and codec wiring in firmware/esp32/main/board.cpp, port_tab5.cpp and the
+m5stack-tab5 board profiles are hardware facts from M5Stack's M5Tab5-UserDemo
+board support package at commit fe8aa051beb9385468f7e46b909e764169df3f7a,
+https://github.com/m5stack/M5Tab5-UserDemo/tree/fe8aa051beb9385468f7e46b909e764169df3f7a/platforms/tab5/components/m5stack_tab5
+(MIT License). The active-high C6 reset and the 10 MHz SDIO clock follow the
+Tab5 notes of SquachWatch-CYD and OrcSDR. Only hardware facts are used; no
+vendor or project source code is copied.
+
 The CrowPanel P4 hardware pin map, DSI timings, backlight polarity and STC8
 register layout are hardware facts referenced from Elecrow V1.1 commit
 6c7c851f3105349dc24b12ad058655ba6afa98ee. See the pinned URLs in

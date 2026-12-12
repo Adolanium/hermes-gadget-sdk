@@ -3,11 +3,13 @@
 #include <cstring>
 #include <cstdio>
 
+#include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
 #include "sdkconfig.h"
@@ -85,13 +87,20 @@ void Wifi::setup_status(std::string status) {
 }
 
 std::string Wifi::start_setup() {
+  if (!radio_) return {};
   if (!http_) {
     esp_netif_ip_info_t station{};
     auto* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (sta && esp_netif_get_ip_info(sta, &station) == ESP_OK && station.ip.addr &&
         (station.ip.addr & station.netmask.addr) == (inet_addr("192.168.4.1") & station.netmask.addr)) return {};
     uint8_t mac[6];
-    if (esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP) != ESP_OK) return {};
+    // The ESP32-P4 has no radio and no SoftAP MAC of its own: esp_read_mac fails there
+    // ("mac type is incorrect"). Ask the Wi-Fi coprocessor, then fall back to the base MAC.
+    if (esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP) != ESP_OK && esp_wifi_get_mac(WIFI_IF_AP, mac) != ESP_OK &&
+        esp_wifi_get_mac(WIFI_IF_STA, mac) != ESP_OK && esp_efuse_mac_get_default(mac) != ESP_OK) {
+      ESP_LOGE("hg.wifi", "Wi-Fi setup: no MAC address to name the setup network");
+      return {};
+    }
     char name[24];
     std::snprintf(name, sizeof(name), "Hermes-%02X%02X", mac[4], mac[5]);
     {
@@ -111,6 +120,7 @@ std::string Wifi::start_setup() {
     wifi.ap.channel = 1;
     wifi.ap.pmf_cfg.capable = true;
     if (esp_wifi_set_mode(WIFI_MODE_APSTA) != ESP_OK || esp_wifi_set_config(WIFI_IF_AP, &wifi) != ESP_OK) {
+      ESP_LOGE("hg.wifi", "Wi-Fi setup: the access point could not be configured");
       stop_setup(); return {};
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -148,12 +158,23 @@ hg::WifiSetupAp Wifi::setup_ap() {
 }
 
 void Wifi::stop_setup() {
+  if (!radio_) return;
   {
     std::lock_guard<std::mutex> lock(setup_mutex_);
     accepting_setup_ = false;
   }
   if (http_) { httpd_stop(http_); http_ = nullptr; }
-  esp_wifi_set_mode(WIFI_MODE_STA);
+  // Leave APSTA so the setup network stops broadcasting. Nothing calls this again once
+  // http_ is cleared, so retry a failed mode change here and say if it stays up.
+  esp_err_t mode_err = ESP_FAIL;
+  for (int attempt = 0; attempt < 3 && mode_err != ESP_OK; ++attempt) {
+    if (attempt) vTaskDelay(pdMS_TO_TICKS(100));
+    mode_err = esp_wifi_set_mode(WIFI_MODE_STA);
+  }
+  if (mode_err != ESP_OK) {
+    ESP_LOGE("hg.wifi", "Wi-Fi setup: could not leave AP+STA mode (%s); the setup network may stay up",
+             esp_err_to_name(mode_err));
+  }
   {
     std::lock_guard<std::mutex> lock(setup_mutex_);
     nonce_.clear();

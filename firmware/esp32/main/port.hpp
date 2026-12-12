@@ -476,6 +476,10 @@ void tca9554_backlight(uint8_t percent);
 // False when no latch was configured or the write failed.
 bool expander_power_off();
 
+// M5Stack Tab5 PI4IOE5V6416 pair (port_tab5.cpp). P4-only; call before Wi-Fi.
+bool tab5_begin(i2c_master_bus_handle_t bus);
+void tab5_set_amplifier(bool on);
+
 namespace i2c {
 // The board's shared I2C master bus (created on first use).
 i2c_master_bus_handle_t bus(const I2cBusConfig& cfg);
@@ -935,7 +939,11 @@ class EspUpdater final : public hg::Updater {
 
 class Wifi {
  public:
-  void begin(NvsStorage& storage);
+  // `radio_powered` false (the Tab5's C6 left unpowered by a failed expander): the network
+  // stack starts, but the radio is never initialised and every Wi-Fi call below is a no-op,
+  // so start-up continues to the console in a degraded mode.
+  void begin(NvsStorage& storage, bool radio_powered = true);
+  bool radio() const { return radio_; }
   void reconfigure();  // join the first saved network
   // The saved networks changed through the console: rejoin unless the device is on the first one.
   void networks_changed();
@@ -967,6 +975,7 @@ class Wifi {
   void forget_unsaved_ap();
   void setup_status(std::string status);
   NvsStorage* storage_ = nullptr;
+  bool radio_ = false;
   bool configured_ = false;
   hg::WifiNetworks networks_;
   hg::WifiPick pick_;
