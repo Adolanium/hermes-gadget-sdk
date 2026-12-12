@@ -1493,7 +1493,7 @@ Board option `ws-p4-86-panel`, for Waveshare's [ESP32-P4-86-Panel](https://www.w
 | Backlight | GPIO | GPIO 26, active low, on/off |
 | LCD reset | | GPIO 27 |
 | Touch | GT911 (0x5D) | I2C SDA 7, SCL 8; reset and interrupt not used |
-| Microphones | ES7210 ADC (0x40) | I2S MCLK 13, BCLK 12, WS 10, DIN 11 |
+| Microphones | ES7210 ADC (0x40) | I2S MCLK 13, BCLK 12, WS 10, DIN 11; all four channels as R M N M, one front microphone (slot 3) at 30 dB with a fixed EQ for the enclosure (−10 dB at 300 Hz, +10 dB at 3 kHz) |
 | Speaker | ES8311 codec (0x18) + amplifier | I2S DOUT 9; amplifier enable GPIO 53; 8 Ω 2 W speaker on the MX1.25 connector |
 | Wi-Fi / BLE | ESP32-C6 | SDIO CLK 18, CMD 19, D0-D3 14-17; C6 reset GPIO 54, active high |
 | Console | CH343 USB-UART | UART0 (TX 37, RX 38) on the "USB TO UART" Type-C port |

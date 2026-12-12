@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "battery_curve.hpp"
+#include "mic_eq.hpp"
 
 namespace hgp {
 
@@ -200,6 +201,11 @@ struct CodecAudioConfig {
   MicCodec mic = MicCodec::Es7210;
   bool stereo32 = false;      // two 32-bit I2S slots per frame instead of one 16-bit slot
   bool rmnm_mics = false;     // the ES7210 sends four 16-bit channels R M N M; average the M slots (ws185.hpp)
+  // With rmnm_mics: 1 or 3 records only the microphone in that slot; 0 averages both.
+  uint8_t rmnm_slot = 0;
+  // A fixed correction for the enclosure (hg::MicEq), applied to the mono capture.
+  const hg::Biquad* mic_eq = nullptr;
+  uint8_t mic_eq_stages = 0;
   bool speaker_pa = false;    // CodecSpeaker drives `pa`, not esp_codec_dev (see CodecAudio::begin)
   bool dac_fade_ramp = false; // ES8311 speaker only: its DAC ramps volume on mute/unmute (reg 0x37)
   bool dac_mclk = true;       // false: the ES8311 derives its clock from BCLK

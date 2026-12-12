@@ -523,7 +523,7 @@ class CodecAudio {
 
 class CodecMic final : public hg::AudioIn {
  public:
-  bool begin(esp_codec_dev_handle_t dev, bool rmnm, const CodecAudio::MicLink& link);
+  bool begin(esp_codec_dev_handle_t dev, const CodecAudioConfig& cfg, const CodecAudio::MicLink& link);
   bool start(uint32_t sample_rate) override;
   void stop() override { capturing_ = false; }
 
@@ -533,6 +533,8 @@ class CodecMic final : public hg::AudioIn {
   CodecAudio::MicLink link_;
   TaskHandle_t task_ = nullptr;
   bool rmnm_ = false;
+  uint8_t rmnm_slot_ = 0;
+  hg::MicEq eq_;
   int16_t* raw_ = nullptr;
   std::atomic<bool> capturing_{false};
 };

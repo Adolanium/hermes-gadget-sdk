@@ -1826,8 +1826,25 @@ BoardConfig make() {
   b.codec.mic = MicCodec::Es7210;
   b.codec.speaker = SpeakerCodec::Es8311;
   b.codec.dac_mclk = true;
-  b.codec.rmnm_mics = false;
-  b.codec.es7210_mics = 0x03;
+  // All four ES7210 channels as R M N M (as on the 1.85C), so one microphone can be picked.
+  // Measured against a Tab5 with the same pink noise from a PC speaker: both front mics
+  // are 6-11 dB short at 2-4 kHz and about 9 dB heavy at 250-500 Hz (the enclosure),
+  // and averaging them deepens the dip. The mic in slot 3 plus two peaking EQs brings
+  // every band from 125 Hz to 11 kHz within 2.5 dB of the Tab5.
+  b.codec.stereo32 = true;
+  b.codec.rmnm_mics = true;
+  b.codec.es7210_mics = 0x0f;
+  b.codec.rmnm_slot = 3;
+  b.codec.mic_gain_db = 30.0f;
+  {
+    // At 24 kHz: -10 dB at 300 Hz (Q 1), +10 dB at 3 kHz (Q 1).
+    static const hg::Biquad kP4_86MicEq[] = {
+        {0.95540995f, -1.86381303f, 0.91416636f, -1.86381303f, 0.86957631f},
+        {1.35860251f, -1.17967359f, 0.30970788f, -1.17967359f, 0.66831039f},
+    };
+    b.codec.mic_eq = kP4_86MicEq;
+    b.codec.mic_eq_stages = 2;
+  }
   // No user key on the front: hold the screen to talk, swipe down to cancel.
   b.buttons = {-1, -1, -1, -1};
   b.talk_label = "Hold screen";
