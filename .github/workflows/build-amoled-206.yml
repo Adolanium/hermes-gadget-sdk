@@ -1,4 +1,3 @@
-=== start copy ===
 # Build the Waveshare ESP32-S3-Touch-AMOLED-2.06 firmware for Hermes Gadget
 # and upload the flashable .bin as a downloadable artifact.
 
@@ -35,4 +34,3 @@ jobs:
           name: firmware-esp32s3-touch-amoled-206
           path: firmware/esp32/dist/
           if-no-files-found: error
-=== end copy ===
