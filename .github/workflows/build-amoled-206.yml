@@ -1,0 +1,38 @@
+=== start copy ===
+# Build the Waveshare ESP32-S3-Touch-AMOLED-2.06 firmware for Hermes Gadget
+# and upload the flashable .bin as a downloadable artifact.
+
+name: Build AMOLED-2.06 firmware
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: ESP32 firmware (esp32s3-touch-amoled-206)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/esp32/platformio.ini', 'firmware/esp32/main/idf_component.yml') }}
+      - name: Install PlatformIO
+        run: pip install platformio==6.2.0
+      - name: Build
+        working-directory: firmware/esp32
+        run: pio run -e esp32s3-touch-amoled-206
+      - name: Package
+        working-directory: firmware/esp32
+        run: python tools/package_release.py --board esp32s3-touch-amoled-206 --out dist
+      - name: Keep the images
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-esp32s3-touch-amoled-206
+          path: firmware/esp32/dist/
+          if-no-files-found: error
+=== end copy ===
