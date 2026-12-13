@@ -3334,6 +3334,10 @@ void App::clock_model(UiModel& m) const {
                      std::to_string(wall_.day)});
   m.clock_minute = wall_.minute;
   m.clock_second = wall_.second;
+  // The retro-fantasy "wayfinder" face replaces the plain clock on this board.
+  // It only ever shows while resting: any interaction leaves Screen::Clock and
+  // returns to the Hermes mascot, so the logo still owns the screen in use.
+  m.wayfinder = true;
   m.hero = false;
   m.name_target = false;
   m.hint.clear();

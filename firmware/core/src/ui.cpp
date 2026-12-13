@@ -28,6 +28,18 @@ constexpr uint16_t kBlueDim = rgb565(52, 96, 140);
 constexpr uint16_t kAccentDim = rgb565(110, 82, 30);
 constexpr uint16_t kRedDim = rgb565(122, 44, 44);
 
+// Wayfinder (retro-fantasy) resting face palette: a deep-night field, an amber
+// horizon and a cyan-teal arcane accent. Original artwork, 16-bit RGB565.
+constexpr uint16_t kWfNight = rgb565(9, 12, 24);     // deep void behind the face
+constexpr uint16_t kWfNight2 = rgb565(14, 20, 40);   // inner vignette band
+constexpr uint16_t kWfAmber = rgb565(244, 168, 62);  // primary glyphs / time
+constexpr uint16_t kWfAmberDim = rgb565(130, 86, 28);
+constexpr uint16_t kWfCyan = rgb565(70, 214, 205);  // runes / compass needle
+constexpr uint16_t kWfCyanDim = rgb565(32, 96, 96);
+constexpr uint16_t kWfBone = rgb565(224, 214, 190);  // parchment secondary text
+constexpr uint16_t kWfMana = rgb565(118, 90, 244);   // battery "mana" bar fill
+constexpr uint16_t kWfManaDim = rgb565(44, 34, 96);
+
 class Hash {
  public:
   Hash& add(const void* data, size_t len) {
@@ -581,6 +593,10 @@ void Ui::draw_frame(const UiModel& m) {
     return;
   }
   if (m.screen == Screen::Clock) {
+    if (m.wayfinder) {
+      draw_wayfinder(m);  // the retro-fantasy resting face
+      return;
+    }
     draw_clock(m);  // the face stays within a minute
     if (dot_moved) {
       // Only the rows of the dot's old and new places change: its radius, whole pixels,
@@ -2585,6 +2601,128 @@ void Ui::draw_widget(const UiModel& m) {
 // the mascot first. Every line keeps clear of the glass at its own rows, also where
 // the per-minute shift can move it. The face changes once a minute: the burn-in
 // shift keys the hash on the minute too.
+// --------------------------------------------------------------------------
+// Wayfinder: the retro-fantasy "HD 16-bit" resting clock face.
+//
+// Original artwork drawn with Canvas primitives only (no assets). It owns the
+// whole panel while the watch is resting; the moment Hermes has anything to say
+// the screen leaves Screen::Clock and returns to the mascot/logo exactly as the
+// stock firmware already behaves. So "wayfinder while idle, Hermes logo while
+// using Hermes" falls out of the existing state machine — nothing else changes.
+//
+// Layout (a 410x502 portrait, but sized from W/H so any panel fits):
+//   - deep-night fill, with a soft inner band
+//   - a cyan rune/compass ring of 60 ticks, its needle rotating one degree of
+//     6 per second (clock_second)
+//   - the time in amber, centred high; the date in bone beneath it
+//   - a segmented "mana" bar (battery, m.battery) along the bottom, filling
+//     cyan->amber->red as it drains
+//   - the mascot small in the upper band, so the Hermes presence is not lost
+void Ui::draw_wayfinder(const UiModel& m) {
+  const uint32_t key = Hash().add(m.clock_time).add(m.clock_date).val(m.clock_minute).val(m.shift_step)
+                           .val(m.clock_second).val(m.battery).val(m.lang)
+                           .add(m.face ? m.face->hash : std::string()).get();
+  if (valid_ && full_face_ == FullFace::Clock && key == face_hash_) return;
+  full_face_ = FullFace::Clock;
+  face_hash_ = key;
+  valid_ = true;
+
+  const int s = layout_.scale;
+  const int W = panel_.width, H = panel_.height;
+  const int cx = W / 2, cy = H / 2;
+  const BurnInShift shift = burn_in_shift(shift_step(m));
+  const int dx = shift.dx, dy = shift.dy;
+  const int margin = 4;
+
+  // The compass ring: radius driven by the longer edge so it frames the panel.
+  const int ring_r = (std::min(W, H) - 6 * s) / 2;
+  const int inner_r = ring_r - std::max(2, 2 * s);
+
+  each_window(0, H, [&](int, int) {
+    Canvas p = panel_canvas();
+
+    // Background: a dark night, with a faint inner swell so the face reads as
+    // a lit dial rather than a flat rectangle.
+    p.fill_rect(0, 0, W, H, kWfNight);
+    for (int y = 0; y < H; ++y) {
+      const int d = y - cy;
+      if (d >= -ring_r && d <= ring_r) {
+        const int chord = 2 * isqrt(static_cast<int64_t>(ring_r) * ring_r - static_cast<int64_t>(d) * d);
+        p.fill_rect(cx - chord / 2, y, chord, 1, kWfNight2);
+      }
+    }
+
+    // Rune ring: 60 ticks (one per minute) in dim amber, then a brighter set of
+    // 12 (the hours) in cyan, drawn as short radial strokes.
+    for (int t = 0; t < 60; ++t) {
+      const double a = static_cast<double>(t) * 6.283185307179586 / 60.0;
+      const auto cs = static_cast<double>(std::cos(a));
+      const auto sn = static_cast<double>(std::sin(a));
+      const bool hour = (t % 5) == 0;
+      const int r0 = hour ? inner_r : ring_r - 5 * s;
+      const int r1 = ring_r;
+      p.pixel(cx + dx + static_cast<int>(cs * r0), cy + dy + static_cast<int>(sn * r0),
+              hour ? kWfCyan : kWfAmberDim);
+      p.pixel(cx + dx + static_cast<int>(cs * r1), cy + dy + static_cast<int>(sn * r1),
+              hour ? kWfCyan : kWfAmberDim);
+    }
+    p.ring(cx + dx, cy + dy, inner_r, std::max(1, s / 2), kWfCyanDim);
+    p.ring(cx + dx, cy + dy, ring_r, 1, kWfAmberDim);
+
+    // The rotating needle: one full turn per minute, so it visibly ticks with
+    // clock_second. Drawn as a cyan hand from centre toward the ring.
+    if (m.clock_second < 60) {
+      const double a = static_cast<double>(m.clock_second) * 6.283185307179586 / 60.0;
+      const int nx = cx + dx + static_cast<int>(std::cos(a) * (inner_r - 6 * s));
+      const int ny = cy + dy + static_cast<int>(std::sin(a) * (inner_r - 6 * s));
+      p.arc(cx + dx, cy + dy, inner_r - 2 * s, std::max(1, s), m.clock_second < 30 ? 1 : -1, kWfCyan);
+      // A bright tip at the needle's end.
+      p.fill_circle(nx, ny, std::max(1, s), kWfCyan);
+      p.fill_circle(cx + dx, cy + dy, std::max(2, 2 * s), kWfNight);
+    }
+
+    // The time, centred high: find the largest scale that fits inside the ring.
+    int k = 2;
+    for (int kk = 8; kk >= 2; --kk) {
+      if (Canvas::text_width(m.clock_time, kk) <= W - 2 * margin - 4 * s) { k = kk; break; }
+    }
+    const int time_y = cy + dy - 4 * s;
+    p.text(cx + dx - Canvas::text_width(m.clock_time, k) / 2, time_y, m.clock_time, k, kWfAmber);
+
+    // The date, parchment, beneath the time.
+    const int date_y = time_y + Canvas::line_height(k) + s;
+    const int ds = Canvas::text_width(m.clock_date, s) <= W - 2 * margin ? s : 1;
+    p.text(cx + dx - Canvas::text_width(m.clock_date, ds) / 2, date_y, m.clock_date, ds, kWfBone);
+
+    // A small mascot presence in the upper band, so Hermes is never fully gone.
+    const mascot::Bitmap face = mascot::pick(48, mascot::Frame::Idle, m.face);
+    if (face.bits) {
+      draw_face(p, cx + dx - face.size / 2, margin + dy, face, m.face, kWfCyan);
+    }
+
+    // The "mana" bar: battery as segmented cells along the bottom. Segments fill
+    // from the left; the fill colour goes cyan (full) -> amber -> red (low).
+    const int bar_w = std::max(60, W - 8 * margin);
+    const int bar_x = (W - bar_w) / 2;
+    const int bar_h = std::max(4, 2 * s);
+    const int bar_y = H - margin - bar_h - 2 * s;
+    const int segs = 10;
+    const int seg_w = (bar_w - (segs - 1) * s) / segs;
+    const int8_t level = m.battery;
+    const int filled = level < 0 ? 0 : std::clamp<int>((level + 4) * segs / 100, 0, segs);
+    for (int i = 0; i < segs; ++i) {
+      const int x = bar_x + i * (seg_w + s);
+      const uint16_t col = i < filled
+                               ? (level < 20 ? kRed : level < 45 ? kWfAmber : kWfMana)
+                               : kWfManaDim;
+      p.fill_rect(x, bar_y, seg_w, bar_h, col);
+    }
+    // Rune label under the mana bar: a battery glyph + percent in dim cyan.
+    const std::string mana = "MANA " + std::to_string(level < 0 ? 0 : level) + "%";
+    p.text(cx + dx - Canvas::text_width(mana, 1) / 2, bar_y + bar_h + s, mana, 1, kWfCyanDim);
+  });
+}
+
 void Ui::draw_clock(const UiModel& m) {
   // The ring's ticks go on with the clock: each push paints them, turned with this minute's
   // shift (edge_ring), and a new second moves only the dot (draw_frame, update_ring).
