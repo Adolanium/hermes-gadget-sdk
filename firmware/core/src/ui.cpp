@@ -1125,7 +1125,6 @@ void Ui::draw_wayfinder(const UiModel& m) {
   const int cx = W / 2 + shift.dx;
   const int cy = H / 2 + shift.dy;
 
-  // Apple Watch Ultra Wayfinder 16-Bit Pixel Palette
   constexpr uint16_t kUltraBlack   = rgb565(0, 0, 0);
   constexpr uint16_t kUltraBezel   = rgb565(24, 30, 42);
   constexpr uint16_t kUltraWhite   = rgb565(242, 246, 250);
@@ -1153,14 +1152,12 @@ void Ui::draw_wayfinder(const UiModel& m) {
     Canvas p = panel_canvas();
     p.fill_rect(0, 0, W, H, kUltraBlack);
 
-    // 1. 16-bit Pixel Outer Frame & Top Red Pip
     p.fill_rect(6, 6, W - 12, 3, kUltraBezel);
     p.fill_rect(6, H - 9, W - 12, 3, kUltraBezel);
     p.fill_rect(6, 6, 3, H - 12, kUltraBezel);
     p.fill_rect(W - 9, 6, 3, H - 12, kUltraBezel);
     p.fill_rect(cx - 5, 18, 10, 10, kRed);
 
-    // 2. Four Corner Complications
     const int pad = 14;
     p.text(pad, 16, m.clock_time.empty() ? "10:09" : m.clock_time, 2, kUltraWhite);
     p.text(pad, 36, "HERMES", 1, kUltraOrange);
@@ -1176,7 +1173,6 @@ void Ui::draw_wayfinder(const UiModel& m) {
     const std::string br_txt = "528 * 61 * 12";
     p.text(W - pad - Canvas::text_width(br_txt, 1), H - 28, br_txt, 1, kUltraPink);
 
-    // 3. Crisp White Outer Watch Dial Ring
     p.fill_circle(cx, cy, r_outer, kUltraWhite);
     p.ring(cx, cy, r_outer, 2, kUltraBezel);
 
@@ -1201,14 +1197,12 @@ void Ui::draw_wayfinder(const UiModel& m) {
       }
     }
 
-    // 4. Inner Black Ring + Signature Wayfinder Orange Bezel + Black Core
     p.fill_circle(cx, cy, r_black, kUltraInk);
     p.ring(cx, cy, r_black, 2, kDim);
     p.fill_circle(cx, cy, r_orange, kUltraOrange);
     p.ring(cx, cy, r_orange, 2, kUltraOrange2);
     p.fill_circle(cx, cy, r_core, kUltraBlack);
 
-    // 5. Center Date & Three Circular Sub-Dials
     const std::string d_short = m.clock_date.empty() ? "MON 14" : fit(m.clock_date, 8);
     p.text(cx - Canvas::text_width(d_short, 1) / 2, cy - r_core + 20, d_short, 1, kUltraWhite);
 
@@ -1232,7 +1226,6 @@ void Ui::draw_wayfinder(const UiModel& m) {
     p.fill_rect(cx, sb_y - 8, 2, 17, kUltraWhite);
     p.text(cx - 3, sb_y - 17, "N", 1, kUltraOrange);
 
-    // 6. Chunky 16-Bit Analog Hands
     auto draw_hand = [&](double deg, int len, int thick, uint16_t col, int tail = 0) {
       const double rad = (deg - 90.0) * 3.14159265358979 / 180.0;
       const double cs = std::cos(rad), sn = std::sin(rad);
@@ -1251,7 +1244,6 @@ void Ui::draw_wayfinder(const UiModel& m) {
     draw_hand(min_deg,  r_outer - 22, 5, kUltraWhite);
     draw_hand(sec_deg,  r_outer - 12, 3, kUltraOrange, 18);
 
-    // Center Pin Cap
     p.fill_circle(cx, cy, 6, kUltraOrange);
     p.fill_circle(cx, cy, 3, kUltraWhite);
   });
