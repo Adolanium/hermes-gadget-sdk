@@ -1899,6 +1899,26 @@ void App::on_button(Button button, bool pressed, bool touch) {
       return;
     }
   }
+  if (touch && pressed && !face_down_ && !display_sleeping_ && !display_dimmed_ &&
+      !screen_busy() && !settings_open()) {
+    static uint32_t s_last_tap_ms = 0;
+    const uint32_t t_now = now();
+    if (s_last_tap_ms != 0 && (t_now - s_last_tap_ms) <= 450) {
+      s_last_tap_ms = 0;
+      activity_at_ = t_now;
+      clock_rest_at_ = t_now;
+      clock_showing_ = !clock_showing_;
+      apply_backlight();
+      if (ui_) ui_->invalidate();
+      update_model();
+      return;
+    }
+    s_last_tap_ms = t_now;
+    if (clock_showing_) {
+      wake_buttons_ |= bit;
+      return;
+    }
+  }
   if (pressed && wake_display()) {
     // With wake_talk, the TALK key that lights the screen goes on to talk, as on a lit screen. A
     // face-down gadget, the alarm, a question, the menu, or no Hermes to talk to: it only wakes.

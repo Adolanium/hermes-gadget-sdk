@@ -56,9 +56,7 @@ bool App::wake_display() {
   }
   activity_at_ = now();
   const bool sleeping = display_sleeping_;
-  const bool was_clock = clock_showing_;
-  clock_showing_ = false;
-  if (display_dimmed_ || sleeping || was_clock) {
+  if (display_dimmed_ || sleeping) {
     if (sleeping && reply_unread_ && mode_ == Mode::Idle && !reply_.empty()) {
       reply_until_ = now() + kReplyLingerMs;
       scroll_ = 0;
@@ -315,34 +313,12 @@ bool App::can_sleep_face_down() const {
 bool App::face_down_sleep_enabled() const { return can_sleep_face_down() && face_down_sleep_; }
 
 void App::on_motion(int16_t x_mg, int16_t y_mg, int16_t z_mg) {
-  if (s_has_prev_motion && !face_down_ && !display_sleeping_) {
-    const int delta_x = std::abs(static_cast<int>(x_mg) - static_cast<int>(s_prev_x));
-    const int delta_y = std::abs(static_cast<int>(y_mg) - static_cast<int>(s_prev_y));
-    const uint32_t t = now();
-    if ((delta_x + delta_y) > 1150 && (t - s_last_flick_ms) > 900) {
-      s_last_flick_ms = t;
-      activity_at_ = t;
-      clock_rest_at_ = t;
-      if (!screen_busy() && !settings_open()) {
-        clock_showing_ = !clock_showing_;
-        apply_backlight();
-        if (ui_) ui_->invalidate();
-        update_model();
-      }
-    }
-  }
-  s_prev_x = x_mg;
-  s_prev_y = y_mg;
-  s_prev_z = z_mg;
-  s_has_prev_motion = true;
-
   motion_[0] = x_mg;
   motion_[1] = y_mg;
   motion_[2] = z_mg;
   motion_at_ = now();
   motion_seen_ = true;
 }
-
 void App::motion_tick() {
   if (!motion_seen_) return;
   const uint32_t t = now() | 1u;
