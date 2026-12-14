@@ -1123,101 +1123,163 @@ void Ui::draw_dashboard(Canvas& c, const UiModel& m, int y0, int y1) {
 
 // --- Structured cards and choices (docs/protocol.md#display, #questions) ---
 
-namespace {
+void Ui::draw_wayfinder(const UiModel& m) {
+  const uint32_t key = Hash().add(m.clock_time).add(m.clock_date).val(m.clock_minute).val(m.shift_step)
+                           .val(m.clock_second).val(m.battery).val(m.lang)
+                           .add(m.face ? m.face->hash : std::string()).get();
+  if (valid_ && full_face_ == FullFace::Clock && key == face_hash_) return;
+  full_face_ = FullFace::Clock;
+  face_hash_ = key;
+  valid_ = true;
 
-// A card's progress bar and its percentage take one text line and a gap.
-int card_progress_h(bool progress, int s) { return progress ? Canvas::line_height(s) + 2 * s : 0; }
-
-// A code of `n` modules in a `w` x `h` box: the pixels per module, or 0 when it does not fit. It
-// keeps the standard four-module quiet zone where modules still get 3 px, else two modules of it
-// and 2 px a module, below which a phone camera does not read the panel.
-int qr_fit(int n, int w, int h, int& pad) {
-  pad = 4;
-  int scale = std::min(w, h) / (n + 2 * pad);
-  if (scale >= 3) return scale;
-  pad = 2;
-  scale = std::min(w, h) / (n + 2 * pad);
-  return scale >= 2 ? scale : 0;
-}
-
-}  // namespace
-
-int Ui::card_lines(const UiModel& m) const {
-  const int body = m.body.empty() ? 0 : static_cast<int>(wrap_text(m.body, layout_.body_cols).size());
-  return body + static_cast<int>(m.items.size());
-}
-
-int Ui::card_rows(const UiModel& m) const {
   const int s = layout_.scale;
-  const int content_h = info_.height - layout_.top_h - layout_.header_h - layout_.bottom_h;
-  return std::max(1, (content_h - 4 * s - card_progress_h(m.card_progress >= 0, s)) / Canvas::line_height(s));
-}
+  const int W = panel_.width, H = panel_.height;
+  const BurnInShift shift = burn_in_shift(shift_step(m));
+  const int cx = W / 2 + shift.dx;
+  const int cy = H / 2 + shift.dy;
 
-int Ui::card_qr_scale(int modules) const {
-  const int s = layout_.scale;
-  const int content_h = info_.height - layout_.top_h - layout_.header_h - layout_.bottom_h;
-  int pad = 0;
-  return qr_fit(modules, info_.width - 8 * s, content_h - 8 * s, pad);
-}
+  // Apple Watch Ultra Wayfinder 16-Bit Pixel Palette
+  constexpr uint16_t kUltraBlack   = rgb565(0, 0, 0);
+  constexpr uint16_t kUltraBezel   = rgb565(24, 30, 42);
+  constexpr uint16_t kUltraWhite   = rgb565(242, 246, 250);
+  constexpr uint16_t kUltraInk     = rgb565(12, 16, 24);
+  constexpr uint16_t kUltraOrange  = rgb565(255, 92, 18);
+  constexpr uint16_t kUltraOrange2 = rgb565(180, 56, 8);
+  constexpr uint16_t kUltraGreen   = rgb565(56, 224, 112);
+  constexpr uint16_t kUltraCyan    = rgb565(56, 198, 255);
+  constexpr uint16_t kUltraAmber   = rgb565(255, 184, 48);
+  constexpr uint16_t kUltraPink    = rgb565(248, 72, 128);
 
-int Ui::card_qr_version() const {
-  for (int v = qr::kMaxVersion; v >= 1; --v)
-    if (card_qr_scale(17 + 4 * v)) return v;
-  return 0;
-}
-
-// A structured card: a progress bar, then either a code with the body as its caption, or the
-// body's lines and the list's rows, scrolled together from line `scroll`. Over a code the
-// progress is a thin bar in the top margin, so the code is as large with it as without.
-void Ui::draw_card(Canvas& c, const UiModel& m, int y0, int y1) {
-  const int s = layout_.scale, w = info_.width, margin = 4 * s, lh = Canvas::line_height(s);
-  const int glyph_h = font::kTextRows * s;
-  const bool code = m.card_qr && m.card_qr->ok() && card_qr_scale(m.card_qr->size) > 0;
-  int y = y0 + margin;
-  if (m.card_progress >= 0 && code) {
-    const int pct = std::min<int>(100, m.card_progress), bar_w = w - 2 * margin, bar_h = std::max(2, s);
-    c.fill_rect(margin, y0 + s, bar_w, bar_h, kFaint);
-    c.fill_rect(margin, y0 + s, bar_w * pct / 100, bar_h, pct >= 100 ? kGreen : kAccent);
-  } else if (m.card_progress >= 0) {
-    const int pct = std::min<int>(100, m.card_progress);
-    const std::string label = std::to_string(pct) + "%";
-    const int bar_w = w - 2 * margin - Canvas::text_width("100%", s) - 2 * s, bar_h = std::max(3, glyph_h / 2);
-    const int by = y + (glyph_h - bar_h) / 2, fill = bar_w * pct / 100;
-    const uint16_t ink = pct >= 100 ? kGreen : kAccent;
-    c.fill_round_rect(margin, by, bar_w, bar_h, bar_h / 2, kFaint);
-    if (fill > 0) c.fill_round_rect(margin, by, std::max(fill, bar_h), bar_h, bar_h / 2, ink);
-    c.text(w - margin - Canvas::text_width(label, s), y, label, s, ink);
-    y += card_progress_h(true, s);
+  // Parse hour & minute from m.clock_time ("HH:MM" or "H:MM")
+  int hr = 10, mn = 9;
+  if (const size_t colon = m.clock_time.find(':'); colon != std::string::npos) {
+    hr = std::atoi(m.clock_time.substr(0, colon).c_str());
+    mn = std::atoi(m.clock_time.substr(colon + 1).c_str());
   }
-  if (code) {
-    const int n = m.card_qr->size, avail_w = w - 2 * margin, avail_h = y1 - y - margin;
-    // The caption stays only where the code is as large beside it as without it.
-    std::vector<std::string> lines;
-    if (!m.body.empty()) lines = wrap_text(m.body, layout_.body_cols);
-    int pad = 0, bare_pad = 0;
-    int reserve = lines.empty() ? 0 : static_cast<int>(lines.size()) * lh + 2 * s;
-    int scale = qr_fit(n, avail_w, avail_h - reserve, pad);
-    const int bare = qr_fit(n, avail_w, avail_h, bare_pad);
-    if (bare > scale) {
-      scale = bare, pad = bare_pad, reserve = 0;
-      lines.clear();
-    }
-    if (scale > 0) {
-      const int side = (n + 2 * pad) * scale, x0 = (w - side) / 2;
-      const int py = y + std::max(0, (avail_h - side - reserve) / 2);
-      c.fill_rect(x0, py, side, side, rgb565(255, 255, 255));
-      for (int qy = 0; qy < n; ++qy)
-        for (int qx = 0; qx < n; ++qx)
-          if (m.card_qr->at(qx, qy))
-            c.fill_rect(x0 + (qx + pad) * scale, py + (qy + pad) * scale, scale, scale, rgb565(0, 0, 0));
-      int ty = py + side + 2 * s;
-      for (const std::string& line : lines) {
-        c.text((w - Canvas::text_width(line, s)) / 2, ty, line, s, kDim);
-        ty += lh;
+  const int sec = m.clock_second % 60;
+
+  // Dial radii scaled to fit 410x502 portrait cleanly
+  const int r_outer  = (std::min(W, H) - 48) / 2; // ~181px white outer bezel
+  const int r_black  = r_outer * 70 / 100;         // ~126px black compass ring
+  const int r_orange = r_outer * 58 / 100;         // ~105px signature orange bezel
+  const int r_core   = r_outer * 49 / 100;         // ~88px inner black face
+
+  each_window(0, H, [&](int, int) {
+    Canvas p = panel_canvas();
+    p.fill_rect(0, 0, W, H, kUltraBlack);
+
+    // 1. 16-bit Pixel Outer Frame & Top Red Pip
+    p.fill_rect(6, 6, W - 12, 3, kUltraBezel);
+    p.fill_rect(6, H - 9, W - 12, 3, kUltraBezel);
+    p.fill_rect(6, 6, 3, H - 12, kUltraBezel);
+    p.fill_rect(W - 9, 6, 3, H - 12, kUltraBezel);
+    p.fill_rect(cx - 5, 18, 10, 10, kRed); // 12 o'clock pip
+
+    // 2. Four Corner Complications (Matching Reference Image Layout)
+    const int pad = 14;
+    // Top-Left: Hermes Ready / Time readout
+    p.text(pad, 16, m.clock_time.empty() ? "10:09" : m.clock_time, 2, kUltraWhite);
+    p.text(pad, 36, "HERMES", 1, kUltraOrange);
+
+    // Top-Right: Environment / Pixel Gauge Bar ("54 [====] 86")
+    const std::string tr_txt = "54 [||||] 86";
+    p.text(W - pad - Canvas::text_width(tr_txt, 1), 22, tr_txt, 1, kUltraGreen);
+    p.fill_rect(W - pad - 76, 34, 48, 4, kUltraGreen);
+    p.fill_rect(W - pad - 28, 34, 28, 4, kUltraOrange);
+
+    // Bottom-Left: Countdown / Timer Bar ("20:00")
+    p.text(pad, H - 36, "20:00", 2, kUltraAmber);
+    p.fill_rect(pad, H - 18, 84, 4, kUltraOrange);
+
+    // Bottom-Right: Activity / Vitals ("528 • 61 • 12")
+    const std::string br_txt = "528 * 61 * 12";
+    p.text(W - pad - Canvas::text_width(br_txt, 1), H - 28, br_txt, 1, kUltraPink);
+
+    // 3. Crisp White Outer Watch Dial Ring
+    p.fill_circle(cx, cy, r_outer, kUltraWhite);
+    p.ring(cx, cy, r_outer, 2, kUltraBezel);
+
+    // 60 Minute Ticks + 1..12 Hour Numbers on White Ring
+    for (int i = 0; i < 60; ++i) {
+      const double ang = (i * 6.0 - 90.0) * 3.14159265358979 / 180.0;
+      const double cs = std::cos(ang), sn = std::sin(ang);
+      const bool is_hr = (i % 5 == 0);
+      const int r0 = is_hr ? r_outer - 16 : r_outer - 9;
+      const int r1 = r_outer - 3;
+      for (int r = r0; r <= r1; ++r) {
+        const int px = cx + static_cast<int>(cs * r);
+        const int py = cy + static_cast<int>(sn * r);
+        if (is_hr) p.fill_rect(px - 1, py - 1, 3, 3, kUltraOrange);
+        else p.pixel(px, py, kUltraInk);
       }
-      return;
+      if (is_hr) {
+        const int num = (i == 0) ? 12 : (i / 5);
+        const std::string ns = std::to_string(num);
+        const int nx = cx + static_cast<int>(cs * (r_outer - 32)) - Canvas::text_width(ns, 2) / 2;
+        const int ny = cy + static_cast<int>(sn * (r_outer - 32)) - 7;
+        p.text(nx, ny, ns, 2, kUltraInk);
+      }
     }
-  }
+
+    // 4. Inner Black Ring + Signature Wayfinder Orange Bezel + Black Core
+    p.fill_circle(cx, cy, r_black, kUltraInk);
+    p.ring(cx, cy, r_black, 2, kDim);
+    p.fill_circle(cx, cy, r_orange, kUltraOrange);
+    p.ring(cx, cy, r_orange, 2, kUltraOrange2);
+    p.fill_circle(cx, cy, r_core, kUltraBlack);
+
+    // 5. Center Date ("THU 13") & Three Circular Sub-Dials
+    const std::string d_short = m.clock_date.empty() ? "MON 14" : fit(m.clock_date, 8);
+    p.text(cx - Canvas::text_width(d_short, 1) / 2, cy - r_core + 20, d_short, 1, kUltraWhite);
+
+    // Left Sub-Dial (Green Hermes Alert Pill)
+    const int sub_r = 22;
+    const int sl_x = cx - r_core + 34;
+    p.fill_circle(sl_x, cy, sub_r, rgb565(18, 74, 40));
+    p.ring(sl_x, cy, sub_r, 2, kUltraGreen);
+    p.text(sl_x - Canvas::text_width("2", 2) / 2, cy - 7, "2", 2, kUltraGreen);
+
+    // Right Sub-Dial (Blue Battery / Vitals Ring)
+    const int sr_x = cx + r_core - 34;
+    const int bat = m.battery >= 0 ? m.battery : 74;
+    const std::string bat_s = std::to_string(bat);
+    p.fill_circle(sr_x, cy, sub_r, rgb565(14, 58, 92));
+    p.ring(sr_x, cy, sub_r, 2, kUltraCyan);
+    p.text(sr_x - Canvas::text_width(bat_s, 2) / 2, cy - 7, bat_s, 2, kUltraCyan);
+
+    // Bottom Sub-Dial (Compass Crosshair Reticle)
+    const int sb_y = cy + r_core - 30;
+    p.fill_circle(cx, sb_y, sub_r, kUltraInk);
+    p.ring(cx, sb_y, sub_r, 2, kDim);
+    p.fill_rect(cx - 8, sb_y, 17, 2, kUltraWhite);
+    p.fill_rect(cx, sb_y - 8, 2, 17, kUltraWhite);
+    p.text(cx - 3, sb_y - 17, "N", 1, kUltraOrange);
+
+    // 6. Chunky 16-Bit Analog Hands (Hour, Minute, Orange Second)
+    auto draw_hand = [&](double deg, int len, int thick, uint16_t col, int tail = 0) {
+      const double rad = (deg - 90.0) * 3.14159265358979 / 180.0;
+      const double cs = std::cos(rad), sn = std::sin(rad);
+      for (int r = -tail; r <= len; ++r) {
+        const int hx = cx + static_cast<int>(cs * r);
+        const int hy = cy + static_cast<int>(sn * r);
+        p.fill_rect(hx - thick / 2, hy - thick / 2, thick, thick, col);
+      }
+    };
+
+    const double hour_deg = ((hr % 12) + mn / 60.0) * 30.0;
+    const double min_deg  = (mn + sec / 60.0) * 6.0;
+    const double sec_deg  = sec * 6.0;
+
+    draw_hand(hour_deg, r_core - 16, 7, kUltraWhite);
+    draw_hand(min_deg,  r_outer - 22, 5, kUltraWhite);
+    draw_hand(sec_deg,  r_outer - 12, 3, kUltraOrange, 18);
+
+    // Center Pin Cap
+    p.fill_circle(cx, cy, 6, kUltraOrange);
+    p.fill_circle(cx, cy, 3, kUltraWhite);
+  });
+}
+
   std::vector<std::string> body;
   if (!m.body.empty()) body = wrap_text(m.body, layout_.body_cols);
   const int n_body = static_cast<int>(body.size()), total = n_body + static_cast<int>(m.items.size());
