@@ -718,6 +718,7 @@ void Ui::draw_frame(const UiModel& m) {
 }
 
 void Ui::draw_top(Canvas& c, const UiModel& m) {
+  const int s = layout_.scale;
   const int w = info_.width;
   c.fill_rect(0, 0, w, layout_.top_h, panel_.round ? bg_ : kBar);
   uint16_t dot = kRed;
@@ -1119,7 +1120,6 @@ void Ui::draw_wayfinder(const UiModel& m) {
   face_hash_ = key;
   valid_ = true;
 
-  const int s = layout_.scale;
   const int W = panel_.width, H = panel_.height;
   const BurnInShift shift = burn_in_shift(shift_step(m));
   const int cx = W / 2 + shift.dx;
@@ -1137,7 +1137,6 @@ void Ui::draw_wayfinder(const UiModel& m) {
   constexpr uint16_t kUltraAmber   = rgb565(255, 184, 48);
   constexpr uint16_t kUltraPink    = rgb565(248, 72, 128);
 
-  // Parse hour & minute from m.clock_time ("HH:MM" or "H:MM")
   int hr = 10, mn = 9;
   if (const size_t colon = m.clock_time.find(':'); colon != std::string::npos) {
     hr = std::atoi(m.clock_time.substr(0, colon).c_str());
@@ -1145,11 +1144,10 @@ void Ui::draw_wayfinder(const UiModel& m) {
   }
   const int sec = m.clock_second % 60;
 
-  // Dial radii scaled to fit 410x502 portrait cleanly
-  const int r_outer  = (std::min(W, H) - 48) / 2; // ~181px white outer bezel
-  const int r_black  = r_outer * 70 / 100;         // ~126px black compass ring
-  const int r_orange = r_outer * 58 / 100;         // ~105px signature orange bezel
-  const int r_core   = r_outer * 49 / 100;         // ~88px inner black face
+  const int r_outer  = (std::min(W, H) - 48) / 2;
+  const int r_black  = r_outer * 70 / 100;
+  const int r_orange = r_outer * 58 / 100;
+  const int r_core   = r_outer * 49 / 100;
 
   each_window(0, H, [&](int, int) {
     Canvas p = panel_canvas();
@@ -1160,25 +1158,21 @@ void Ui::draw_wayfinder(const UiModel& m) {
     p.fill_rect(6, H - 9, W - 12, 3, kUltraBezel);
     p.fill_rect(6, 6, 3, H - 12, kUltraBezel);
     p.fill_rect(W - 9, 6, 3, H - 12, kUltraBezel);
-    p.fill_rect(cx - 5, 18, 10, 10, kRed); // 12 o'clock pip
+    p.fill_rect(cx - 5, 18, 10, 10, kRed);
 
-    // 2. Four Corner Complications (Matching Reference Image Layout)
+    // 2. Four Corner Complications
     const int pad = 14;
-    // Top-Left: Hermes Ready / Time readout
     p.text(pad, 16, m.clock_time.empty() ? "10:09" : m.clock_time, 2, kUltraWhite);
     p.text(pad, 36, "HERMES", 1, kUltraOrange);
 
-    // Top-Right: Environment / Pixel Gauge Bar ("54 [====] 86")
     const std::string tr_txt = "54 [||||] 86";
     p.text(W - pad - Canvas::text_width(tr_txt, 1), 22, tr_txt, 1, kUltraGreen);
     p.fill_rect(W - pad - 76, 34, 48, 4, kUltraGreen);
     p.fill_rect(W - pad - 28, 34, 28, 4, kUltraOrange);
 
-    // Bottom-Left: Countdown / Timer Bar ("20:00")
     p.text(pad, H - 36, "20:00", 2, kUltraAmber);
     p.fill_rect(pad, H - 18, 84, 4, kUltraOrange);
 
-    // Bottom-Right: Activity / Vitals ("528 • 61 • 12")
     const std::string br_txt = "528 * 61 * 12";
     p.text(W - pad - Canvas::text_width(br_txt, 1), H - 28, br_txt, 1, kUltraPink);
 
@@ -1186,7 +1180,6 @@ void Ui::draw_wayfinder(const UiModel& m) {
     p.fill_circle(cx, cy, r_outer, kUltraWhite);
     p.ring(cx, cy, r_outer, 2, kUltraBezel);
 
-    // 60 Minute Ticks + 1..12 Hour Numbers on White Ring
     for (int i = 0; i < 60; ++i) {
       const double ang = (i * 6.0 - 90.0) * 3.14159265358979 / 180.0;
       const double cs = std::cos(ang), sn = std::sin(ang);
@@ -1215,18 +1208,16 @@ void Ui::draw_wayfinder(const UiModel& m) {
     p.ring(cx, cy, r_orange, 2, kUltraOrange2);
     p.fill_circle(cx, cy, r_core, kUltraBlack);
 
-    // 5. Center Date ("THU 13") & Three Circular Sub-Dials
+    // 5. Center Date & Three Circular Sub-Dials
     const std::string d_short = m.clock_date.empty() ? "MON 14" : fit(m.clock_date, 8);
     p.text(cx - Canvas::text_width(d_short, 1) / 2, cy - r_core + 20, d_short, 1, kUltraWhite);
 
-    // Left Sub-Dial (Green Hermes Alert Pill)
     const int sub_r = 22;
     const int sl_x = cx - r_core + 34;
     p.fill_circle(sl_x, cy, sub_r, rgb565(18, 74, 40));
     p.ring(sl_x, cy, sub_r, 2, kUltraGreen);
     p.text(sl_x - Canvas::text_width("2", 2) / 2, cy - 7, "2", 2, kUltraGreen);
 
-    // Right Sub-Dial (Blue Battery / Vitals Ring)
     const int sr_x = cx + r_core - 34;
     const int bat = m.battery >= 0 ? m.battery : 74;
     const std::string bat_s = std::to_string(bat);
@@ -1234,7 +1225,6 @@ void Ui::draw_wayfinder(const UiModel& m) {
     p.ring(sr_x, cy, sub_r, 2, kUltraCyan);
     p.text(sr_x - Canvas::text_width(bat_s, 2) / 2, cy - 7, bat_s, 2, kUltraCyan);
 
-    // Bottom Sub-Dial (Compass Crosshair Reticle)
     const int sb_y = cy + r_core - 30;
     p.fill_circle(cx, sb_y, sub_r, kUltraInk);
     p.ring(cx, sb_y, sub_r, 2, kDim);
@@ -1242,7 +1232,7 @@ void Ui::draw_wayfinder(const UiModel& m) {
     p.fill_rect(cx, sb_y - 8, 2, 17, kUltraWhite);
     p.text(cx - 3, sb_y - 17, "N", 1, kUltraOrange);
 
-    // 6. Chunky 16-Bit Analog Hands (Hour, Minute, Orange Second)
+    // 6. Chunky 16-Bit Analog Hands
     auto draw_hand = [&](double deg, int len, int thick, uint16_t col, int tail = 0) {
       const double rad = (deg - 90.0) * 3.14159265358979 / 180.0;
       const double cs = std::cos(rad), sn = std::sin(rad);

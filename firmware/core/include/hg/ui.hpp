@@ -181,7 +181,7 @@ struct UiModel {
   std::string clock_time, clock_date;
   uint8_t clock_minute = 0;
   uint8_t clock_second = 0;
-  bool wayfinder = false;  // Screen::Clock: draw the retro-fantasy face instead of the plain clock
+  bool wayfinder = true;  // Screen::Clock: draw the retro-fantasy face instead of the plain clock
 };
 
 struct UiLayout {
