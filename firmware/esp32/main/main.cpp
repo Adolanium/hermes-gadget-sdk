@@ -963,6 +963,14 @@ extern "C" void app_main(void) {
 #endif
         app.on_transport_closed("disconnected");
     }
+#if !CONFIG_HG_BOARD_ESP32_CYD
+    // The same for the relay: a session end whose RelayClosed event was dropped.
+    // Only the phone's session is the app's; the app ignores a second close.
+    if (g_relay.take_lost() && g_link.active() == hg::LinkPath::Phone) {
+      g_link.on_closed();
+      app.on_transport_closed("relay closed");
+    }
+#endif
     g_transport.set_metering(app.in_turn());  // the uplink line, while recording, waiting or replying
     // Waiting would leave the device answering nothing until someone resets it.
     if (g_transport.stuck()) {

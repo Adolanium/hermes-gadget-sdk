@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <sys/time.h>
+#include <vector>
 
 #include "freertos/FreeRTOS.h"  // must precede every other FreeRTOS header
 
@@ -134,6 +135,12 @@ void init();
 // Copies `data`. Returns false (and drops the event) when the queue is full.
 bool post(EventType type, const void* data = nullptr, size_t len = 0, uint32_t generation = 0,
           ConsoleRequest* console = nullptr);
+// For a sender that must not wait where it builds its events (under a lock):
+// copy() each payload there, then post_copied() the events once the lock is
+// released. copy() returns null when out of memory, logged and counted as a drop;
+// post_copied() takes ev.data, and frees it (logged and counted) when the queue is full.
+uint8_t* copy(const void* data, size_t len);
+bool post_copied(const Event& ev);
 bool receive(Event& out, TickType_t wait);
 void release(Event& ev);
 // {waiting, peak, depth, dropped} for `diag`: a full queue drops touches, keys and audio.
@@ -1067,6 +1074,12 @@ class BleRelayTransport final : public hg::Transport {
   bool send_binary(const uint8_t* data, size_t len) override;
   void close() override;
   uint32_t generation() const { return gen_.load(); }
+  // True once if the current session ended. Backs up the RelayClosed event, which
+  // a full event queue can drop; harmless when that event was delivered too.
+  bool take_lost() {
+    const uint32_t g = lost_.exchange(0);
+    return g && g == gen_.load();
+  }
   bool session_open() const;
   std::string last_error() const;
   void on_sync();  // NimBLE host task
@@ -1078,6 +1091,7 @@ class BleRelayTransport final : public hg::Transport {
     uint8_t* data;
     size_t len;
   };
+  class Locked;  // holds mutex_, and posts the events made under it once released
   static int on_l2cap(ble_l2cap_event* event, void* arg);
   static void on_pump(ble_npl_event* ev);
   static void on_tick(ble_npl_event* ev);
@@ -1089,11 +1103,13 @@ class BleRelayTransport final : public hg::Transport {
   PhoneLink* phone_ = nullptr;
   hg::RelayLink* link_ = nullptr;  // made in begin(), never freed
   mutable std::mutex mutex_;
+  std::vector<Event> pending_;  // under mutex_: RelayLink's events, posted after it is released
   QueueHandle_t tx_ = nullptr;
   std::atomic<ble_l2cap_chan*> chan_{nullptr};
   std::atomic<uint32_t> epoch_{0};  // bumped when a channel opens or closes
   std::atomic<uint16_t> peer_sdu_{kSdu};
   std::atomic<uint32_t> gen_{0};
+  std::atomic<uint32_t> lost_{0};  // the generation whose session ended (0: none)
   std::atomic<bool> wanted_{false};
   std::string url_, subprotocol_;
   // NimBLE host task only.

@@ -43,6 +43,37 @@ void init() {
 #endif
 }
 
+uint8_t* copy(const void* data, size_t len) {
+  // Payloads may be large (WebSocket frames): prefer PSRAM when present.
+  auto* out = static_cast<uint8_t*>(heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!out) out = static_cast<uint8_t*>(malloc(len + 1));
+  if (!out) {
+    ESP_LOGW(TAG, "out of memory for a %u byte event", static_cast<unsigned>(len));
+    dropped.fetch_add(1, std::memory_order_relaxed);
+    return nullptr;
+  }
+  std::memcpy(out, data, len);
+  out[len] = 0;
+  return out;
+}
+
+namespace {
+// Takes ev.data: freed here when the queue stays full for `wait`.
+bool enqueue(const Event& ev, TickType_t wait) {
+  if (xQueueSend(queue, &ev, wait) != pdTRUE) {
+    ESP_LOGW(TAG, "event queue full; dropping event %d", static_cast<int>(ev.type));
+    free(ev.data);
+    dropped.fetch_add(1, std::memory_order_relaxed);
+    return false;
+  }
+  const uint32_t waiting = uxQueueMessagesWaiting(queue);
+  uint32_t seen = peak.load(std::memory_order_relaxed);
+  while (waiting > seen && !peak.compare_exchange_weak(seen, waiting, std::memory_order_relaxed)) {
+  }
+  return true;
+}
+}  // namespace
+
 /** Copy a payload into the app queue; the caller retains its source storage.
  * Cardputer firmware frames wait for a bounded receive slot before allocation.
  * The source must remain valid throughout that wait. Failed admission returns
@@ -58,39 +89,28 @@ bool post(EventType type, const void* data, size_t len, uint32_t generation, Con
   }
 #endif
   if (data && len) {
-    // Payloads may be large (WebSocket frames): prefer PSRAM when present.
-    ev.data = static_cast<uint8_t*>(heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
-    if (!ev.data) ev.data = static_cast<uint8_t*>(malloc(len + 1));
+    ev.data = copy(data, len);
     if (!ev.data) {
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
       if (firmware) xSemaphoreGive(firmware_slots);
 #endif
-      ESP_LOGW(TAG, "out of memory for a %u byte event", static_cast<unsigned>(len));
-      dropped.fetch_add(1, std::memory_order_relaxed);
       return false;
     }
-    std::memcpy(ev.data, data, len);
-    ev.data[len] = 0;
   }
   TickType_t wait = pdMS_TO_TICKS(20);
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
   if (firmware) wait = pdMS_TO_TICKS(2000);
 #endif
-  if (xQueueSend(queue, &ev, wait) != pdTRUE) {
+  if (!enqueue(ev, wait)) {
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
     if (firmware) xSemaphoreGive(firmware_slots);
 #endif
-    ESP_LOGW(TAG, "event queue full; dropping event %d", static_cast<int>(type));
-    free(ev.data);
-    dropped.fetch_add(1, std::memory_order_relaxed);
     return false;
-  }
-  const uint32_t waiting = uxQueueMessagesWaiting(queue);
-  uint32_t seen = peak.load(std::memory_order_relaxed);
-  while (waiting > seen && !peak.compare_exchange_weak(seen, waiting, std::memory_order_relaxed)) {
   }
   return true;
 }
+
+bool post_copied(const Event& ev) { return enqueue(ev, pdMS_TO_TICKS(20)); }
 
 hg::json::Value stats() {
   hg::json::Value s = hg::json::Value::object();
