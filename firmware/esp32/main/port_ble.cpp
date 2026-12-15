@@ -458,9 +458,6 @@ void PhoneLink::set_relay_wanted(bool wanted) {
   schedule(&g_relay_ev);
 }
 
-// temporary: port_ble_relay.cpp replaces this (next task)
-void ble_relay_on_sync() {}
-
 #endif  // CONFIG_BT_NIMBLE_ENABLED
 
 }  // namespace hgp

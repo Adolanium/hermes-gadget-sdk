@@ -414,6 +414,11 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::TimeSynced:
       g_time.on_synced();  // writes the RTC from the now-set clock
       break;
+    case EventType::RelayOpen:
+    case EventType::RelayText:
+    case EventType::RelayBinary:
+    case EventType::RelayClosed:
+      break;  // the phone relay (BleRelayTransport) isn't wired in yet
   }
 }
 

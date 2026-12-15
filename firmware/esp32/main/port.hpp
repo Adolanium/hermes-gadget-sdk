@@ -65,11 +65,14 @@
 #include "freertos/stream_buffer.h"
 #include "hg/app.hpp"
 #include "hg/hal.hpp"
+#include "hg/relay_link.hpp"
 #include "hg/setup.hpp"
 #include "hg/wifi_networks.hpp"
 
 struct OpusDecoder;  // libopus (opus.h); only port_opus.cpp includes it
 struct OpusEncoder;
+struct ble_l2cap_event;  // NimBLE (host/ble_l2cap.h); only port_ble_relay.cpp includes it
+struct ble_l2cap_chan;
 
 namespace hgp {
 
@@ -77,7 +80,8 @@ namespace hgp {
 // Events
 
 enum class EventType : uint8_t { NetUp, NetDown, WsOpen, WsText, WsBinary, WsClosed, Mic, Console, Touch, Key,
-                                 WifiStarted, WifiDisconnected, WifiProvision, WifiScanDone, Encoder, Phone, TimeSynced };
+                                 WifiStarted, WifiDisconnected, WifiProvision, WifiScanDone, Encoder, Phone, TimeSynced,
+                                 RelayOpen, RelayText, RelayBinary, RelayClosed };
 
 // Payload of Phone events (posted by the Bluetooth host task).
 struct PhoneSample {
@@ -1040,6 +1044,51 @@ class PhoneLink {
   bool ready() const;
   // Sets the relay characteristic's "relay wanted" flag and notifies the phone.
   void set_relay_wanted(bool wanted);
+};
+
+// Hermes through the phone (port_ble_relay.cpp): an L2CAP channel to the phone
+// app, which opens the WebSocket for the device. connect() raises the relay
+// characteristic's "relay wanted" flag; once the phone opens the channel, the
+// session starts. Events come back as Relay* events tagged with generation().
+//
+// Threads: NimBLE's host task delivers channel events and received bytes; the
+// app task calls connect/send/close; the "hg-relay-tx" task writes queued bytes
+// to the channel and runs the session's pings. mutex_ guards link_.
+class BleRelayTransport final : public hg::Transport {
+ public:
+  // Before PhoneLink::begin, so NimBLE's first sync finds the server ready to start.
+  bool begin(PhoneLink& phone, hg::AudioEncoder* encoder, uint32_t mic_rate);
+  void connect(const std::string& url, const std::string& subprotocol) override;
+  bool send_text(std::string_view text) override;
+  bool send_binary(const uint8_t* data, size_t len) override;
+  void close() override;
+  uint32_t generation() const { return gen_.load(); }
+  bool session_open() const;
+  std::string last_error() const;
+  void on_sync();  // NimBLE host task
+
+ private:
+  struct Chunk {
+    ble_l2cap_chan* chan;
+    uint8_t* data;
+    size_t len;
+  };
+  static int on_l2cap(ble_l2cap_event* event, void* arg);
+  static void tx_task(void* arg);
+  bool enqueue(const uint8_t* data, size_t len, bool bulk);
+  bool send_sdu(ble_l2cap_chan* chan, const uint8_t* data, size_t len);
+  void drop_channel(ble_l2cap_chan* chan, const char* why);
+
+  PhoneLink* phone_ = nullptr;
+  hg::RelayLink* link_ = nullptr;  // made in begin(), never freed
+  mutable std::mutex mutex_;
+  QueueHandle_t tx_ = nullptr;
+  TaskHandle_t tx_task_ = nullptr;
+  std::atomic<ble_l2cap_chan*> chan_{nullptr};
+  std::atomic<uint16_t> peer_sdu_{512};
+  std::atomic<uint32_t> gen_{0};
+  std::atomic<bool> wanted_{false};
+  std::string url_, subprotocol_;
 };
 
 // The device's own Tailscale node (TailTiny, components/tailtiny), for a Hermes host

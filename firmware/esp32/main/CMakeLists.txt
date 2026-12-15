@@ -46,6 +46,7 @@ idf_component_register(
         ${HG_P4_SOURCES}
         ${HG_CORES3_CAMERA_SOURCES}
         "port_ble.cpp"
+        "port_ble_relay.cpp"
         "port_buttons.cpp"
         "port_cardputer.cpp"
         "port_codec.cpp"
