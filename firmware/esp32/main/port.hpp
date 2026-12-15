@@ -1114,6 +1114,8 @@ class WifiProbe {
  public:
   static constexpr uint32_t kEveryMs = 5000;
   static constexpr uint32_t kTimeoutMs = 3000;
+  static constexpr uint32_t kLookupRetryMs = 30000;  // the lookup blocks, so retry it rarely
+  ~WifiProbe() { reset(); }
   void tick(bool armed, uint32_t now_ms, const std::function<std::string()>& server_url, hg::LinkPolicy& policy);
 
  private:
@@ -1121,7 +1123,7 @@ class WifiProbe {
   void reset();
   bool armed_ = false, resolved_ = false;
   int sock_ = -1;
-  uint32_t next_at_ = 0, started_ = 0;
+  uint32_t next_at_ = 0, started_ = 0, lookup_at_ = 0;
   uint8_t addr_[16] = {};  // a sockaddr_in, kept opaque here
 };
 

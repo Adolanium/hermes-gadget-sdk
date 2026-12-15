@@ -37,7 +37,10 @@ void WifiProbe::tick(bool armed, uint32_t now_ms, const std::function<std::strin
   if (!armed_) {
     armed_ = true;
     resolved_ = false;
-    next_at_ = now_ms;
+    lookup_at_ = now_ms;
+  }
+  if (!resolved_) {
+    if (static_cast<int32_t>(now_ms - lookup_at_) < 0) return;
     std::string host;
     uint16_t port = 0;
     if (hg::ws_host_port(server_url(), host, port)) {
@@ -52,9 +55,14 @@ void WifiProbe::tick(bool armed, uint32_t now_ms, const std::function<std::strin
       }
       if (res) freeaddrinfo(res);
     }
-    if (!resolved_) ESP_LOGW(TAG, "can't resolve Hermes's host for the Wi-Fi check");
+    if (!resolved_) {
+      ESP_LOGW(TAG, "can't resolve Hermes's host for the Wi-Fi check");
+      lookup_at_ = now_ms + kLookupRetryMs;
+      policy.wifi_probe(false, now_ms);
+      return;
+    }
+    next_at_ = now_ms;
   }
-  if (!resolved_) return;
   if (sock_ < 0) {
     if (static_cast<int32_t>(now_ms - next_at_) < 0) return;
     sock_ = socket(AF_INET, SOCK_STREAM, 0);
@@ -76,8 +84,8 @@ void WifiProbe::tick(bool armed, uint32_t now_ms, const std::function<std::strin
   if (select(sock_ + 1, nullptr, &w, nullptr, &tv) > 0) {
     int err = 0;
     socklen_t n = sizeof err;
-    getsockopt(sock_, SOL_SOCKET, SO_ERROR, &err, &n);
-    finish(err == 0, now_ms, policy);
+    const bool ok = getsockopt(sock_, SOL_SOCKET, SO_ERROR, &err, &n) == 0;
+    finish(ok && err == 0, now_ms, policy);
   } else if (now_ms - started_ >= kTimeoutMs) {
     finish(false, now_ms, policy);
   }
