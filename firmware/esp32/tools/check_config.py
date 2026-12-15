@@ -11,8 +11,8 @@ looks like broken hardware.
 CMakeLists.txt runs this after the configuration is generated. It also works
 on its own:
 
-    python tools/check_config.py --sdkconfig sdkconfig.esp32s3-breadboard \\
-        --defaults "sdkconfig.defaults;boards/esp32s3-breadboard/sdkconfig.defaults"
+    python tools/check_config.py --sdkconfig build/esp32s3-breadboard/sdkconfig \\
+        --defaults "sdkconfig.defaults;components/gen_bmgr_codes/board_manager.defaults;boards/esp32s3-breadboard/sdkconfig.defaults"
 
 A later defaults file overrides an earlier one. When a board picks another
 option of a choice the base file sets, it says so explicitly with

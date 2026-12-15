@@ -5,10 +5,10 @@ ESP-IDF only stops a build whose app no longer fits. Running out of room
 later is worse: the slot sizes are fixed on every board already flashed, so
 a release that outgrows them can only be installed over USB. Keep a margin.
 
-PlatformIO builds run this after linking (see pio_checks.py). For idf.py:
+The board build command runs this after linking. To check a build separately:
 
-    python tools/check_size.py --app build/hermes_gadget.bin \\
-        --partitions build/partition_table/partition-table.bin
+    python tools/check_size.py --app build/esp32s3-breadboard/hermes_gadget.bin \\
+        --partitions build/esp32s3-breadboard/partition_table/partition-table.bin
 """
 
 from __future__ import annotations
@@ -62,9 +62,9 @@ def main(argv: list[str] | None = None) -> int:
     label, slot = min(slots, key=lambda s: s[1])
     size = args.app.stat().st_size
     free = 100.0 * (slot - size) / slot
-    summary = f"app {size / 1024:.0f} KB in the {slot / 1024:.0f} KB '{label}' slot, {free:.0f}% free"
+    summary = f"app {size} bytes in the {slot}-byte '{label}' slot, {free:.2f}% free"
     if free < args.min_free:
-        print(f"check_size: {summary}; keep at least {args.min_free:.0f}% free. "
+        print(f"check_size: {summary}; keep at least {args.min_free:g}% free. "
               "Make the app smaller or its partitions bigger.", file=sys.stderr)
         return 1
     print(f"check_size: {summary}")
