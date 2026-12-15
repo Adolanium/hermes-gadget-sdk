@@ -527,7 +527,7 @@ For both kinds, the plugin refuses an image that names another board than the de
 
 ## Phone app over Bluetooth
 
-Boards whose firmware enables Bluetooth (none yet; see [hardware validation](hardware-validation.md#bluetooth)) also accept a phone app over Bluetooth LE, and, on boards that turn it on, a [relay](#relay-over-bluetooth) that carries the Hermes session. The console channel is local to the device, not part of the Hermes protocol: the phone sends the same commands as the [USB console](hardware.md#serial-console) and gets the same `@` replies, so an app can set up Wi-Fi (`set wifi_ssid`, `set wifi_pass`), change settings and read `status`.
+Boards whose firmware enables Bluetooth (the AMOLED-2.06, which also carries the relay; see [hardware validation](hardware-validation.md#bluetooth)) also accept a phone app over Bluetooth LE, and, on boards that turn it on, a [relay](#relay-over-bluetooth) that carries the Hermes session. The console channel is local to the device, not part of the Hermes protocol: the phone sends the same commands as the [USB console](hardware.md#serial-console) and gets the same `@` replies, so an app can set up Wi-Fi (`set wifi_ssid`, `set wifi_pass`), change settings and read `status`.
 
 | | UUID | Properties |
 |---|---|---|
@@ -551,7 +551,7 @@ When Wi-Fi can't reach Hermes, the phone app opens the WebSocket for the device 
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|
-| `0x01` | `open` | device → phone | JSON `{"url": ..., "subprotocol": ...}`: the device's `server` setting and the Hermes subprotocol |
+| `0x01` | `open` | device → phone | JSON `{"url": ..., "subprotocol": ...}`: the device's `server` setting (the firmware's built-in default when that is empty) and the Hermes subprotocol |
 | `0x02` | `opened` | phone → device | empty: the WebSocket is open |
 | `0x03` | `closed` | both | JSON `{"reason": ..., "detail": ...}` |
 | `0x04` | `text` | both | one WebSocket text message |
@@ -560,7 +560,7 @@ When Wi-Fi can't reach Hermes, the phone app opens the WebSocket for the device 
 | `0x07` | `ping` | both | 4 bytes, a little-endian counter |
 | `0x08` | `pong` | both | the ping's 4 bytes, echoed |
 
-**Session.** The device sends `open`. The phone checks that `url` equals the device's `server` setting, opens the WebSocket with that subprotocol and answers `opened`. Until `opened`, the device passes no `text` or `binary` frames to its client. Then frames pass through in both directions. Either side sends `closed` to end the session, and a dropped channel ends it with the reason `peer`. The device's own reasons are `peer` (also for a close the device asks for), `decode` (a bad frame, or `open` or `mic-opus` from the phone) and `timeout`. A reason the phone sends is passed on as it is.
+**Session.** The device sends `open`. The phone checks that `url` equals the device's `server` setting, or the firmware's built-in default when that setting is empty, opens the WebSocket with that subprotocol and answers `opened`. Until `opened`, the device passes no `text` or `binary` frames to its client. Then frames pass through in both directions. Either side sends `closed` to end the session, and a dropped channel ends it with the reason `peer`. The device's own reasons are `peer` (also for a close the device asks for), `decode` (a bad frame, or `open` or `mic-opus` from the phone) and `timeout`. A reason the phone sends is passed on as it is.
 
 **mic-opus.** The device keeps the binary header and replaces the microphone samples with one Opus packet: mono, VoIP, 24 kbps. A 40 ms frame (640 samples at the default 16 kHz) is packed this way; 10, 20 and 60 ms frames would be too, and any other size, an odd byte count, a non-audio channel, an encoder that failed to start for the session or a failed encode goes out as plain `binary`. The phone decodes the packet to PCM16 little-endian and sends the header plus the samples to Hermes as one WebSocket binary message.
 
@@ -572,7 +572,7 @@ When Wi-Fi can't reach Hermes, the phone app opens the WebSocket for the device 
 "relay": {"link": "auto", "active": false, "since_ms": 0, "last_error": "", "encode_max_us": 0}
 ```
 
-`active` is true while the phone carries an open session, and `since_ms` is how long. `last_error` is the last session's close, as `reason: detail`. `encode_max_us` is the longest Opus encode so far, in microseconds.
+`link` is the mode in effect: `wifi` when the relay didn't start, whatever the setting says. `get link` shows the stored setting. `active` is true while the phone carries an open session, and `since_ms` is how long. `last_error` is the last session's close, as `reason: detail`. `encode_max_us` is the longest Opus encode so far, in microseconds.
 
 **Golden vectors.** [`relay-vectors.json`](relay-vectors.json) has one frame for each type, in hex. `firmware/tests/test_relay.cpp` checks the firmware's encoder and decoder against them; a phone app can use the same file.
 

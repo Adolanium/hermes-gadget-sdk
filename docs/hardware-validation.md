@@ -471,7 +471,7 @@ Sanitized logs and diagnostics:
 
 ## Bluetooth
 
-The [phone app link](protocol.md#phone-app-over-bluetooth) is off on every board. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
+The [phone app link](protocol.md#phone-app-over-bluetooth) is on only on the AMOLED-2.06, which also carries the [relay](protocol.md#relay-over-bluetooth); it is off on every other board. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
 
 To try it on a board, build it yourself with two changes, then flash over USB:
 
@@ -488,6 +488,14 @@ To try it on a board, build it yourself with two changes, then flash over USB:
    CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
    CONFIG_BT_NIMBLE_NVS_PERSIST=y
    ```
+
+   The [relay](protocol.md#relay-over-bluetooth) also needs one L2CAP channel:
+
+   ```text
+   CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=1
+   ```
+
+   Without it the phone app link still works, but the relay never starts and the `link` setting acts as `wifi`.
 
 Delete the generated `firmware/esp32/sdkconfig.<board>` before building, or the configuration check stops the build. A board with the flag but without these lines logs `this board enables Bluetooth, but the build has no NimBLE` and runs without the link.
 
