@@ -1,5 +1,5 @@
 // See port_sdlog.hpp.
-#include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
+#include "port_bmgr.hpp"
 #include "port_sdlog.hpp"
 
 #include <algorithm>
@@ -9,26 +9,18 @@
 #include <cstring>
 #include <sys/stat.h>
 
-#include "driver/sdmmc_host.h"
+#include "dev_fs_fat.h"
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_vfs_fat.h"
 #include "freertos/idf_additions.h"
 #include "freertos/task.h"
 #include "sdmmc_cmd.h"
 
 namespace hgp {
-#if !SOC_SDMMC_NUM_SLOTS
-// No SDMMC host on this chip (the ESP32-C3): the sd_log setting stays off and the
-// card is never mounted.
-void SdLogger::begin(const SdConfig&, bool) {}
-void SdLogger::set_enabled(bool) {}
-#else
 namespace {
 
 constexpr const char* TAG = "hg.sdlog";
-constexpr const char* kMountPoint = "/sdcard";
 constexpr const char* kPath = "/sdcard/hermes.log";
 constexpr const char* kRotatedPath = "/sdcard/hermes.log.1";
 constexpr size_t kRingBytes = 16 * 1024;
@@ -39,7 +31,6 @@ char* g_ring = nullptr;
 size_t g_cap = 0, g_head = 0, g_tail = 0;  // next byte to write / read
 size_t g_used = 0;                          // bytes currently in the ring (exact)
 std::atomic<size_t> g_dropped_lines{0};     // lines lost to a full ring, or skipped while a flush held the ring
-sdmmc_card_t* g_card = nullptr;             // the mounted card, for unmounting after a failed write
 SemaphoreHandle_t g_lock = nullptr;
 vprintf_like_t g_next = nullptr;
 std::atomic<bool> g_capture{false};
@@ -84,35 +75,20 @@ int SdLogger::hook(const char* fmt, va_list args) {
 
 void SdLogger::mount() {
   if (mounted_ || !g_capture.load()) return;
-  // Slot 0 for the card: slot 1 carries the C6 companion's SDIO link
-  // (CONFIG_ESP_HOSTED_SDIO_SLOT_1), and SDMMC_HOST_DEFAULT() also picks 1.
-  sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-  host.slot = SDMMC_HOST_SLOT_0;
-  host.max_freq_khz = SDMMC_FREQ_DEFAULT;
-  sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-  slot.width = 4;
-  slot.clk = static_cast<gpio_num_t>(sd_.clk);
-  slot.cmd = static_cast<gpio_num_t>(sd_.cmd);
-  slot.d0 = static_cast<gpio_num_t>(sd_.d0);
-  slot.d1 = static_cast<gpio_num_t>(sd_.d1);
-  slot.d2 = static_cast<gpio_num_t>(sd_.d2);
-  slot.d3 = static_cast<gpio_num_t>(sd_.d3);
-  esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {};
-  mount_cfg.format_if_mount_failed = false;  // never format the user's card
-  mount_cfg.max_files = 2;
-  // No card is the common case: keep IDF's sdmmc tags quiet around the attempt.
-  esp_log_level_set("sdmmc_cmd", ESP_LOG_NONE);
-  esp_log_level_set("sdmmc_sd", ESP_LOG_NONE);
-  esp_log_level_set("sdmmc_periph", ESP_LOG_NONE);
-  sdmmc_card_t* card = nullptr;
-  const esp_err_t err = esp_vfs_fat_sdmmc_mount(kMountPoint, &host, &slot, &mount_cfg, &card);
-  esp_log_level_set("sdmmc_cmd", ESP_LOG_WARN);
-  esp_log_level_set("sdmmc_sd", ESP_LOG_WARN);
-  esp_log_level_set("sdmmc_periph", ESP_LOG_WARN);
-  if (err != ESP_OK) return;  // retry from the task; stay silent
+  // BMGR owns the mount and the SPI or SDMMC host selected by the board.
+#if HG_HAS_CUSTOM_M5_CORES3
+  if (!bmgr_cores3_sd_power(true)) return;
+#endif
+  const auto* card = static_cast<const dev_fs_fat_handle_t*>(bmgr_device("fs_sdcard"));
+  if (!card || !card->card) {
+    if (card) esp_board_manager_deinit_device_by_name("fs_sdcard");
+#if HG_HAS_CUSTOM_M5_CORES3
+    bmgr_cores3_sd_power(false);
+#endif
+    return;
+  }
   mounted_ = true;
-  g_card = card;
-  ESP_LOGI(TAG, "mounted %s (%s)", kMountPoint, card->cid.name);
+  ESP_LOGI(TAG, "mounted %s (%s)", card->mount_point, card->card->cid.name);
   open_file();
 }
 
@@ -157,8 +133,10 @@ void SdLogger::flush() {
     // when a card answers. The bytes in this batch are lost either way.
     std::fclose(file_);
     file_ = nullptr;
-    esp_vfs_fat_sdcard_unmount(kMountPoint, g_card);
-    g_card = nullptr;
+    esp_board_manager_deinit_device_by_name("fs_sdcard");
+#if HG_HAS_CUSTOM_M5_CORES3
+    bmgr_cores3_sd_power(false);
+#endif
     mounted_ = false;
     ESP_LOGW(TAG, "write to the card failed; unmounted, retrying the card every 30 s");
     return;
@@ -207,9 +185,7 @@ void SdLogger::task(void* arg) {
   }
 }
 
-void SdLogger::begin(const SdConfig& sd, bool enabled) {
-  sd_ = sd;
-  if (!sd_.enabled) return;  // no slot: no hook, no task, nothing
+void SdLogger::begin(bool enabled) {
   size_t cap = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) ? kRingBytes : kRingBytes / 2;
   g_ring = static_cast<char*>(heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!g_ring) g_ring = static_cast<char*>(heap_caps_malloc(cap, MALLOC_CAP_8BIT));
@@ -234,6 +210,5 @@ void SdLogger::set_enabled(bool enabled) {
   else ESP_LOGI(TAG, "SD logging off");
 }
 
-#endif  // SOC_SDMMC_NUM_SLOTS
 
 }  // namespace hgp

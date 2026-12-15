@@ -1,19 +1,20 @@
-// The shared I2C bus, and audio through codec chips: an ES8311 or ES8388 DAC,
-// an AW88298 speaker amplifier, and an ES7210 ADC for the microphones, on one
-// duplex I2S bus (esp_codec_dev does the codec register work).
-#include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
-
+// PCM capture and playback through Board Manager codec devices.
+#include <cstdlib>
 #include <cstring>
+#include <memory>
+#include <new>
 
-#include "esp_codec_dev_defaults.h"
-#include "es7243_adc.h"
-#include "es7243e_adc.h"
-#include "driver/gpio.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "freertos/task.h"
+#include "dev_audio_codec.h"
+#include "es7243_adc.h"
+#include "esp_board_device.h"
+#include "esp_board_periph.h"
 #include "mic_power.hpp"
+#include "port_bmgr.hpp"
 #include "speaker_queue.hpp"
 #include "ws185.hpp"
 
@@ -25,230 +26,248 @@ constexpr size_t kMicChunk = 320;             // about 13 ms at 24 kHz
 constexpr size_t kSpeakerBuffer = 192 * 1024;  // absorbs WiFi-burst backlog without dropping; PSRAM, 8 MB free
 constexpr size_t kSpeakerChunk = 512;         // samples per codec write
 
-}  // namespace
+constexpr char kAdc[] = "audio_adc";
+constexpr char kDac[] = "audio_dac";
+constexpr char kEs8311[] = "es8311";
+constexpr char kEs8389[] = "es8389";
+constexpr char kEs7243e[] = "es7243e";
+constexpr char kEs7243[] = "es7243";
 
-// --------------------------------------------------------------------------
-// I2C
+bool named(const char* value) { return value && *value; }
 
-namespace i2c {
-namespace {
-i2c_master_bus_handle_t open(const I2cBusConfig& cfg, i2c_port_num_t port, i2c_master_bus_handle_t& handle) {
-  if (handle || cfg.sda < 0 || cfg.scl < 0) return handle;
-  i2c_master_bus_config_t bus_cfg = {};
-  bus_cfg.i2c_port = port;
-  bus_cfg.sda_io_num = static_cast<gpio_num_t>(cfg.sda);
-  bus_cfg.scl_io_num = static_cast<gpio_num_t>(cfg.scl);
-  bus_cfg.clk_source = I2C_CLK_SRC_DEFAULT;
-  bus_cfg.glitch_ignore_cnt = 7;
-  bus_cfg.flags.enable_internal_pullup = true;
-  if (i2c_new_master_bus(&bus_cfg, &handle) != ESP_OK) {
-    ESP_LOGE(TAG, "I2C bus on SDA %d / SCL %d failed", cfg.sda, cfg.scl);
-    handle = nullptr;
+bool chip_is(const dev_audio_codec_config_t* cfg, const char* chip) {
+  return cfg && cfg->chip && std::strcmp(cfg->chip, chip) == 0;
+}
+
+const dev_audio_codec_config_t* codec_config(const char* name) {
+  return bmgr_has_device(name, "audio_codec") ? bmgr_config<dev_audio_codec_config_t>(name) : nullptr;
+}
+
+bool shared_codec_chip(const dev_audio_codec_config_t* dac, const dev_audio_codec_config_t* adc) {
+  return dac && named(dac->chip) && chip_is(adc, dac->chip) &&
+         named(dac->i2c_cfg.name) && named(adc->i2c_cfg.name) &&
+         std::strcmp(dac->i2c_cfg.name, adc->i2c_cfg.name) == 0 &&
+         dac->i2c_cfg.address == adc->i2c_cfg.address;
+}
+
+bool es8311_duplex(const dev_audio_codec_config_t* dac, const dev_audio_codec_config_t* adc) {
+  return chip_is(dac, kEs8311) && shared_codec_chip(dac, adc) && adc->adc_enabled && dac->dac_enabled &&
+         !dac->codec_dac_cfg.ref_enable && adc->data_if_type == DEV_AUDIO_CODEC_DATA_IF_TYPE_I2S &&
+         dac->data_if_type == DEV_AUDIO_CODEC_DATA_IF_TYPE_I2S;
+}
+
+// The native codec device takes one I2S peripheral name. Hermes's duplex codec
+// uses the separately named RX and TX directions with one ES8311 register lifecycle.
+struct DuplexCodec : dev_audio_codec_handles_t {
+  DuplexCodec() : dev_audio_codec_handles_t{} { tx_aux_out_io = -1; }
+
+  const char* names[5] = {};  // TX, RX, I2C and optional PA and reset GPIOs
+  size_t count = 0;
+  i2s_chan_handle_t rx = nullptr;
+
+  void* ref(const char* name) {
+    void* handle = nullptr;
+    if (!named(name) || count == sizeof(names) / sizeof(names[0]) ||
+        !esp_ok(esp_board_periph_ref_handle(name, &handle), TAG, name)) return nullptr;
+    names[count++] = name;
+    return handle;
   }
-  return handle;
-}
-}  // namespace
 
-i2c_master_bus_handle_t bus(const I2cBusConfig& cfg) {
-  static i2c_master_bus_handle_t handle = nullptr;
-  return open(cfg, I2C_NUM_0, handle);
-}
+  ~DuplexCodec() {
+    if (codec_dev) esp_codec_dev_delete(codec_dev);
+    if (codec_if) audio_codec_delete_codec_if(codec_if);
+    if (ctrl_if) audio_codec_delete_ctrl_if(ctrl_if);
+    if (gpio_if) audio_codec_delete_gpio_if(gpio_if);
+    if (data_if) audio_codec_delete_data_if(data_if);
+    while (count) {
+      const char* name = names[--count];
+      esp_ok(esp_board_periph_unref_handle(name), TAG, name);
+    }
+  }
+};
 
-i2c_master_bus_handle_t touch_bus(const I2cBusConfig& cfg) {
-#if SOC_I2C_NUM > 1
-  static i2c_master_bus_handle_t handle = nullptr;
-  return open(cfg, I2C_NUM_1, handle);
-#else
-  // One I2C controller (the ESP32-C3): a touch controller wired apart has no
-  // second bus to live on, and no such board exists for this chip.
-  (void)cfg;
-  return nullptr;
+int init_duplex_codec(void* config, int size, void** handle) {
+  if (!config || size != sizeof(dev_audio_codec_config_t) || !handle) return ESP_ERR_INVALID_ARG;
+  const auto& dac = *static_cast<const dev_audio_codec_config_t*>(config);
+  const auto* adc = bmgr_config<dev_audio_codec_config_t>(kAdc);
+  if (!es8311_duplex(&dac, adc)) {
+    ESP_LOGE(TAG, "duplex codec configuration must identify one codec on one I2C bus");
+    return ESP_ERR_INVALID_ARG;
+  }
+
+  std::unique_ptr<DuplexCodec> codec(new (std::nothrow) DuplexCodec);
+  if (!codec) return ESP_ERR_NO_MEM;
+  // Bring up the TX clocks before probing or writing codec registers.
+  auto* tx = static_cast<i2s_chan_handle_t>(codec->ref(dac.i2s_cfg.name));
+  auto* rx = static_cast<i2s_chan_handle_t>(codec->ref(adc->i2s_cfg.name));
+  i2s_chan_info_t tx_info{}, rx_info{};
+  if (!tx || !rx || i2s_channel_get_info(tx, &tx_info) != ESP_OK || i2s_channel_get_info(rx, &rx_info) != ESP_OK ||
+      tx_info.dir != I2S_DIR_TX || rx_info.dir != I2S_DIR_RX || rx_info.pair_chan != tx) {
+    ESP_LOGE(TAG, "duplex codec requires paired I2S channels");
+    return ESP_ERR_INVALID_STATE;
+  }
+  codec->rx = rx;
+  audio_codec_i2s_cfg_t i2s{};
+  i2s.port = tx_info.id;
+  i2s.rx_handle = rx;
+  i2s.tx_handle = tx;
+  i2s.clk_src = dac.i2s_cfg.clk_src;
+  codec->data_if = audio_codec_new_i2s_data(&i2s);
+  if (!codec->data_if) return ESP_FAIL;
+
+  audio_codec_i2c_cfg_t i2c{};
+  i2c.addr = dac.i2c_cfg.address;
+  i2c.clock_speed_hz = dac.i2c_cfg.frequency;
+  i2c.bus_handle = codec->ref(dac.i2c_cfg.name);
+  if (!i2c.bus_handle) return ESP_ERR_NOT_FOUND;
+  codec->ctrl_if = audio_codec_new_i2c_ctrl(&i2c);
+  if (!codec->ctrl_if) return ESP_FAIL;
+
+  auto pa = dac.codec_pa_cfg;
+  if (pa.hw_gain.pa_voltage <= 0) pa.hw_gain.pa_voltage = 5.0f;
+#if CONFIG_HG_SPEAKER_PA_RUNTIME
+  pa.pa_pin = -1;
 #endif
+  if (pa.pa_pin >= 0 && !codec->ref(dac.pa_peripheral.name)) return ESP_ERR_NOT_FOUND;
+  if (dac.codec_reset_cfg.reset_pin >= 0 && !codec->ref(dac.reset_peripheral.name)) return ESP_ERR_NOT_FOUND;
+  if (pa.pa_pin >= 0 || dac.codec_reset_cfg.reset_pin >= 0) {
+    codec->gpio_if = audio_codec_new_gpio();
+    if (!codec->gpio_if) return ESP_FAIL;
+  }
+
+  audio_codec_cfg_t hw{};
+  hw.ctrl_if = codec->ctrl_if;
+  hw.gpio_if = codec->gpio_if;
+  hw.sys_cfg = dac.codec_sys_cfg;
+  hw.adc_cfg = adc->codec_adc_cfg;
+  hw.dac_cfg = dac.codec_dac_cfg;
+  hw.pa_cfg = pa;
+  hw.reset_cfg = dac.codec_reset_cfg;
+  hw.int_cfg = dac.codec_int_cfg;
+  codec->codec_if = audio_codec_new(dac.chip, &hw, sizeof(hw));
+  if (!codec->codec_if) return ESP_FAIL;
+
+  esp_codec_dev_cfg_t dev{};
+  dev.codec_if = codec->codec_if;
+  dev.data_if = codec->data_if;
+  dev.dev_type = ESP_CODEC_DEV_TYPE_IN_OUT;
+  codec->codec_dev = esp_codec_dev_new(&dev);
+  if (!codec->codec_dev) return ESP_FAIL;
+  *handle = static_cast<dev_audio_codec_handles_t*>(codec.release());
+  return ESP_OK;
 }
-}  // namespace i2c
+
+int deinit_duplex_codec(void* handle) {
+  delete static_cast<DuplexCodec*>(static_cast<dev_audio_codec_handles_t*>(handle));
+  return ESP_OK;
+}
+
+esp_codec_dev_handle_t open_codec(const char* name, esp_codec_dev_handle_t dev, const esp_codec_dev_sample_info_t& format) {
+  if (!dev) return nullptr;
+  auto fs = format;
+  const int status = esp_codec_dev_open(dev, &fs);
+  if (status == ESP_CODEC_DEV_OK) return dev;
+  ESP_LOGE(TAG, "opening %s at %u Hz failed: %d", name, static_cast<unsigned>(fs.sample_rate), status);
+  esp_ok(esp_board_manager_deinit_device_by_name(name), TAG, "releasing unopened codec");
+  return nullptr;
+}
+
+void mute_speaker(esp_codec_dev_handle_t dev, uint8_t volume, bool fade_ramp) {
+  esp_codec_dev_set_out_vol(dev, volume);
+  esp_codec_dev_set_out_mute(dev, true);
+  if (fade_ramp && esp_codec_dev_write_reg(dev, 0x37, 0x38) != ESP_CODEC_DEV_OK) {
+    ESP_LOGW(TAG, "could not set the ES8311 DAC fade ramp");
+  }
+}
+
+}  // namespace
 
 // --------------------------------------------------------------------------
 // Codecs
 
-bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus) {
-  if (!bus) return false;
-  if (cfg.speaker_pa && cfg.pa >= 0) {
-    gpio_reset_pin(static_cast<gpio_num_t>(cfg.pa));
-    gpio_set_direction(static_cast<gpio_num_t>(cfg.pa), GPIO_MODE_OUTPUT);
-    gpio_set_level(static_cast<gpio_num_t>(cfg.pa), 0);
-  }
-  // Port 1 leaves port 0 to the speaker/mic paths on chips with two controllers.
-  // A single-controller chip (the ESP32-C3) has no port 1 at all, so asking for it
-  // only logs `invalid I2S port id`; pick the port at build time there and keep the
-  // runtime fallback for the two-controller parts.
-#if SOC_I2S_NUM > 1
-  int port = I2S_NUM_1;
+bool CodecAudio::begin() {
+  if (out_ || in_) return true;
+  const auto* dac = codec_config(kDac);
+  const auto* adc = codec_config(kAdc);
+  if (!dac && !adc) return false;
+  // ES8389 without external MCLK derives clocks from BCLK (Ratio=64, 4x16-bit TDM frame)
+  // and its coeff_div table supports 8/16/44.1/48 kHz.
+  const bool es8389_no_mclk = (dac && chip_is(dac, kEs8389) && dac->codec_sys_cfg.no_mclk) ||
+                              (adc && chip_is(adc, kEs8389) && adc->codec_sys_cfg.no_mclk);
+  rate_ = es8389_no_mclk ? 16000 : kRate;
+  esp_codec_dev_sample_info_t fs{};
+  fs.sample_rate = rate_;
+#if CONFIG_HG_CODEC_STEREO32
+  fs.channel = 2;
+  fs.channel_mask = 3;
+  fs.bits_per_sample = 32;
 #else
-  int port = I2S_NUM_0;
+  fs.channel = 1;
+  fs.channel_mask = 1;
+  fs.bits_per_sample = 16;
 #endif
-  i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(port, I2S_ROLE_MASTER);
-  chan.auto_clear = true;  // silence on underrun instead of repeating the last buffer
-  esp_err_t opened = i2s_new_channel(&chan, &tx_, &rx_);
-#if SOC_I2S_NUM > 1
-  if (opened != ESP_OK) {
-    port = I2S_NUM_0;
-    chan = I2S_CHANNEL_DEFAULT_CONFIG(port, I2S_ROLE_MASTER);
-    chan.auto_clear = true;
-    opened = i2s_new_channel(&chan, &tx_, &rx_);
-  }
-#endif
-  if (opened != ESP_OK) {
-    ESP_LOGE(TAG, "no I2S controller took a duplex channel");
-    return false;
-  }
-  i2s_std_config_t std_cfg = {};
-  std_cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(kRate);  // MCLK = 256 x fs
-  // The classic-ESP32 macro compares its arguments without parenthesizing them,
-  // so a ternary passed straight in would bind wrong; name them first.
-  const auto bits = cfg.stereo32 ? I2S_DATA_BIT_WIDTH_32BIT : I2S_DATA_BIT_WIDTH_16BIT;
-  const auto slots = cfg.stereo32 ? I2S_SLOT_MODE_STEREO : I2S_SLOT_MODE_MONO;
-  std_cfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(bits, slots);
-  std_cfg.gpio_cfg.mclk = static_cast<gpio_num_t>(cfg.mclk);
-  std_cfg.gpio_cfg.bclk = static_cast<gpio_num_t>(cfg.bclk);
-  std_cfg.gpio_cfg.ws = static_cast<gpio_num_t>(cfg.ws);
-  std_cfg.gpio_cfg.dout = static_cast<gpio_num_t>(cfg.dout);
-  std_cfg.gpio_cfg.din = static_cast<gpio_num_t>(cfg.din);
-  if (i2s_channel_init_std_mode(tx_, &std_cfg) != ESP_OK || i2s_channel_init_std_mode(rx_, &std_cfg) != ESP_OK) {
-    ESP_LOGE(TAG, "I2S setup failed");
-    return false;
-  }
-  i2s_channel_enable(tx_);
-  i2s_channel_enable(rx_);
-
-  audio_codec_i2s_cfg_t i2s_cfg = {};
-  i2s_cfg.port = port;
-  i2s_cfg.rx_handle = rx_;
-  i2s_cfg.tx_handle = tx_;
-  const audio_codec_data_if_t* data_if = audio_codec_new_i2s_data(&i2s_cfg);
-  const audio_codec_gpio_if_t* gpio_if = audio_codec_new_gpio();
-
-  audio_codec_i2c_cfg_t dac_i2c = {};
-  dac_i2c.port = I2C_NUM_0;
-  // Address macros are the 8-bit form. The I2C driver shifts them to 7-bit.
-  dac_i2c.addr = cfg.dac_addr                         ? static_cast<uint8_t>(cfg.dac_addr << 1)
-               : cfg.speaker == SpeakerCodec::Aw88298 ? AW88298_CODEC_DEFAULT_ADDR
-               : cfg.speaker == SpeakerCodec::Es8388  ? ES8388_CODEC_DEFAULT_ADDR
-                                                      : ES8311_CODEC_DEFAULT_ADDR;
-  dac_i2c.bus_handle = bus;
-  es8311_codec_cfg_t dac = {};
-  dac.ctrl_if = audio_codec_new_i2c_ctrl(&dac_i2c);
-  dac.gpio_if = gpio_if;
-  // The ES8311 has an ADC too. A board that wires an analog microphone to it
-  // uses one codec handle for both directions instead of an ES7210.
-  const bool shared = cfg.mic == MicCodec::Es8311 && cfg.speaker == SpeakerCodec::Es8311;
-  dac.codec_mode = shared ? ESP_CODEC_DEV_WORK_MODE_BOTH : ESP_CODEC_DEV_WORK_MODE_DAC;
-  // With pa_pin, esp_codec_dev turns the amplifier on in esp_codec_dev_open()
-  // and leaves it on; muting only writes a DAC register. speaker_pa boards
-  // keep it off while idle and drop it as soon as playback is aborted.
-  dac.pa_pin = cfg.speaker_pa ? -1 : static_cast<int16_t>(cfg.pa);
-  dac.pa_reverted = false;
-  dac.master_mode = false;
-  dac.use_mclk = cfg.dac_mclk;
-  // A shared handle records too. Without this the driver puts the ADC in the left I2S
-  // slot and a copy of the DAC's output in the right (register 0x44, 0x58), an echo
-  // reference nothing here reads; with it both slots carry the microphone (0x08).
-  dac.no_dac_ref = shared;
-  dac.hw_gain.pa_voltage = cfg.amp_supply_v;
-  dac.hw_gain.codec_dac_voltage = 3.3;
-  esp_codec_dev_cfg_t out_cfg = {};
-  out_cfg.dev_type = shared ? ESP_CODEC_DEV_TYPE_IN_OUT : ESP_CODEC_DEV_TYPE_OUT;
-  if (cfg.speaker == SpeakerCodec::Aw88298) {
-    aw88298_codec_cfg_t amp = {};
-    amp.ctrl_if = dac.ctrl_if;
-    amp.gpio_if = gpio_if;
-    // No reserve: the driver subtracts the hardware gain from every volume, and 15 dB here (about
-    // 11.4 dB net, with the 3.3 V/5 V default) held 100% near -11 dB. M5Unified runs this
-    // amplifier at 0 dB (HAGCCFG4 0x0064) on the CoreS3. The driver leaves the AW88298's AGC off
-    // (HAGCE=0), so nothing limits the level beyond the volume itself. Checked by ear on a
-    // CoreS3, with no audible distortion at 100 (issue #289).
-    amp.hw_gain.pa_gain = 0;
-    out_cfg.codec_if = aw88298_codec_new(&amp);
-  } else if (cfg.speaker == SpeakerCodec::Es8388) {
-    // DAC only. The ES8388 ADC is not the microphone path.
-    es8388_codec_cfg_t es8388 = {};
-    es8388.ctrl_if = dac.ctrl_if;
-    es8388.gpio_if = gpio_if;
-    es8388.codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC;
-    es8388.pa_pin = cfg.speaker_pa ? -1 : static_cast<int16_t>(cfg.pa);
-    es8388.pa_reverted = false;
-    es8388.master_mode = false;
-    es8388.hw_gain.pa_voltage = cfg.amp_supply_v;
-    es8388.hw_gain.codec_dac_voltage = 3.3;
-    out_cfg.codec_if = es8388_codec_new(&es8388);
-  } else {
-    out_cfg.codec_if = es8311_codec_new(&dac);
-  }
-  out_cfg.data_if = data_if;
-  out_ = out_cfg.codec_if ? esp_codec_dev_new(&out_cfg) : nullptr;
-
-  if (!shared) {
-    audio_codec_i2c_cfg_t adc_i2c = {};
-    adc_i2c.port = I2C_NUM_0;
-    // Seeed's Watcher BSP probes the older ES7243 at 0x13 before its ES7243E: units carry either.
-    constexpr uint8_t kEs7243Addr = 0x13;
-    es7243_fitted_ = cfg.mic == MicCodec::Es7243e && i2c_master_probe(bus, cfg.mic_addr, 50) != ESP_OK &&
-                     i2c_master_probe(bus, kEs7243Addr, 50) == ESP_OK;
-    // esp_codec_dev takes the 8-bit address form; mic_addr is the 7-bit one.
-    adc_i2c.addr = cfg.mic != MicCodec::Es7243e ? ES7210_CODEC_DEFAULT_ADDR
-                 : static_cast<uint8_t>((es7243_fitted_ ? kEs7243Addr : cfg.mic_addr) << 1);
-    adc_i2c.bus_handle = bus;
-    esp_codec_dev_cfg_t in_cfg = {};
-    in_cfg.dev_type = ESP_CODEC_DEV_TYPE_IN;
-    if (es7243_fitted_) {
-      es7243_codec_cfg_t adc = {};
-      adc.ctrl_if = audio_codec_new_i2c_ctrl(&adc_i2c);
-      in_cfg.codec_if = es7243_codec_new(&adc);
-    } else if (cfg.mic == MicCodec::Es7243e) {
-      es7243e_codec_cfg_t adc = {};
-      adc.ctrl_if = audio_codec_new_i2c_ctrl(&adc_i2c);
-      in_cfg.codec_if = es7243e_codec_new(&adc);
-    } else {
-      es7210_codec_cfg_t adc = {};
-      adc.ctrl_if = audio_codec_new_i2c_ctrl(&adc_i2c);
-      adc.mic_selected = cfg.es7210_mics;
-      in_cfg.codec_if = es7210_codec_new(&adc);
-    }
-    in_cfg.data_if = data_if;
-    in_ = in_cfg.codec_if ? esp_codec_dev_new(&in_cfg) : nullptr;
-  }
-
-  // Both stay open at one rate: they share the I2S clocks.
-  esp_codec_dev_sample_info_t fs = {};
-  fs.sample_rate = kRate;
-  fs.channel = cfg.stereo32 ? 2 : 1;
-  fs.bits_per_sample = cfg.stereo32 ? 32 : 16;
-  // esp_codec_dev turns a 1-channel open into "2 channels, keep channel 0" and sets the
-  // I2S slot mask from that, so the right slot has to be asked for the same way: two
-  // channels, keep channel 1. The I2S channel then reads mono samples from the right slot.
-  esp_codec_dev_sample_info_t in_fs = fs;
-  if (cfg.mic_right_slot && !cfg.stereo32) {
-    in_fs.channel = 2;
-    in_fs.channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1);
-  }
-  if (out_ && esp_codec_dev_open(out_, &fs) != ESP_CODEC_DEV_OK) out_ = nullptr;
-  if (shared) in_ = out_;  // one handle, opened once
-  else if (in_ && esp_codec_dev_open(in_, &in_fs) != ESP_CODEC_DEV_OK) in_ = nullptr;
-  if (out_) {
-    esp_codec_dev_set_out_vol(out_, 70);
-    esp_codec_dev_set_out_mute(out_, true);  // unmuted while something plays
-    // A board that asks for it: the ES8311's DAC ramps volume on mute/unmute (reg 0x37, ramp
-    // rate in bits 4-7). Another speaker codec has some other register there.
-    if (cfg.dac_fade_ramp && cfg.speaker == SpeakerCodec::Es8311) esp_codec_dev_write_reg(out_, 0x37, 0x38);
-  }
-  if (in_) esp_codec_dev_set_in_gain(in_, cfg.mic_gain_db);
-  mic_link_ = {in_ && in_ != out_, rx_, shared ? fs : in_fs, cfg.mic_gain_db};
+  fs.mclk_multiple = 256;
   out_format_ = fs;
-  mic_name_ = shared                         ? "es8311"
-              : es7243_fitted_               ? "es7243"
-              : cfg.mic == MicCodec::Es7243e ? "es7243e"
-                                             : "es7210";
-  ESP_LOGI(TAG, "codecs: speaker %s, microphones %s (%s)", out_ ? "ready" : "missing", in_ ? "ready" : "missing",
-           shared ? "es8311 analog" : mic_name_);
+  auto in_fs = fs;
+#if CONFIG_HG_CODEC_MIC_RIGHT_SLOT && !CONFIG_HG_CODEC_STEREO32
+  in_fs.channel = 2;
+  in_fs.channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1);
+#elif !CONFIG_HG_CODEC_STEREO32
+  if (es8389_no_mclk) {
+    in_fs.channel = 4;
+    in_fs.channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0);
+  }
+#endif
+
+  i2s_chan_handle_t mic_rx = nullptr;
+  const bool duplex = es8311_duplex(dac, adc);
+  if (duplex) {
+    if (!esp_ok(esp_board_device_set_ops(kDac, init_duplex_codec, deinit_duplex_codec), TAG, "registering duplex codec")) {
+      return false;
+    }
+    const auto* device = static_cast<dev_audio_codec_handles_t*>(bmgr_device(kDac));
+    if (device) {
+      out_ = open_codec(kDac, device->codec_dev, fs);
+      in_ = out_;
+      if (in_) mic_rx = static_cast<const DuplexCodec*>(device)->rx;
+    }
+  } else {
+    if (dac && dac->dac_enabled && !chip_is(dac, "internal") && !chip_is(dac, "none")) {
+      const auto* device = static_cast<dev_audio_codec_handles_t*>(bmgr_device(kDac));
+      if (device) out_ = open_codec(kDac, device->codec_dev, fs);
+    }
+    if (adc && adc->adc_enabled && !chip_is(adc, "internal") && !chip_is(adc, "none")) {
+      const auto* device = static_cast<dev_audio_codec_handles_t*>(bmgr_device(kAdc));
+      if (device) in_ = open_codec(kAdc, device->codec_dev, in_fs);
+      if (in_ && adc->data_if_type == DEV_AUDIO_CODEC_DATA_IF_TYPE_I2S) {
+        void* channel = nullptr;
+        if (esp_board_periph_get_handle(adc->i2s_cfg.name, &channel) == ESP_OK) {
+          mic_rx = static_cast<i2s_chan_handle_t>(channel);
+        }
+      }
+    }
+  }
+  if (out_) {
+    speaker_name_ = dac->chip;
+#if CONFIG_HG_CODEC_DAC_FADE_RAMP
+    mute_speaker(out_, 70, chip_is(dac, kEs8311));
+#else
+    mute_speaker(out_, 70, false);
+#endif
+  }
+  if (in_) {
+    mic_name_ = adc->chip;
+    uint16_t effective_addr = 0;
+    if (chip_is(adc, kEs7243e) &&
+        esp_board_device_get_i2c_effective_addr(kAdc, &effective_addr) == ESP_OK &&
+        effective_addr == ES7243_CODEC_DEFAULT_ADDR) {
+      mic_name_ = kEs7243;
+    }
+    esp_codec_dev_set_in_gain(in_, CONFIG_HG_MIC_GAIN_DB);
+  }
+  const bool shared_chip = shared_codec_chip(dac, adc);
+  mic_link_ = {in_ && in_ != out_ && !shared_chip, mic_rx, duplex ? fs : in_fs, CONFIG_HG_MIC_GAIN_DB};
+  if (out_ || in_) ESP_LOGI(TAG, "codecs: speaker %s, microphone %s", speaker_name_, mic_name_);
   return out_ || in_;
 }
 
@@ -257,21 +276,29 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
 
 bool CodecMic::begin(esp_codec_dev_handle_t dev, bool rmnm, const CodecAudio::MicLink& link) {
   if (!dev) return false;
+  if (rmnm) {
+    raw_ = static_cast<int16_t*>(heap_caps_malloc(kMicChunk * 4 * sizeof(int16_t), MALLOC_CAP_8BIT));
+    if (!raw_) {
+      if (link.switchable) esp_codec_dev_close(dev);
+      return false;
+    }
+  }
   dev_ = dev;
   link_ = link;
   rmnm_ = rmnm;
-  if (rmnm) {
-    raw_ = static_cast<int16_t*>(heap_caps_malloc(kMicChunk * 4 * sizeof(int16_t), MALLOC_CAP_8BIT));
-    if (!raw_) return false;
-  }
-  xTaskCreate(&CodecMic::task, "hg-mic", 4096, this, 6, &task_);
-  return true;
+  if (xTaskCreate(&CodecMic::task, "hg-mic", 4096, this, 6, &task_) == pdPASS) return true;
+  if (link.switchable) esp_codec_dev_close(dev);
+  free(raw_);
+  raw_ = nullptr;
+  dev_ = nullptr;
+  return false;
 }
 
 bool CodecMic::start(uint32_t sample_rate) {
   if (!dev_) return false;
-  if (sample_rate != CodecAudio::kRate) {
-    ESP_LOGW(TAG, "microphone runs at %u Hz only", static_cast<unsigned>(CodecAudio::kRate));
+  const uint32_t expected = link_.format.sample_rate ? link_.format.sample_rate : CodecAudio::kRate;
+  if (sample_rate != expected) {
+    ESP_LOGW(TAG, "microphone runs at %u Hz only", static_cast<unsigned>(expected));
     return false;
   }
   capturing_ = true;
@@ -321,31 +348,51 @@ void CodecMic::task(void* arg) {
 // --------------------------------------------------------------------------
 // Speaker
 
-bool CodecSpeaker::begin(esp_codec_dev_handle_t dev, bool stereo32, int pa) {
+bool CodecSpeaker::begin(esp_codec_dev_handle_t dev, bool stereo32, uint32_t sample_rate) {
   if (!dev) return false;
-  dev_ = dev;
+  rate_ = sample_rate ? sample_rate : CodecAudio::kRate;
+  const auto* dac = codec_config(kDac);
+  const bool shared_chip = shared_codec_chip(dac, codec_config(kAdc));
   uint8_t* storage = static_cast<uint8_t*>(heap_caps_malloc(kSpeakerBuffer + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   static StaticStreamBuffer_t control;
   if (storage) buffer_ = xStreamBufferCreateStatic(kSpeakerBuffer, 1, storage, &control);
   else buffer_ = xStreamBufferCreate(16 * 1024, 1);
-  if (!buffer_) return false;
+  if (!buffer_) {
+    free(storage);
+    if (!shared_chip) esp_codec_dev_close(dev);
+    return false;
+  }
+  dev_ = dev;
   capacity_ = storage ? kSpeakerBuffer : 16 * 1024;
   stereo32_ = stereo32;
-  if (pa >= 0) {
-    const auto pin = static_cast<gpio_num_t>(pa);
-    pa_.emplace([this](void* chunk, size_t bytes) { return xStreamBufferReceive(buffer_, chunk, bytes, 0); },
-                [this] { xStreamBufferReset(buffer_); },
-                [pin](bool on) { gpio_set_level(pin, on); });
-  } else if (board_pa) {
-    pa_.emplace([this](void* chunk, size_t bytes) { return xStreamBufferReceive(buffer_, chunk, bytes, 0); },
-                [this] { xStreamBufferReset(buffer_); }, board_pa);
-  }
+#if CONFIG_HG_CODEC_DAC_FADE_RAMP
+  es8311_fade_ramp_ = chip_is(dac, kEs8311);
+#endif
+#if CONFIG_HG_SPEAKER_PA_RUNTIME
+  bmgr_set_speaker_pa(false);
+  pa_.emplace([this](void* chunk, size_t bytes) { return xStreamBufferReceive(buffer_, chunk, bytes, 0); },
+              [this] { xStreamBufferReset(buffer_); }, bmgr_set_speaker_pa);
+#endif
   if (stereo32) {
     stereo_ = static_cast<int32_t*>(heap_caps_malloc(kSpeakerChunk * 2 * sizeof(int32_t), MALLOC_CAP_8BIT));
-    if (!stereo_) return false;
   }
-  xTaskCreate(&CodecSpeaker::task, "hg-spk", 4096, this, 7, &task_);
-  return true;
+  if ((!stereo32 || stereo_) && xTaskCreate(&CodecSpeaker::task, "hg-spk", 4096, this, 7, &task_) == pdPASS) {
+#if !CONFIG_HG_SPEAKER_PA_RUNTIME
+    // With playback gating disabled, enable any PA outside the codec driver.
+    if (dac && dac->codec_pa_cfg.pa_pin < 0) bmgr_set_speaker_pa(true);
+#endif
+    return true;
+  }
+  vStreamBufferDelete(buffer_);
+  free(storage);
+  free(stereo_);
+  buffer_ = nullptr;
+  stereo_ = nullptr;
+  pa_.reset();
+  if (!shared_chip) esp_codec_dev_close(dev);
+  dev_ = nullptr;
+  capacity_ = 0;
+  return false;
 }
 
 void CodecSpeaker::power_down() {
@@ -361,17 +408,15 @@ void CodecSpeaker::power_up() {
     ESP_LOGW(TAG, "speaker did not start");
     return;
   }
-  esp_codec_dev_set_out_vol(dev_, volume_);
-  esp_codec_dev_set_out_mute(dev_, true);  // unmuted while something plays
-  if (es8311_fade_ramp) esp_codec_dev_write_reg(dev_, 0x37, 0x38);  // reopening reset it (CodecAudio::begin)
+  mute_speaker(dev_, volume_, es8311_fade_ramp_);
   powered_ = true;
 }
 
 bool CodecSpeaker::begin(uint32_t sample_rate) {
   if (!dev_) return false;
-  if (sample_rate != CodecAudio::kRate) {
+  if (sample_rate != rate_) {
     // The host resamples to the rate the device declares, so this is not expected.
-    ESP_LOGW(TAG, "speaker runs at %u Hz only", static_cast<unsigned>(CodecAudio::kRate));
+    ESP_LOGW(TAG, "speaker runs at %u Hz only", static_cast<unsigned>(rate_));
     return false;
   }
   // A stream still open, draining, queued or being reset is aborted first. Without the PA
@@ -381,7 +426,9 @@ bool CodecSpeaker::begin(uint32_t sample_rate) {
   // speaker has nothing to drop and starts at once. The PA queue resets inside abort().
   if (pa_ || busy() || flush_) abort();
   for (int i = 0; !pa_ && flush_ && i < 6; ++i) vTaskDelay(1);
+  if (!pa_ && flush_) return false;
   power_up();  // a reply can start before the doze that powered it down ends
+  if (!powered_) return false;
   open_ = true;
   draining_ = false;
   return true;
@@ -504,7 +551,7 @@ void CodecSpeaker::task(void* arg) {
                  static_cast<unsigned long long>(stream_bytes), static_cast<unsigned>(self->drop_bytes_.exchange(0)),
                  static_cast<long long>(elapsed),
                  elapsed > 0 ? static_cast<double>(stream_bytes) / elapsed /
-                     (CodecAudio::kRate * sizeof(int16_t) / 1000.0) : 0.0);
+                     (self->rate_ * sizeof(int16_t) / 1000.0) : 0.0);
         stream_t0 = 0;
         stream_bytes = 0;
         playing = false;

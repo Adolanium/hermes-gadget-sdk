@@ -2,15 +2,21 @@
 
 #include "esp_log.h"
 
+#include "port_bmgr.hpp"
+#include "port_bmgr_custom.hpp"
+
 namespace hgp {
 
-bool AxpPower::begin(i2c_master_bus_handle_t bus) {
-  if (!bus || i2c_master_probe(bus, 0x34, 50) != ESP_OK) return false;
-  i2c_device_config_t cfg = {};
-  cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-  cfg.device_address = 0x34;
-  cfg.scl_speed_hz = 400000;
-  if (i2c_master_bus_add_device(bus, &cfg, &dev_) != ESP_OK) return false;
+#if HG_HAS_CUSTOM_PMIC_AXP2101 || HG_HAS_CUSTOM_M5_CORES3
+bool AxpPower::begin() {
+#if HG_HAS_CUSTOM_PMIC_AXP2101
+  const auto* cfg = bmgr_config<dev_custom_pmic_axp2101_config_t>("pmic_axp2101");
+  if (!cfg) return false;
+  dev_ = bmgr_existing_i2c("pmic_axp2101", "pmic_axp2101_i2c");
+#else
+  dev_ = bmgr_existing_i2c("m5_cores3", "m5_cores3_axp");
+#endif
+  if (!dev_) return false;
   chip_ = std::make_unique<hg::Axp2101>(
       [this](uint8_t reg, uint8_t* data, size_t size) {
         return i2c_master_transmit_receive(dev_, &reg, 1, data, size, 50) == ESP_OK;
@@ -21,17 +27,23 @@ bool AxpPower::begin(i2c_master_bus_handle_t bus) {
       });
   if (!chip_->read()) {
     chip_.reset();
-    i2c_master_bus_rm_device(dev_);
     dev_ = nullptr;
     return false;
   }
-  ESP_LOGI("hg.power", "AXP2101 reporting ready; charging and supply settings unchanged");
+#if HG_HAS_CUSTOM_PMIC_AXP2101
+  // The factory has set up the optional short-press interrupt and audio rail.
+  const auto key_ready = bmgr_extra<bool (*)(void*)>("pmic_axp2101_key_ready");
+  void* handle = nullptr;
+  key_ = cfg->has_pwr_key && key_ready &&
+         esp_board_manager_get_device_handle("pmic_axp2101", &handle) == ESP_OK && handle && key_ready(handle);
+  discharge_curve_ = bmgr_parse_battery_curve(cfg->battery_curve);
+  charge_curve_ = bmgr_parse_battery_curve(cfg->battery_charge_curve);
+  const auto discharge = bmgr_curve_view(discharge_curve_);
+  if (discharge) chip_->use_curves(discharge, bmgr_curve_view(charge_curve_));
+#endif
+  ESP_LOGI("hg.power", "AXP2101 reporting ready");
   return true;
 }
-
-void AxpPower::use_power_key() {
-  key_ = chip_ && chip_->enable_key_press();
-  if (!key_) ESP_LOGW("hg.power", "can't enable the PWR key's short press on the AXP2101");
-}
+#endif
 
 }  // namespace hgp

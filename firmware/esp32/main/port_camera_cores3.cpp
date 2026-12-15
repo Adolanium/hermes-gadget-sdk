@@ -22,65 +22,93 @@
 
 #include "camera_rgb565.hpp"
 #include "hg/hal.hpp"
+#include "port_bmgr.hpp"
 
+#if HG_HAS_CUSTOM_HG_CAMERA && HG_HAS_CUSTOM_M5_CORES3
 namespace hgp {
 namespace {  // this file's state; the HAL functions below are the interface
 
 constexpr const char* TAG = "hg.camera";
-constexpr int kSccbPort = 0;  // hgp::i2c::bus() installs the shared bus here
 
 bool s_ready = false;         // the pipeline is running (started on demand)
 bool s_start_failed = false;  // a start attempt failed this boot: the item hides until restart
+const dev_custom_hg_camera_config_t* s_config = nullptr;
 
 }  // namespace
 
 bool begin_camera() {
   if (s_ready) return true;
-  camera_config_t config = {};
-  config.pin_pwdn = -1;   // power and reset live on the AW9523B, not on an ESP32 pin
-  config.pin_reset = -1;
-  // The sensor takes its clock from the on-board crystal, so the port never
-  // generates XCLK; the pin table stays the one from docs.m5stack.com. The
-  // crystal runs at 20 MHz, and the LCD_CAM divider needs that rate even with
-  // no XCLK pin (a zero rate divides by zero in ll_cam_config).
-  config.pin_xclk = -1;
-  config.xclk_freq_hz = 20000000;
-  // SCCB hangs off the internal shared bus (AXP2101 + AW9523 + camera); the
-  // camera driver uses the already installed bus (sccb_i2c_port) instead of
-  // installing a second one on the same pins.
-  config.pin_sccb_sda = -1;
-  config.pin_sccb_scl = -1;
-  config.sccb_i2c_port = static_cast<i2c_port_t>(kSccbPort);
-  config.pin_d7 = 47;
-  config.pin_d6 = 48;
-  config.pin_d5 = 16;
-  config.pin_d4 = 15;
-  config.pin_d3 = 42;
-  config.pin_d2 = 41;
-  config.pin_d1 = 40;
-  config.pin_d0 = 39;
-  config.pin_vsync = 46;
-  config.pin_href = 38;
-  config.pin_pclk = 45;
+  const auto* cfg = bmgr_config<dev_custom_hg_camera_config_t>("hg_camera");
+  if (!cfg || !cfg->kind || std::strcmp(cfg->kind, "cores3_gc0308") != 0 || !cfg->pixel_format ||
+      std::strcmp(cfg->pixel_format, "RGB565") != 0 || cfg->xclk_hz <= 0 || cfg->fb_count <= 0 ||
+      cfg->output_width <= 0 || cfg->output_height <= 0 || cfg->output_width > cfg->width ||
+      cfg->output_height > cfg->height || cfg->sccb_sda_gpio >= 0 || cfg->sccb_scl_gpio >= 0 ||
+      cfg->scl_speed_hz != CONFIG_SCCB_CLK_FREQ) {
+    ESP_LOGE(TAG, "invalid GC0308 configuration");
+    return false;
+  }
+  int mode = 0;
+  for (; mode < FRAMESIZE_INVALID; ++mode) {
+    if (resolution[mode].width == cfg->width && resolution[mode].height == cfg->height) break;
+  }
+  if (mode == FRAMESIZE_INVALID) {
+    ESP_LOGE(TAG, "unsupported GC0308 dimensions %dx%d", cfg->width, cfg->height);
+    return false;
+  }
+  // esp32-camera selects an installed SCCB bus by controller number. Check
+  // that it is the same handle the board package assigns to the sensor.
+  void* shared = nullptr;
+  i2c_master_bus_handle_t sccb = nullptr;
+  if (esp_board_manager_get_periph_handle(cfg->peripheral_name, &shared) != ESP_OK ||
+      i2c_master_get_bus_handle(cfg->sccb_port, &sccb) != ESP_OK || sccb != shared) {
+    ESP_LOGE(TAG, "the GC0308 requires the existing BMGR SCCB bus");
+    return false;
+  }
+
+  camera_config_t config{};
+  config.pin_pwdn = cfg->pwdn_gpio;
+  config.pin_reset = cfg->reset_gpio;
+  // The LCD_CAM divider needs the crystal frequency even with XCLK unconnected.
+  config.pin_xclk = cfg->xclk_gpio;
+  config.xclk_freq_hz = cfg->xclk_hz;
+  config.pin_sccb_sda = cfg->sccb_sda_gpio;
+  config.pin_sccb_scl = cfg->sccb_scl_gpio;
+  config.sccb_i2c_port = cfg->sccb_port;
+  config.pin_d7 = cfg->d7_gpio;
+  config.pin_d6 = cfg->d6_gpio;
+  config.pin_d5 = cfg->d5_gpio;
+  config.pin_d4 = cfg->d4_gpio;
+  config.pin_d3 = cfg->d3_gpio;
+  config.pin_d2 = cfg->d2_gpio;
+  config.pin_d1 = cfg->d1_gpio;
+  config.pin_d0 = cfg->d0_gpio;
+  config.pin_vsync = cfg->vsync_gpio;
+  config.pin_href = cfg->href_gpio;
+  config.pin_pclk = cfg->pclk_gpio;
   config.pixel_format = PIXFORMAT_RGB565;
-  config.frame_size = FRAMESIZE_VGA;
-  config.fb_count = 2;
-  config.fb_location = CAMERA_FB_IN_PSRAM;
-  config.grab_mode = CAMERA_GRAB_LATEST;
-  config.jpeg_quality = 10;  // unused for RGB565; keeps the config well-formed
+  config.frame_size = static_cast<framesize_t>(mode);
+  config.fb_count = cfg->fb_count;
+  config.fb_location = cfg->fb_in_psram ? CAMERA_FB_IN_PSRAM : CAMERA_FB_IN_DRAM;
+  config.grab_mode = cfg->grab_latest ? CAMERA_GRAB_LATEST : CAMERA_GRAB_WHEN_EMPTY;
+  config.jpeg_quality = cfg->jpeg_quality;
 
   const esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "camera init failed: %s", esp_err_to_name(err));
     return false;
   }
-  ESP_LOGI(TAG, "GC0308 ready: 640x480 RGB565 frame in PSRAM");
+  const auto* sensor = esp_camera_sensor_get();
+  if (!sensor || sensor->slv_addr != cfg->sccb_addr) {
+    ESP_LOGE(TAG, "camera found at an unexpected SCCB address");
+    esp_camera_deinit();
+    return false;
+  }
+  s_config = cfg;
+  ESP_LOGI(TAG, "GC0308 ready: %dx%d RGB565", cfg->width, cfg->height);
   return true;
 }
 
-bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector<uint8_t>& image,
-                                   uint16_t& width, uint16_t& height, std::string& error) {
-  (void)sccb_bus;  // the SCCB bus comes up with the pipeline; the driver holds its device
+bool CameraCapture::capture_rgb565(std::vector<uint8_t>& image, uint16_t& width, uint16_t& height, std::string& error) {
   if (!s_ready) {
     if (s_start_failed) {
       error = "camera initialization failed earlier; restart the gadget after checking the GC0308 camera";
@@ -95,15 +123,26 @@ bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector
     error = "camera did not produce a usable frame";
     return false;
   }
-  if (fb->width > 640 || fb->height > 512 || fb->len > 640u * 512u * 2u) {
+  const uint16_t output_width = s_config->output_width, output_height = s_config->output_height;
+  if (output_width > 640 || output_height > 512 || output_width > fb->width || output_height > fb->height ||
+      fb->len != fb->width * fb->height * 2u) {
     esp_camera_fb_return(fb);
     error = "captured image exceeds the action-result limit";
     return false;
   }
-  image.assign(fb->buf, fb->buf + fb->len);
-  width = static_cast<uint16_t>(fb->width);
-  height = static_cast<uint16_t>(fb->height);
+  bool copied = true;
+  if (fb->width == output_width && fb->height == output_height) {
+    image.assign(fb->buf, fb->buf + fb->len);
+  } else {
+    image.resize(static_cast<size_t>(output_width) * output_height * 2);
+    copied = downsample_rgb565(fb->buf, fb->len, fb->width, fb->height, fb->width * 2,
+                              image.data(), image.size(), output_width, output_height);
+  }
   esp_camera_fb_return(fb);
+  if (!copied) {
+    error = "camera did not produce a usable frame";
+    return false;
+  }
 
   // The GC0308 transfers the high byte of each 16-bit pixel first, so the DVP
   // frame buffer is byte-swapped relative to the little-endian layout the
@@ -112,6 +151,8 @@ bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector
     error = "captured image had an odd pixel payload";
     return false;
   }
+  width = output_width;
+  height = output_height;
   return true;
 }
 
@@ -126,7 +167,7 @@ bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector
 // ---------------------------------------------------------------------------
 
 void blit_preview(const uint8_t* source, uint32_t source_width, uint32_t source_height,
-                  hg::Display& display, uint16_t x, uint16_t y, uint16_t w, uint16_t h) {
+                  hg::Display& display, uint16_t x, uint16_t y, uint16_t w, uint16_t h, bool mirror_x) {
   const hg::DisplayInfo info = display.info();
   uint16_t* framebuffer = display.framebuffer();
   if (framebuffer == nullptr || w == 0 || h == 0) return;
@@ -146,7 +187,8 @@ void blit_preview(const uint8_t* source, uint32_t source_width, uint32_t source_
     const uint8_t* src = source + source_y * source_width * 2;
     uint16_t* dst = framebuffer + static_cast<uint32_t>(y + row) * info.width + x;
     for (uint16_t col = 0; col < w; ++col) {
-      const uint32_t source_x = source_width - 1 - (static_cast<uint64_t>(col) * source_width) / w;
+      const uint32_t sample_x = (static_cast<uint64_t>(col) * source_width) / w;
+      const uint32_t source_x = mirror_x ? source_width - 1 - sample_x : sample_x;
       const uint16_t raw = static_cast<uint16_t>(src[source_x * 2 + 1] << 8 | src[source_x * 2]);
       dst[col] = be ? raw : static_cast<uint16_t>(raw >> 8 | raw << 8);
     }
@@ -181,36 +223,14 @@ class CoreS3CameraHal final : public hg::Camera {
     // The frame is painted before it goes back to the driver: no copy, and no
     // per-frame scratch buffer, at the preview's ~10 fps. The VGA frame scales
     // into whatever window the core gives.
-    blit_preview(fb->buf, fw, fh, *display_, x, y, w, h);
+    blit_preview(fb->buf, fw, fh, *display_, x, y, w, h, s_config->preview_mirror_x);
     esp_camera_fb_return(fb);
     return true;
   }
 
   bool capture(Still& out, std::string& error) override {
-    if (!s_ready) {
-      error = s_start_failed ? "camera initialization failed earlier; restart the gadget after checking the GC0308 camera"
-                             : "camera is not running";
-      return false;
-    }
-    camera_fb_t* fb = esp_camera_fb_get();
-    if (fb == nullptr) {
-      error = "camera did not produce a usable frame";
-      return false;
-    }
-    if (fb->width > 640 || fb->height > 512 || fb->len > 640u * 512u * 2u) {
-      esp_camera_fb_return(fb);
-      error = "captured image exceeds the action-result limit";
-      return false;
-    }
-    out.pixels.assign(fb->buf, fb->buf + fb->len);
-    out.width = static_cast<uint16_t>(fb->width);
-    out.height = static_cast<uint16_t>(fb->height);
-    esp_camera_fb_return(fb);
-    if (!swap_rgb565_bytes(out.pixels.data(), out.pixels.size())) {
-      error = "captured image had an odd pixel payload";
-      return false;
-    }
-    return true;
+    CameraCapture capture;
+    return capture.capture_rgb565(out.pixels, out.width, out.height, error);
   }
 
  private:
@@ -257,3 +277,4 @@ void camera_hal_stop() {
 }
 
 }  // namespace hgp
+#endif

@@ -1,10 +1,11 @@
-# M5Stack K132-Adv / Stamp-S3A: ESP32-S3FN8, 8 MB quad flash, no PSRAM.
+# Hermes application settings for cardputer-adv. Hardware defaults come from Board Manager.
 CONFIG_IDF_TARGET="esp32s3"
-# CONFIG_ESPTOOLPY_FLASHSIZE_4MB is not set
-CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
-# CONFIG_SPIRAM is not set
+CONFIG_HG_BOARD_NAME="cardputer-adv"
+
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
-# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
-CONFIG_HG_BOARD_CARDPUTER_ADV=y
 CONFIG_HG_DEFAULT_NAME="Cardputer ADV"
+
+# Hermes application policy.
+CONFIG_HG_TALK_LABEL="G0"
+CONFIG_HG_CANCEL_LABEL="Fn+Esc"
+CONFIG_HG_HAS_SCROLL_BUTTONS=y

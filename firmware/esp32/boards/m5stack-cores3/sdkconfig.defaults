@@ -1,23 +1,11 @@
-# CoreS3 uses external quad PSRAM; GPIO 34-37 carry audio and LCD signals.
+# Hermes application settings for m5stack-cores3. Hardware defaults come from Board Manager.
 CONFIG_IDF_TARGET="esp32s3"
-# CONFIG_ESPTOOLPY_FLASHSIZE_4MB is not set
-CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
-CONFIG_SPIRAM=y
-CONFIG_SPIRAM_MODE_QUAD=y
-CONFIG_SPIRAM_SPEED_80M=y
+CONFIG_HG_BOARD_NAME="m5stack-cores3"
+
+# Compile only the onboard GC0308 sensor to leave room in the OTA slots.
 CONFIG_SPIRAM_USE_MALLOC=y
-CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
-# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set
-CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_CODEC_AW88298_SUPPORT=y
-CONFIG_HG_BOARD_CORES3=y
-# The GC0308 board support is esp32-camera's default; keep it explicit so the
-# camera port always links against the sensor driver it was tested with.
-CONFIG_GC0308_SUPPORT=y
-# The other sensor drivers esp32-camera turns on by default are left out: the
-# CoreS3 has only the GC0308, and each driver links its register tables into the
-# image, which has to keep 10% of its 1.9 MB slot free.
 # CONFIG_OV7670_SUPPORT is not set
 # CONFIG_OV7725_SUPPORT is not set
 # CONFIG_NT99141_SUPPORT is not set
@@ -34,11 +22,14 @@ CONFIG_GC0308_SUPPORT=y
 # CONFIG_HM0360_SUPPORT is not set
 # CONFIG_MEGA_CCM_SUPPORT is not set
 
-# TCP windows for links with a long round trip (a phone hotspot): 5,760 B capped
-# a connection near 33 KB/s at 175 ms, below 24 kHz audio's 48 KB/s.
-# Wi-Fi and lwIP buffers in PSRAM first, internal RAM when the module has none.
-# docs/porting.md#network-buffers
+# Keep enough TCP window for voice turns on high-latency links.
 CONFIG_LWIP_TCP_WND_DEFAULT=32768
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# Hermes application policy.
+CONFIG_HG_TOUCH_PPI=200
+CONFIG_HG_TALK_LABEL="Hold screen"
+# CONFIG_HG_TALK_KEY is not set
+# CONFIG_HG_WAKE_KEY is not set

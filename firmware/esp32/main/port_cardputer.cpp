@@ -1,10 +1,12 @@
 // TCA8418 keyboard adapter for Cardputer ADV. Poll on the app task: all App
 // calls, display updates and shared I2C transactions remain serialized here.
 #include "port_cardputer.hpp"
-#if CONFIG_HG_BOARD_CARDPUTER_ADV
+#if HG_HAS_CUSTOM_CARDPUTER_KBD
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+
+#include "port_bmgr_custom.hpp"
 
 namespace hgp {
 bool CardputerKeyboard::read(uint8_t reg, uint8_t& value) {
@@ -31,28 +33,26 @@ void CardputerKeyboard::recover() {
   keys_.reset();  // an unread release must never leave Shift/Fn held
   flush();
 }
-/** Probe address 0x34 and configure its 7x8 keypad, debounce and GPIO11 IRQ.
- * A partially configured device is removed from the bus on failure. Call from
- * the app task before polling, using the board's shared I2C bus.
- */
-bool CardputerKeyboard::begin(i2c_master_bus_handle_t bus) {
-  if (!bus || i2c_master_probe(bus, 0x34, 50) != ESP_OK) return false;
-  i2c_device_config_t cfg{};
-  cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-  cfg.device_address = 0x34;
-  cfg.scl_speed_hz = 400000;
-  if (i2c_master_bus_add_device(bus, &cfg, &dev_) != ESP_OK) return false;
-  // Seven scan rows, eight scan columns (56 switches). No GPI events;
-  // hardware debounce on. KEY_INT and overflow interrupts, stop FIFO on full.
-  bool ok = write(0x01, 0) && write(0x1d, 0x7f) && write(0x1e, 0xff) && write(0x1f, 0);
+bool CardputerKeyboard::begin() {
+  const auto* cfg = bmgr_config<dev_custom_cardputer_kbd_config_t>("cardputer_kbd");
+  if (!cfg || cfg->peripheral_count < 2 || cfg->rows < 1 || cfg->rows > 8 || cfg->columns < 1 || cfg->columns > 10) {
+    return false;
+  }
+  irq_gpio_ = bmgr_gpio_pin(cfg->peripheral_names[1]);
+  irq_active_low_ = cfg->irq_active_low;
+  if (cfg->irq_gpio >= 0 && irq_gpio_ < 0) return false;
+  dev_ = bmgr_attach_i2c(cfg->peripheral_names[0], cfg->addr, cfg->scl_speed_hz);
+  if (!dev_) return false;
+  // No GPI events. Enable hardware debounce, KEY_INT and overflow interrupts.
+  const uint16_t columns = (1u << cfg->columns) - 1;
+  const uint8_t rows = (1u << cfg->rows) - 1;
+  bool ok = write(0x01, 0) && write(0x1d, rows) && write(0x1e, columns & 0xff) && write(0x1f, columns >> 8);
   for (uint8_t reg : {0x20, 0x21, 0x22, 0x29, 0x2a, 0x2b}) ok = write(reg, 0) && ok;
   ok = ok && flush() && write(0x01, 0x09);
-  gpio_config_t irq{};
-  irq.pin_bit_mask = 1ULL << 11;
-  irq.mode = GPIO_MODE_INPUT;
-  irq.pull_up_en = GPIO_PULLUP_ENABLE;
-  ok = ok && gpio_config(&irq) == ESP_OK;
-  if (!ok) { i2c_master_bus_rm_device(dev_); dev_ = nullptr; }
+  if (!ok) {
+    bmgr_detach_i2c(cfg->peripheral_names[0], dev_);
+    dev_ = nullptr;
+  }
   ESP_LOGI("hg.keyboard", "TCA8418 %s", ok ? "ready" : "initialization failed");
   return ok;
 }
@@ -71,8 +71,9 @@ void CardputerKeyboard::poll(hg::App& app, hg::CardputerCompose& display) {
   if (!dev_) return;
   const uint32_t now = esp_timer_get_time() / 1000;
   if (now - last_poll_ < 20) return;
-  // Check count periodically even with IRQ high, to recover a missed edge.
-  if (gpio_get_level(GPIO_NUM_11) && now - last_poll_ < 100) return;
+  // Check count periodically while IRQ is idle to recover a missed edge.
+  const bool irq_active = irq_gpio_ >= 0 && ((gpio_get_level(static_cast<gpio_num_t>(irq_gpio_)) != 0) != irq_active_low_);
+  if (!irq_active && now - last_poll_ < 100) return;
   last_poll_ = now;
   uint8_t status, count;
   if (!read(0x02, status) || !read(0x03, count)) { recover(); return; }

@@ -6,10 +6,14 @@
 // posts a TimeSynced event and the app task writes the RTC back.
 #include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
 
+#include <cstring>
 #include <ctime>
 
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
+
+#include "port_bmgr.hpp"
+#include "port_bmgr_custom.hpp"
 
 namespace hgp {
 namespace {
@@ -18,14 +22,16 @@ const char* TAG = "hg.time";
 
 }  // namespace
 
-void TimePort::begin(const RtcConfig& cfg, i2c_master_bus_handle_t bus, hg::Storage& storage) {
-  if (bus && cfg.enabled) {
-    if (i2c_master_probe(bus, cfg.addr, 50) == ESP_OK) {
-      i2c_device_config_t dev = {};
-      dev.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-      dev.device_address = cfg.addr;
-      dev.scl_speed_hz = 400000;
-      if (i2c_master_bus_add_device(bus, &dev, &dev_) == ESP_OK) {
+void TimePort::begin(hg::Storage& storage) {
+#if HG_HAS_CUSTOM_RTC
+  const auto* cfg = bmgr_config<dev_custom_rtc_config_t>("rtc");
+  if (cfg && cfg->chip) {
+    const bool rx8130 = std::strcmp(cfg->chip, "rx8130") == 0;
+    if (rx8130 || std::strcmp(cfg->chip, "pcf85063") == 0) {
+      const bool factory = bmgr_extra<BmgrI2cDevice>("rtc_i2c") != nullptr;
+      dev_ = factory ? bmgr_existing_i2c("rtc", "rtc_i2c")
+                     : bmgr_attach_i2c(cfg->peripheral_name, cfg->addr, cfg->scl_speed_hz);
+      if (dev_) {
         const auto read = [this](uint8_t reg, uint8_t* data, size_t size) {
           return i2c_master_transmit_receive(dev_, &reg, 1, data, size, 50) == ESP_OK;
         };
@@ -36,7 +42,7 @@ void TimePort::begin(const RtcConfig& cfg, i2c_master_bus_handle_t bus, hg::Stor
           for (size_t i = 0; i < size; ++i) buf[i + 1] = data[i];
           return i2c_master_transmit(dev_, buf, size + 1, 50) == ESP_OK;
         };
-        if (cfg.chip == RtcChip::Rx8130) rx8130_ = std::make_unique<hg::Rx8130>(read, write);
+        if (rx8130) rx8130_ = std::make_unique<hg::Rx8130>(read, write);
         else chip_ = std::make_unique<hg::Pcf85063>(read, write);
         hg::WallTime utc{};
         if (read_rtc(utc)) {
@@ -49,11 +55,12 @@ void TimePort::begin(const RtcConfig& cfg, i2c_master_bus_handle_t bus, hg::Stor
         } else {
           ESP_LOGW(TAG, "the RTC answers but its time is invalid (backup power lost?); waiting for network time");
         }
+      } else {
+        ESP_LOGW(TAG, "no RTC at 0x%02x; the clock starts with network time", cfg->addr);
       }
-    } else {
-      ESP_LOGW(TAG, "no RTC at 0x%02x; the clock starts with network time", cfg.addr);
     }
   }
+#endif
   apply_timezone(storage);
 }
 
@@ -108,6 +115,7 @@ void TimePort::on_sntp(struct timeval* tv) {
 
 void TimePort::on_synced() {
   synced_ = true;
+#if HG_HAS_CUSTOM_RTC
   if (!rtc_ready()) return;
   const time_t now = time(nullptr);
   struct tm utc{};
@@ -122,6 +130,23 @@ void TimePort::on_synced() {
   w.second = static_cast<uint8_t>(utc.tm_sec);
   if (write_rtc(w)) ESP_LOGI(TAG, "RTC set from network time");
   else ESP_LOGW(TAG, "writing the RTC failed");
+#endif
+}
+
+bool TimePort::rtc_ready() const {
+#if HG_HAS_CUSTOM_RTC
+  return chip_ != nullptr || rx8130_ != nullptr;
+#else
+  return false;
+#endif
+}
+
+const char* TimePort::rtc_name() const {
+#if HG_HAS_CUSTOM_RTC
+  if (rx8130_) return "rx8130";
+  if (chip_) return "pcf85063";
+#endif
+  return "none";
 }
 
 hg::json::Value TimePort::diag() const {
