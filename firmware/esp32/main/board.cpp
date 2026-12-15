@@ -428,6 +428,9 @@ BoardConfig make() {
   // On battery the percent follows a discharge curve measured on the watch's cell;
   // charging keeps the AXP2101's gauge (no charge curve).
   b.battery_curve = hg::kAmoled206Curve;
+  // Phone app link over Bluetooth LE (docs/hardware-validation.md#bluetooth). NimBLE
+  // outgrows partitions.csv's 1.9 MB app slots, so this board uses partitions-16mb.csv.
+  b.bluetooth = true;
   return b;
 }
 #elif CONFIG_HG_BOARD_AMOLED_216
