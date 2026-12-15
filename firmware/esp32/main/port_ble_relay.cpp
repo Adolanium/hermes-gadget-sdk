@@ -25,11 +25,13 @@ constexpr UBaseType_t kTxBulkReserve = 12;  // media is refused first
 constexpr uint32_t kStallTimeoutMs = 5000;  // no credits back from the phone
 constexpr uint32_t kStarvedTimeoutMs = 5000;  // no Bluetooth buffer, or the channel stays busy
 constexpr uint32_t kTickMs = 1000;            // RelayLink::tick, for the session's pings
+constexpr uint32_t kRetryMs = 10;             // waiting for a Bluetooth buffer
 BleRelayTransport* g_self = nullptr;
 // Host task events; initialized on NimBLE's first sync (nimble_port_init sets up npl).
 ble_npl_event g_pump;
 ble_npl_callout g_retry;  // re-pumps a tick later while a buffer is short
 ble_npl_callout g_tick;
+bool g_npl_failed = false;  // host task
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 }  // namespace
@@ -61,10 +63,16 @@ bool BleRelayTransport::begin(PhoneLink& phone, hg::AudioEncoder* encoder, uint3
 }
 
 void BleRelayTransport::on_sync() {
+  if (g_npl_failed) return;  // the relay stays unavailable: no channel server
   if (!npl_ready_) {
     ble_npl_event_init(&g_pump, &BleRelayTransport::on_pump, nullptr);
-    ble_npl_callout_init(&g_retry, nimble_port_get_dflt_eventq(), &BleRelayTransport::on_pump, nullptr);
-    ble_npl_callout_init(&g_tick, nimble_port_get_dflt_eventq(), &BleRelayTransport::on_tick, nullptr);
+    const int retry = ble_npl_callout_init(&g_retry, nimble_port_get_dflt_eventq(), &BleRelayTransport::on_pump, nullptr);
+    const int tick = ble_npl_callout_init(&g_tick, nimble_port_get_dflt_eventq(), &BleRelayTransport::on_tick, nullptr);
+    if (retry != 0 || tick != 0) {
+      ESP_LOGE(TAG, "relay timers didn't start (%d, %d); the relay is unavailable", retry, tick);
+      g_npl_failed = true;
+      return;
+    }
     ble_npl_callout_reset(&g_tick, ble_npl_time_ms_to_ticks32(kTickMs));
     npl_ready_ = true;
   }
@@ -194,7 +202,7 @@ void BleRelayTransport::pump() {
         drop_channel(chan, "no Bluetooth buffers for 5 s");
         return;
       }
-      ble_npl_callout_reset(&g_retry, 1);
+      ble_npl_callout_reset(&g_retry, ble_npl_time_ms_to_ticks32(kRetryMs));
       return;
     }
     if (rc == BLE_HS_EBADDATA) os_mbuf_free_chain(om);
@@ -215,13 +223,25 @@ void BleRelayTransport::drop_chunks() {
   while (xQueueReceive(tx_, &c, 0) == pdTRUE) heap_caps_free(c.data);
 }
 
-// Host task: the byte stream can't go on. Its DISCONNECTED event ends the session.
+// Host task: the byte stream can't go on. The channel's DISCONNECTED event ends
+// the session, or this does when the disconnect can't be sent.
 void BleRelayTransport::drop_channel(ble_l2cap_chan* chan, const char* why) {
   if (!chan_.compare_exchange_strong(chan, nullptr)) return;
   ++epoch_;
   drop_chunks();
   ESP_LOGW(TAG, "closing the relay channel: %s", why);
-  ble_l2cap_disconnect(chan);
+  const uint16_t conn = ble_l2cap_get_conn_handle(chan);
+  const int rc = ble_l2cap_disconnect(chan);
+  if (rc == 0) return;  // its DISCONNECTED event ends the session
+  // No DISCONNECTED will come (likely out of buffers, as when the stream broke):
+  // end the session now, and drop the phone's link, which frees the channel too.
+  ESP_LOGW(TAG, "can't close the relay channel (%d); dropping the phone's link", rc);
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    link_->channel_lost();
+  }
+  const int term = ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+  if (term != 0) ESP_LOGE(TAG, "can't drop the phone's link (%d)", term);
 }
 
 void BleRelayTransport::on_tick(ble_npl_event*) {
