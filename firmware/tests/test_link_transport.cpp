@@ -38,7 +38,7 @@ struct Rig {
 TEST("link transport: connects over Wi-Fi first and forwards sends there") {
   Rig r;
   r.link.connect("ws://h:1/g", "hermes-gadget.v1");
-  CHECK(r.link.active() == hg::Link::Wifi);
+  CHECK(r.link.active() == hg::LinkPath::Wifi);
   CHECK(r.link.live());
   CHECK_EQ(r.wifi.connects, 1);
   CHECK(r.link.send_text("x"));
@@ -53,7 +53,7 @@ TEST("link transport: a failed Wi-Fi session sends the next connect to the phone
   CHECK(!r.link.live());
   r.now = 10000;
   r.link.connect("ws://h:1/g", "p");
-  CHECK(r.link.active() == hg::Link::Phone);
+  CHECK(r.link.active() == hg::LinkPath::Phone);
   CHECK_EQ(r.phone.connects, 1);
   CHECK_EQ(r.phone.url, std::string("ws://h:1/g"));
 }
@@ -64,11 +64,11 @@ TEST("link transport: an opened session isn't counted as a failure until it ends
   r.link.on_open();
   r.now = 60000;
   r.link.connect("ws://h:1/g", "p");  // a reconnect after a clean session stays on Wi-Fi
-  CHECK(r.link.active() == hg::Link::Wifi);
+  CHECK(r.link.active() == hg::LinkPath::Wifi);
   r.link.on_closed();
   r.now = 70000;
   r.link.connect("ws://h:1/g", "p");
-  CHECK(r.link.active() == hg::Link::Phone);
+  CHECK(r.link.active() == hg::LinkPath::Phone);
 }
 
 TEST("link transport: switch_if_wanted closes the live link without counting it as a failure") {
@@ -82,7 +82,7 @@ TEST("link transport: switch_if_wanted closes the live link without counting it 
   CHECK(!r.link.live());
   r.policy.set_mode(hg::LinkMode::Auto);
   r.link.connect("ws://h:1/g", "p");
-  CHECK(r.link.active() == hg::Link::Wifi);  // the switch didn't mark Wi-Fi bad
+  CHECK(r.link.active() == hg::LinkPath::Wifi);  // the switch didn't mark Wi-Fi bad
 }
 
 TEST("link transport: no switch while busy") {

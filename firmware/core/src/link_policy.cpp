@@ -17,11 +17,11 @@ LinkMode parse_link_mode(std::string_view text) {
   return LinkMode::Auto;
 }
 
-const char* link_name(Link link) {
+const char* link_path_name(LinkPath link) {
   switch (link) {
-    case Link::Wifi: return "wifi";
-    case Link::Phone: return "phone";
-    case Link::None: break;
+    case LinkPath::Wifi: return "wifi";
+    case LinkPath::Phone: return "phone";
+    case LinkPath::None: break;
   }
   return "none";
 }
@@ -35,16 +35,16 @@ void LinkPolicy::wifi_changed(bool up, uint32_t now_ms) {
   wifi_good_ = false;
 }
 
-void LinkPolicy::session_opened(Link link) {
-  if (link == Link::Wifi) {
+void LinkPolicy::session_opened(LinkPath link) {
+  if (link == LinkPath::Wifi) {
     wifi_bad_ = false;
     wifi_good_ = false;
   }
   phone_failed_ = false;
 }
 
-void LinkPolicy::session_failed(Link link, uint32_t now_ms) {
-  if (link == Link::Wifi) {
+void LinkPolicy::session_failed(LinkPath link, uint32_t now_ms) {
+  if (link == LinkPath::Wifi) {
     // A failed session after a good check restarts the clock: the check no longer holds.
     if (wifi_good_ || !wifi_bad_) {
       wifi_bad_ = true;
@@ -52,7 +52,7 @@ void LinkPolicy::session_failed(Link link, uint32_t now_ms) {
     }
     wifi_good_ = false;
     phone_failed_ = false;
-  } else if (link == Link::Phone) {
+  } else if (link == LinkPath::Phone) {
     phone_failed_ = true;
   }
 }
@@ -73,20 +73,20 @@ bool LinkPolicy::wifi_fallen(uint32_t now_ms) const {
   return !(wifi_good_ && now_ms - wifi_good_since_ >= kSwitchMs);
 }
 
-Link LinkPolicy::next(const LinkInputs& in, uint32_t now_ms) const {
+LinkPath LinkPolicy::next(const LinkInputs& in, uint32_t now_ms) const {
   switch (mode_) {
-    case LinkMode::Wifi: return in.wifi_up ? Link::Wifi : Link::None;
-    case LinkMode::Phone: return in.phone_ready ? Link::Phone : Link::None;
+    case LinkMode::Wifi: return in.wifi_up ? LinkPath::Wifi : LinkPath::None;
+    case LinkMode::Phone: return in.phone_ready ? LinkPath::Phone : LinkPath::None;
     case LinkMode::Auto: break;
   }
-  if (in.phone_ready && wifi_fallen(now_ms) && !(phone_failed_ && in.wifi_up)) return Link::Phone;
-  return in.wifi_up ? Link::Wifi : Link::None;
+  if (in.phone_ready && wifi_fallen(now_ms) && !(phone_failed_ && in.wifi_up)) return LinkPath::Phone;
+  return in.wifi_up ? LinkPath::Wifi : LinkPath::None;
 }
 
-bool LinkPolicy::should_switch(Link active, const LinkInputs& in, uint32_t now_ms) const {
-  if (active == Link::None || in.busy) return false;
-  const Link want = next(in, now_ms);
-  return want != Link::None && want != active;
+bool LinkPolicy::should_switch(LinkPath active, const LinkInputs& in, uint32_t now_ms) const {
+  if (active == LinkPath::None || in.busy) return false;
+  const LinkPath want = next(in, now_ms);
+  return want != LinkPath::None && want != active;
 }
 
 bool ws_host_port(std::string_view url, std::string& host, uint16_t& port) {

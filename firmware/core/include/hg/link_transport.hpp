@@ -28,11 +28,11 @@ class LinkTransport final : public Transport {
   // did; the port then tells the app the session closed.
   bool switch_if_wanted();
 
-  Link active() const { return active_; }
+  LinkPath active() const { return active_; }
   bool live() const { return live_; }
 
  private:
-  Transport& target() { return active_ == Link::Phone ? phone_ : wifi_; }
+  Transport& target() { return active_ == LinkPath::Phone ? phone_ : wifi_; }
   void ended(bool failure);
 
   Transport& wifi_;
@@ -40,7 +40,7 @@ class LinkTransport final : public Transport {
   LinkPolicy& policy_;
   std::function<LinkInputs()> inputs_;
   std::function<uint32_t()> clock_;
-  Link active_ = Link::None;
+  LinkPath active_ = LinkPath::None;
   bool live_ = false;
   bool opened_ = false;
 };

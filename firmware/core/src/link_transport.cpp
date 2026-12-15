@@ -8,8 +8,8 @@ LinkTransport::LinkTransport(Transport& wifi, Transport& phone, LinkPolicy& poli
 
 void LinkTransport::connect(const std::string& url, const std::string& subprotocol) {
   if (live_) ended(!opened_);  // a reconnect over a session that never opened is a failure
-  const Link want = policy_.next(inputs_(), clock_());
-  active_ = want == Link::None ? Link::Wifi : want;
+  const LinkPath want = policy_.next(inputs_(), clock_());
+  active_ = want == LinkPath::None ? LinkPath::Wifi : want;
   live_ = true;
   opened_ = false;
   target().connect(url, subprotocol);

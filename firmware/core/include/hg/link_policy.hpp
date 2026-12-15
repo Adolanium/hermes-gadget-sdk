@@ -11,11 +11,11 @@
 namespace hg {
 
 enum class LinkMode : uint8_t { Auto, Wifi, Phone };
-enum class Link : uint8_t { None, Wifi, Phone };
+enum class LinkPath : uint8_t { None, Wifi, Phone };
 
 const char* link_mode_name(LinkMode mode);
 LinkMode parse_link_mode(std::string_view text);  // empty or unknown: Auto
-const char* link_name(Link link);
+const char* link_path_name(LinkPath link);
 
 struct LinkInputs {
   bool wifi_up = false;      // joined a network and has an address
@@ -33,15 +33,15 @@ class LinkPolicy {
   LinkMode mode() const { return mode_; }
 
   void wifi_changed(bool up, uint32_t now_ms);
-  void session_opened(Link link);
-  void session_failed(Link link, uint32_t now_ms);
+  void session_opened(LinkPath link);
+  void session_failed(LinkPath link, uint32_t now_ms);
   // While the phone carries the session: whether Hermes's host accepted a TCP connection over Wi-Fi.
   void wifi_probe(bool reached, uint32_t now_ms);
 
-  Link next(const LinkInputs& in, uint32_t now_ms) const;
-  bool available(const LinkInputs& in, uint32_t now_ms) const { return next(in, now_ms) != Link::None; }
+  LinkPath next(const LinkInputs& in, uint32_t now_ms) const;
+  bool available(const LinkInputs& in, uint32_t now_ms) const { return next(in, now_ms) != LinkPath::None; }
   // Whether to end the live session on `active` so the next connect uses next().
-  bool should_switch(Link active, const LinkInputs& in, uint32_t now_ms) const;
+  bool should_switch(LinkPath active, const LinkInputs& in, uint32_t now_ms) const;
 
  private:
   bool wifi_fallen(uint32_t now_ms) const;
