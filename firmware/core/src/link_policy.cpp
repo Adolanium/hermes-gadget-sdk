@@ -45,10 +45,12 @@ void LinkPolicy::session_opened(Link link) {
 
 void LinkPolicy::session_failed(Link link, uint32_t now_ms) {
   if (link == Link::Wifi) {
-    if (!wifi_bad_) {
+    // A failed session after a good check restarts the clock: the check no longer holds.
+    if (wifi_good_ || !wifi_bad_) {
       wifi_bad_ = true;
       wifi_bad_since_ = now_ms;
     }
+    wifi_good_ = false;
     phone_failed_ = false;
   } else if (link == Link::Phone) {
     phone_failed_ = true;

@@ -125,3 +125,14 @@ TEST("link: ws_host_port reads the host and port of a server URL") {
   CHECK(!hg::ws_host_port("ws://host:99999/", host, port));
   CHECK(!hg::ws_host_port("ws://[::1]:8765/", host, port));
 }
+
+TEST("link: a Wi-Fi session that fails after the check succeeded goes back to the phone after 10 s") {
+  LinkPolicy p;
+  p.session_failed(Link::Wifi, 0);
+  p.session_opened(Link::Phone);
+  p.wifi_probe(true, 20000);
+  CHECK(p.next(in(true, true), 30000) == Link::Wifi);  // the check has held 10 s: back to Wi-Fi
+  p.session_failed(Link::Wifi, 31000);  // reachable, but the Wi-Fi session itself failed
+  CHECK(p.next(in(true, true), 40999) == Link::Wifi);
+  CHECK(p.next(in(true, true), 41000) == Link::Phone);
+}
