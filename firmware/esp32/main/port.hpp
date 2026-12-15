@@ -73,6 +73,7 @@ struct OpusDecoder;  // libopus (opus.h); only port_opus.cpp includes it
 struct OpusEncoder;
 struct ble_l2cap_event;  // NimBLE (host/ble_l2cap.h); only port_ble_relay.cpp includes it
 struct ble_l2cap_chan;
+struct ble_npl_event;
 
 namespace hgp {
 
@@ -1051,9 +1052,11 @@ class PhoneLink {
 // characteristic's "relay wanted" flag; once the phone opens the channel, the
 // session starts. Events come back as Relay* events tagged with generation().
 //
-// Threads: NimBLE's host task delivers channel events and received bytes; the
-// app task calls connect/send/close; the "hg-relay-tx" task writes queued bytes
-// to the channel and runs the session's pings. mutex_ guards link_.
+// Threads: the app task calls connect/send/close; NimBLE's host task delivers
+// channel events and received bytes, writes queued bytes to the channel and runs
+// the session's pings. Only the host task calls NimBLE's channel functions, so a
+// channel can't be freed under a call. mutex_ guards link_; nothing holding it
+// calls into NimBLE.
 class BleRelayTransport final : public hg::Transport {
  public:
   // Before PhoneLink::begin, so NimBLE's first sync finds the server ready to start.
@@ -1068,27 +1071,39 @@ class BleRelayTransport final : public hg::Transport {
   void on_sync();  // NimBLE host task
 
  private:
+  static constexpr uint16_t kSdu = 512;
   struct Chunk {
-    ble_l2cap_chan* chan;
+    uint32_t epoch;  // the channel it was queued for (epoch_)
     uint8_t* data;
     size_t len;
   };
   static int on_l2cap(ble_l2cap_event* event, void* arg);
-  static void tx_task(void* arg);
+  static void on_pump(ble_npl_event* ev);
+  static void on_tick(ble_npl_event* ev);
   bool enqueue(const uint8_t* data, size_t len, bool bulk);
-  bool send_sdu(ble_l2cap_chan* chan, const uint8_t* data, size_t len);
+  void pump();
+  void drop_chunks();
   void drop_channel(ble_l2cap_chan* chan, const char* why);
 
   PhoneLink* phone_ = nullptr;
   hg::RelayLink* link_ = nullptr;  // made in begin(), never freed
   mutable std::mutex mutex_;
   QueueHandle_t tx_ = nullptr;
-  TaskHandle_t tx_task_ = nullptr;
   std::atomic<ble_l2cap_chan*> chan_{nullptr};
-  std::atomic<uint16_t> peer_sdu_{512};
+  std::atomic<uint32_t> epoch_{0};  // bumped when a channel opens or closes
+  std::atomic<uint16_t> peer_sdu_{kSdu};
   std::atomic<uint32_t> gen_{0};
   std::atomic<bool> wanted_{false};
   std::string url_, subprotocol_;
+  // NimBLE host task only.
+  bool npl_ready_ = false;
+  Chunk cur_{};  // being sent; data is null when there is none
+  size_t at_ = 0;
+  bool stalled_ = false;  // an SDU waits for credits; TX_UNSTALLED resumes
+  uint32_t stalled_since_ms_ = 0;
+  bool starved_ = false;  // waiting for a Bluetooth buffer or the channel to free up
+  uint32_t starved_since_ms_ = 0;
+  uint8_t rx_[kSdu];
 };
 
 // The device's own Tailscale node (TailTiny, components/tailtiny), for a Hermes host

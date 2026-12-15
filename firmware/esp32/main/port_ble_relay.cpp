@@ -11,22 +11,25 @@
 
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
-#include "freertos/idf_additions.h"
 #include "freertos/queue.h"
-#include "freertos/task.h"
 #include "host/ble_hs.h"
 #include "host/ble_l2cap.h"
+#include "nimble/nimble_port.h"
 
 namespace hgp {
 namespace {
 const char* TAG = "hg.relay";
-constexpr uint16_t kSdu = 512;
 constexpr UBaseType_t kTxItems = 64;
-constexpr UBaseType_t kTxReserved = 4;    // closed and pong frames always fit
+constexpr UBaseType_t kTxReserved = 4;      // closed and pong frames always fit
 constexpr UBaseType_t kTxBulkReserve = 12;  // media is refused first
-constexpr uint32_t kStallTimeoutMs = 5000;
-constexpr int kBufferRetries = 500;  // ~5 s at one tick each
+constexpr uint32_t kStallTimeoutMs = 5000;  // no credits back from the phone
+constexpr uint32_t kStarvedTimeoutMs = 5000;  // no Bluetooth buffer, or the channel stays busy
+constexpr uint32_t kTickMs = 1000;            // RelayLink::tick, for the session's pings
 BleRelayTransport* g_self = nullptr;
+// Host task events; initialized on NimBLE's first sync (nimble_port_init sets up npl).
+ble_npl_event g_pump;
+ble_npl_callout g_retry;  // re-pumps a tick later while a buffer is short
+ble_npl_callout g_tick;
 
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 }  // namespace
@@ -38,10 +41,7 @@ void ble_relay_on_sync() {
 bool BleRelayTransport::begin(PhoneLink& phone, hg::AudioEncoder* encoder, uint32_t mic_rate) {
   phone_ = &phone;
   tx_ = xQueueCreate(kTxItems, sizeof(Chunk));
-  if (!tx_) return false;
-  // The send task's stack in PSRAM where possible: internal RAM is the scarce part.
-  if (xTaskCreateWithCaps(&BleRelayTransport::tx_task, "hg-relay-tx", 3072, this, 5, &tx_task_, MALLOC_CAP_SPIRAM) != pdPASS &&
-      xTaskCreate(&BleRelayTransport::tx_task, "hg-relay-tx", 3072, this, 5, &tx_task_) != pdPASS) {
+  if (!tx_) {
     ESP_LOGE(TAG, "out of memory for the relay");
     return false;
   }
@@ -56,23 +56,37 @@ bool BleRelayTransport::begin(PhoneLink& phone, hg::AudioEncoder* encoder, uint3
   };
   link_ = new hg::RelayLink([this](const uint8_t* d, size_t n, bool bulk) { return enqueue(d, n, bulk); }, std::move(ev),
                             encoder, mic_rate);
-  g_self = this;
+  g_self = this;  // last: NimBLE's sync reaches this object through it
   return true;
 }
 
 void BleRelayTransport::on_sync() {
+  if (!npl_ready_) {
+    ble_npl_event_init(&g_pump, &BleRelayTransport::on_pump, nullptr);
+    ble_npl_callout_init(&g_retry, nimble_port_get_dflt_eventq(), &BleRelayTransport::on_pump, nullptr);
+    ble_npl_callout_init(&g_tick, nimble_port_get_dflt_eventq(), &BleRelayTransport::on_tick, nullptr);
+    ble_npl_callout_reset(&g_tick, ble_npl_time_ms_to_ticks32(kTickMs));
+    npl_ready_ = true;
+  }
   const int rc = ble_l2cap_create_server(kRelayPsm, kSdu, &BleRelayTransport::on_l2cap, this);
   if (rc == 0) ESP_LOGI(TAG, "relay channel server on PSM 0x%04x", kRelayPsm);
   else ESP_LOGE(TAG, "relay channel server didn't start (%d)", rc);
 }
 
 void BleRelayTransport::connect(const std::string& url, const std::string& subprotocol) {
+  if (!link_) {  // begin() failed: the relay is never offered
+    static const char kWhy[] = "relay unavailable";
+    ++gen_;
+    events::post(EventType::RelayClosed, kWhy, sizeof kWhy - 1, gen_.load());
+    return;
+  }
   std::lock_guard<std::mutex> lock(mutex_);
   if (link_->active()) link_->close("peer", "device reconnecting");
   ++gen_;
   url_ = url;
   subprotocol_ = subprotocol;
   if (chan_.load()) {
+    wanted_ = false;  // so a CONNECTED racing this one doesn't start a second session
     link_->start(url_, subprotocol_, now_ms());
   } else {
     wanted_ = true;
@@ -81,16 +95,22 @@ void BleRelayTransport::connect(const std::string& url, const std::string& subpr
 }
 
 bool BleRelayTransport::send_text(std::string_view text) {
+  if (!link_) return false;
   std::lock_guard<std::mutex> lock(mutex_);
   return link_->send_text(text);
 }
 
 bool BleRelayTransport::send_binary(const uint8_t* data, size_t len) {
+  if (!link_) return false;
   std::lock_guard<std::mutex> lock(mutex_);
   return link_->send_binary(data, len);  // packs 40 ms mic frames as Opus on this (the app) task
 }
 
 void BleRelayTransport::close() {
+  if (!link_) {
+    ++gen_;
+    return;
+  }
   std::lock_guard<std::mutex> lock(mutex_);
   link_->close("peer", "device closed");
   wanted_ = false;
@@ -108,75 +128,111 @@ std::string BleRelayTransport::last_error() const {
   return link_ ? link_->last_error() : std::string();
 }
 
+// Any task, under mutex_ (RelayLink's write). Copies the bytes for the host task,
+// tagged with the channel they are for, and wakes it. No NimBLE calls: posting an
+// npl event is a FreeRTOS queue send that can't fill (each event is queued once).
 bool BleRelayTransport::enqueue(const uint8_t* data, size_t len, bool bulk) {
-  ble_l2cap_chan* chan = chan_.load();
-  if (!tx_ || !chan || !len) return false;
+  const uint32_t epoch = epoch_.load();  // before chan_: a channel opening between them makes the tag stale
+  if (!tx_ || !chan_.load() || !len) return false;
   if (uxQueueSpacesAvailable(tx_) <= kTxReserved + (bulk ? kTxBulkReserve : 0)) return false;
   auto* copy = static_cast<uint8_t*>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!copy) copy = static_cast<uint8_t*>(malloc(len));
   if (!copy) return false;
   std::memcpy(copy, data, len);
-  const Chunk c{chan, copy, len};
+  const Chunk c{epoch, copy, len};
   if (xQueueSend(tx_, &c, 0) != pdTRUE) {
     heap_caps_free(copy);
     return false;
   }
+  ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &g_pump);
   return true;
 }
 
-void BleRelayTransport::tx_task(void* arg) {
-  auto* self = static_cast<BleRelayTransport*>(arg);
-  for (;;) {
-    Chunk c;
-    if (xQueueReceive(self->tx_, &c, pdMS_TO_TICKS(100)) == pdTRUE) {
-      // Bytes for a channel that has since closed are dropped; a session reusing
-      // the same channel still gets its predecessor's `closed` first, in order.
-      for (size_t at = 0; at < c.len && c.chan == self->chan_.load();) {
-        const size_t n = std::min<size_t>(self->peer_sdu_.load(), c.len - at);
-        if (!self->send_sdu(c.chan, c.data + at, n)) {
-          self->drop_channel(c.chan, "send failed");
-          break;
-        }
-        at += n;
-      }
-      heap_caps_free(c.data);
-    }
-    std::lock_guard<std::mutex> lock(self->mutex_);
-    self->link_->tick(now_ms());
-  }
+void BleRelayTransport::on_pump(ble_npl_event*) {
+  if (g_self) g_self->pump();
 }
 
-// One SDU onto the channel. ble_l2cap_send ownership, in this IDF: 0 sent;
-// ESTALLED kept, wait for TX_UNSTALLED; EBUSY / EBADDATA still ours; anything else
-// freed by NimBLE, perhaps half sent, so the stream can't go on (relay spike).
-bool BleRelayTransport::send_sdu(ble_l2cap_chan* chan, const uint8_t* data, size_t len) {
-  for (int tries = 0; tries < kBufferRetries; ++tries) {
-    if (chan_.load() != chan) return false;
-    os_mbuf* om = ble_hs_mbuf_from_flat(data, static_cast<uint16_t>(len));
-    if (!om) {
-      vTaskDelay(1);  // no buffer free yet: the data is still ours, wait a tick
+// Host task: writes queued bytes to the channel as SDUs of up to peer_sdu_, and
+// never blocks. ble_l2cap_send ownership, in this IDF: 0 sent; ESTALLED kept, it
+// finishes when the phone returns credits (TX_UNSTALLED); EBUSY / EBADDATA still
+// ours; anything else freed by NimBLE, perhaps half sent, so the stream can't go
+// on (relay spike).
+void BleRelayTransport::pump() {
+  while (!stalled_) {
+    if (!cur_.data) {
+      if (xQueueReceive(tx_, &cur_, 0) != pdTRUE) return;
+      at_ = 0;
+    }
+    ble_l2cap_chan* chan = chan_.load();
+    if (!chan || cur_.epoch != epoch_.load() || at_ >= cur_.len) {
+      // Done, or for a channel that has since closed. A session reusing the same
+      // channel still gets its predecessor's `closed` first, in order.
+      heap_caps_free(cur_.data);
+      cur_ = {};
       continue;
     }
-    const int rc = ble_l2cap_send(chan, om);
-    if (rc == 0) return true;
-    if (rc == BLE_HS_ESTALLED) return ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(kStallTimeoutMs)) > 0;
-    if (rc == BLE_HS_EBUSY) {
-      os_mbuf_free_chain(om);
-      ulTaskNotifyTake(pdTRUE, 1);
+    const size_t n = std::min<size_t>(peer_sdu_.load(), cur_.len - at_);
+    os_mbuf* om = ble_hs_mbuf_from_flat(cur_.data + at_, static_cast<uint16_t>(n));
+    // No buffer free yet (om null) or EBUSY: the data is still ours, so the retry is safe.
+    const int rc = om ? ble_l2cap_send(chan, om) : BLE_HS_EBUSY;
+    if (rc == 0 || rc == BLE_HS_ESTALLED) {
+      at_ += n;
+      starved_ = false;
+      if (rc == BLE_HS_ESTALLED) {
+        stalled_ = true;
+        stalled_since_ms_ = now_ms();
+      }
       continue;
+    }
+    if (rc == BLE_HS_EBUSY) {  // try again a tick later
+      if (om) os_mbuf_free_chain(om);
+      const uint32_t now = now_ms();
+      if (!starved_) {
+        starved_ = true;
+        starved_since_ms_ = now;
+      } else if (now - starved_since_ms_ >= kStarvedTimeoutMs) {
+        drop_channel(chan, "no Bluetooth buffers for 5 s");
+        return;
+      }
+      ble_npl_callout_reset(&g_retry, 1);
+      return;
     }
     if (rc == BLE_HS_EBADDATA) os_mbuf_free_chain(om);
     ESP_LOGW(TAG, "channel send failed (%d)", rc);
-    return false;
+    drop_channel(chan, "send failed");
+    return;
   }
-  ESP_LOGW(TAG, "no Bluetooth buffers for 5 s");
-  return false;
 }
 
+// Host task.
+void BleRelayTransport::drop_chunks() {
+  heap_caps_free(cur_.data);
+  cur_ = {};
+  at_ = 0;
+  stalled_ = false;
+  starved_ = false;
+  Chunk c;
+  while (xQueueReceive(tx_, &c, 0) == pdTRUE) heap_caps_free(c.data);
+}
+
+// Host task: the byte stream can't go on. Its DISCONNECTED event ends the session.
 void BleRelayTransport::drop_channel(ble_l2cap_chan* chan, const char* why) {
   if (!chan_.compare_exchange_strong(chan, nullptr)) return;
+  ++epoch_;
+  drop_chunks();
   ESP_LOGW(TAG, "closing the relay channel: %s", why);
-  ble_l2cap_disconnect(chan);  // its DISCONNECTED event ends the session
+  ble_l2cap_disconnect(chan);
+}
+
+void BleRelayTransport::on_tick(ble_npl_event*) {
+  BleRelayTransport* self = g_self;
+  if (!self) return;
+  ble_npl_callout_reset(&g_tick, ble_npl_time_ms_to_ticks32(kTickMs));
+  if (self->stalled_ && now_ms() - self->stalled_since_ms_ >= kStallTimeoutMs) {
+    if (ble_l2cap_chan* chan = self->chan_.load()) self->drop_channel(chan, "no credits from the phone for 5 s");
+  }
+  std::lock_guard<std::mutex> lock(self->mutex_);
+  self->link_->tick(now_ms());
 }
 
 int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
@@ -185,6 +241,7 @@ int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
     case BLE_L2CAP_EVENT_COC_ACCEPT: {
       if (!phone_trusted(event->accept.conn_handle)) return BLE_HS_EAUTHEN;  // only a bonded phone
       if (self->chan_.load()) return BLE_HS_ENOMEM;                            // one channel at a time
+      // recv_ready keeps the buffer even when it fails (ENOENT), so it is never freed here.
       os_mbuf* rx = os_msys_get_pkthdr(kSdu, 0);
       if (!rx || ble_l2cap_recv_ready(event->accept.chan, rx) != 0) return BLE_HS_ENOMEM;
       return 0;
@@ -194,7 +251,9 @@ int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
       ble_l2cap_chan_info info;
       uint16_t sdu = kSdu;
       if (ble_l2cap_get_chan_info(event->connect.chan, &info) == 0) sdu = std::min<uint16_t>(kSdu, info.peer_coc_mtu);
+      self->drop_chunks();
       self->peer_sdu_ = sdu;
+      ++self->epoch_;  // before chan_: see enqueue()
       self->chan_ = event->connect.chan;
       ESP_LOGI(TAG, "relay channel open (SDU %u)", sdu);
       std::lock_guard<std::mutex> lock(self->mutex_);
@@ -205,28 +264,45 @@ int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
       return 0;
     }
     case BLE_L2CAP_EVENT_COC_DISCONNECTED: {
+      ble_l2cap_chan* cur = self->chan_.load();
+      if (cur && cur != event->disconnect.chan) return 0;  // not the channel in use
       self->chan_ = nullptr;
+      ++self->epoch_;
+      self->drop_chunks();
       ESP_LOGI(TAG, "relay channel closed");
       std::lock_guard<std::mutex> lock(self->mutex_);
       self->link_->channel_lost();
       return 0;
     }
     case BLE_L2CAP_EVENT_COC_DATA_RECEIVED: {
+      ble_l2cap_chan* chan = event->receive.chan;
       os_mbuf* om = event->receive.sdu_rx;
-      uint8_t buf[kSdu];
+      if (chan != self->chan_.load()) {  // a channel being dropped
+        os_mbuf_free_chain(om);
+        return 0;
+      }
       const uint16_t n = std::min<uint16_t>(OS_MBUF_PKTLEN(om), kSdu);
-      os_mbuf_copydata(om, 0, n, buf);
+      os_mbuf_copydata(om, 0, n, self->rx_);
       os_mbuf_free_chain(om);
       {
         std::lock_guard<std::mutex> lock(self->mutex_);
-        self->link_->on_bytes(buf, n);
+        self->link_->on_bytes(self->rx_, n);
       }
+      // One receive buffer per channel: without the next one it never receives again.
+      // recv_ready keeps the buffer even when it fails (ENOENT), so it is never freed here.
       os_mbuf* rx = os_msys_get_pkthdr(kSdu, 0);
-      if (!rx || ble_l2cap_recv_ready(event->receive.chan, rx) != 0) ESP_LOGE(TAG, "no buffer for the next SDU");
+      if (!rx || ble_l2cap_recv_ready(chan, rx) != 0) self->drop_channel(chan, "no buffer for the next SDU");
       return 0;
     }
     case BLE_L2CAP_EVENT_COC_TX_UNSTALLED:
-      if (self->tx_task_) xTaskNotifyGive(self->tx_task_);
+      if (event->tx_unstalled.chan != self->chan_.load()) return 0;
+      if (event->tx_unstalled.status != 0) {
+        // The stalled SDU went out only in part: the stream is broken.
+        self->drop_channel(event->tx_unstalled.chan, "send failed after a stall");
+        return 0;
+      }
+      self->stalled_ = false;
+      self->pump();
       return 0;
     default:
       return 0;
