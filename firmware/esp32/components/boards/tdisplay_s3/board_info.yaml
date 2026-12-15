@@ -1,0 +1,5 @@
+board: tdisplay_s3
+chip: esp32s3
+version: 1.0.0
+description: "LilyGO T-Display-S3 1.9-inch i80 LCD"
+manufacturer: "LilyGO"

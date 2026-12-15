@@ -1,0 +1,129 @@
+# Spotpear ESP32-S3-1.54 muma. Wiring and driver settings follow Hermes main/board.cpp and the ESP32 ports.
+peripherals:
+  - name: spi_display
+    type: spi
+    role: master
+    config:
+      spi_bus_config:
+        spi_port: SPI2_HOST
+        mosi_io_num: 2
+        sclk_io_num: 4
+        max_transfer_sz: 9600
+  - name: i2c_master
+    type: i2c
+    role: master
+    config:
+      port: 0
+      pins:
+        sda: 15
+        scl: 14
+      glitch_count: 7
+      enable_internal_pullup: true
+  - name: i2c_touch
+    type: i2c
+    role: master
+    config:
+      port: 1
+      pins:
+        sda: 11
+        scl: 7
+      glitch_count: 7
+      enable_internal_pullup: true
+  - name: adc_battery
+    type: adc
+    role: oneshot
+    config:
+      unit_id: ADC_UNIT_1
+      channel_id: 0
+      atten: ADC_ATTEN_DB_12
+      bit_width: ADC_BITWIDTH_DEFAULT
+  - name: gpio_latch_enable
+    type: gpio
+    role: io
+    config:
+      pin: 3
+      mode: GPIO_MODE_OUTPUT
+      default_level: 1
+  - name: gpio_battery_charge
+    type: gpio
+    role: io
+    config:
+      pin: 41
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+  - name: ledc_backlight
+    type: ledc
+    role: none
+    config:
+      gpio_num: 42
+      freq_hz: 5000
+      duty: 0
+      duty_resolution: LEDC_TIMER_10_BIT
+      timer_num: LEDC_TIMER_0
+      channel: LEDC_CHANNEL_0
+      output_invert: true
+  - name: i2s_audio_out
+    type: i2s
+    role: master
+    format: std-out
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      mclk_multiple: 256
+      data_bit_width: 16
+      slot_bit_width: I2S_SLOT_BIT_WIDTH_AUTO
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_STD_SLOT_BOTH
+      ws_width: 16
+      ws_pol: false
+      bit_shift: true
+      left_align: true
+      big_endian: false
+      bit_order_lsb: false
+      pins: &id001
+        mclk: 16
+        bclk: 9
+        ws: 45
+        dout: 8
+        din: 10
+  - name: i2s_audio_in
+    type: i2s
+    role: master
+    format: std-in
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      mclk_multiple: 256
+      data_bit_width: 16
+      slot_bit_width: I2S_SLOT_BIT_WIDTH_AUTO
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_STD_SLOT_BOTH
+      ws_width: 16
+      ws_pol: false
+      bit_shift: true
+      left_align: true
+      big_endian: false
+      bit_order_lsb: false
+      pins: *id001
+  - name: gpio_pa_control
+    type: gpio
+    role: io
+    config:
+      pin: 46
+      mode: GPIO_MODE_OUTPUT
+      default_level: 0
+  - name: gpio_boot_button
+    type: gpio
+    role: io
+    config:
+      pin: 0
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+  - name: gpio_touch_reset
+    type: gpio
+    role: io
+    init_skip: true
+    config:
+      pin: 6
+      mode: GPIO_MODE_OUTPUT
+      default_level: 0

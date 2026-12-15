@@ -1,0 +1,5 @@
+board: crowpanel_5_0
+chip: esp32s3
+version: 1.0.0
+description: "CrowPanel 5.0-inch ESP32-S3 HMI (DIS07050H)"
+manufacturer: "Elecrow"

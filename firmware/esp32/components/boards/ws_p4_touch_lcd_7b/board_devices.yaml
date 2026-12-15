@@ -1,0 +1,189 @@
+devices:
+  - name: display_lcd
+    type: display_lcd
+    sub_type: dsi
+    chip: ek79007
+    dependencies:
+      espressif/esp_lcd_ek79007: "2.0.2"
+    config:
+      need_reset: true
+      reset_gpio_num: 33
+      reset_active_high: false
+      rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+      bits_per_pixel: 16
+      frame_format: RGB565_LE
+      dbi_config:
+        virtual_channel: 0
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      dpi_config:
+        virtual_channel: 0
+        dpi_clk_src: MIPI_DSI_DPI_CLK_SRC_DEFAULT
+        dpi_clock_freq_mhz: 52
+        in_color_format: LCD_COLOR_FMT_RGB565
+        out_color_format: LCD_COLOR_FMT_RGB565
+        num_fbs: 3
+        flags:
+          use_dma2d: true
+        video_timing:
+          h_size: 1024
+          v_size: 600
+          hsync_pulse_width: 10
+          hsync_back_porch: 160
+          hsync_front_porch: 160
+          vsync_pulse_width: 1
+          vsync_back_porch: 23
+          vsync_front_porch: 12
+    peripherals:
+      - ldo_name: ldo_mipi
+      - dsi_name: dsi_display
+
+  - name: lcd_brightness
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 0
+    peripherals:
+      - ledc_name: ledc_backlight
+
+  - name: lcd_touch
+    type: lcd_touch
+    sub_type: i2c
+    chip: gt911
+    dependencies:
+      espressif/esp_lcd_touch_gt911: "^1"
+    config:
+      io_i2c_config:
+        control_phase_bytes: 1
+        lcd_cmd_bits: 16
+        lcd_param_bits: 0
+        scl_speed_hz: 400000
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 1024
+        y_max: 600
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr: [0x28, 0xba]
+
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+    peripherals:
+      - gpio_name: gpio_boot_button
+
+  - name: amp_enable
+    type: gpio_ctrl
+    config:
+      active_level: 1
+      default_level: 0
+      init_level: 0
+    peripherals:
+      - gpio_name: gpio_pa_control
+
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    depends_on: amp_enable
+    config:
+      dac_enabled: true
+      sys_cfg:
+        no_mclk: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+
+  - name: audio_adc
+    type: audio_codec
+    chip: es7210
+    config:
+      adc_enabled: true
+      sys_cfg:
+        no_mclk: false
+      adc_cfg:
+        # Enable the same first two physical microphones as the legacy MIC1|MIC2 mask.
+        label: [FL, FR, NA, NA]
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x80
+        frequency: 100000
+
+  # An optional OV5647 module. The camera action initializes it on demand.
+  - name: camera
+    type: camera
+    sub_type: csi
+    chip: ov5647
+    init_skip: true
+    dependencies:
+      # This release also supports the earlier 6.1 CSI driver API.
+      espressif/esp_video: 2.3.0
+    config:
+      csi_config:
+        reset_io: -1
+        pwdn_io: -1
+        dont_init_ldo: false
+        xclk_config:
+          xclk_pin: -1
+          xclk_freq_hz: 0
+    peripherals:
+      - i2c_name: i2c_master
+        frequency: 100000
+
+  # V4L2 capture settings used after the optional CSI sensor is opened.
+  - name: hg_camera
+    type: custom
+    chip: ov5647
+    init_skip: true
+    depends_on: camera
+    config:
+      kind: p4_ov5647
+      sccb_addr: 0x36
+      scl_speed_hz: 100000
+      sccb_port: 0
+      sccb_sda_gpio: -1
+      sccb_scl_gpio: -1
+      avdd_mv: 0.0
+      power_enable_mask: 0
+      reset_pulse_ms: 0
+      power_settle_ms: 0
+      xclk_gpio: -1
+      xclk_hz: 0.0
+      reset_gpio: -1
+      pwdn_gpio: -1
+      pclk_gpio: -1
+      href_gpio: -1
+      vsync_gpio: -1
+      d0_gpio: -1
+      d1_gpio: -1
+      d2_gpio: -1
+      d3_gpio: -1
+      d4_gpio: -1
+      d5_gpio: -1
+      d6_gpio: -1
+      d7_gpio: -1
+      pixel_format: RGB565
+      width: 800
+      height: 640
+      output_width: 640
+      output_height: 512
+      fb_count: 2
+      fb_in_psram: true
+      grab_latest: false
+      jpeg_quality: 0
+      frame_timeout_ms: 3000.0
+      settle_frames: 2
+      preview_mirror_x: false
+    peripherals:
+      - i2c_master

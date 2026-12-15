@@ -1,0 +1,112 @@
+# Start the M5PM1 before the LCD and codecs. KEY1 and KEY2 are Talk and Cancel.
+peripherals:
+  - name: spi_display
+    config:
+      spi_bus_config:
+        max_transfer_sz: 9600
+  - name: i2s_audio_out
+    format: std-out
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      slot_mode: I2S_SLOT_MODE_MONO
+      bit_shift: true
+      slot_mask: I2S_STD_SLOT_BOTH
+  - name: i2s_audio_in
+    format: std-in
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      slot_mode: I2S_SLOT_MODE_MONO
+      bit_shift: true
+      slot_mask: I2S_STD_SLOT_BOTH
+  - name: ledc_backlight
+    role: none
+    config:
+      duty: 0
+      output_invert: false
+  - name: gpio_button_key1
+    config:
+      intr_type: GPIO_INTR_DISABLE
+  - name: gpio_button_key2
+    config:
+      intr_type: GPIO_INTR_DISABLE
+  - name: gpio_ir_tx
+    gen_skip: true
+  - name: gpio_ir_rx
+    gen_skip: true
+devices:
+  - name: m5_sticks3
+    type: custom
+    config:
+      pm1_addr: 0x6e
+      pm1_hz: 100000
+      lcd_enable_bit: 2
+      amp_enable_bit: 3
+      charge_status_bit: 0
+      charge_active_low: true
+      lcd_settle_ms: 100
+    peripherals:
+      - name: i2c_master
+  - name: display_lcd
+    config:
+      x_max: 240
+      y_max: 135
+      swap_xy: true
+      mirror_x: true
+      frame_format: RGB565_BE
+      io_spi_config:
+        trans_queue_depth: 4
+      lcd_panel_config:
+        data_endian: LCD_RGB_DATA_ENDIAN_BIG
+    depends_on: m5_sticks3
+  - name: lcd_brightness
+    config:
+      default_percent: 0
+  - name: audio_dac
+    config:
+      sys_cfg:
+        is_master: false
+        no_mclk: true
+      dac_cfg:
+        ref_enable: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+    depends_on: m5_sticks3
+  - name: audio_adc
+    config:
+      sys_cfg:
+        is_master: false
+        no_mclk: true
+      dac_cfg:
+        ref_enable: false
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+    depends_on: m5_sticks3
+  - name: button_key1
+    config: {}
+  - name: button_key2
+    config: {}
+  - name: imu
+    type: custom
+    chip: bmi270
+    init_skip: true
+    config:
+      addr: 0x68
+      scl_speed_hz: 400000
+      x_from: 0
+      y_from: 1
+      z_from: 2
+      x_sign: 1
+      y_sign: 1
+      z_sign: 1
+    peripherals:
+      - name: i2c_master
+  - name: ir_tx
+    gen_skip: true

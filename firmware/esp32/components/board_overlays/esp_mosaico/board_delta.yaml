@@ -1,0 +1,85 @@
+# Use the Hermes 480x480 CO5300 table. esp_boards still selects the fitted pin map at runtime.
+peripherals:
+  - name: i2s_audio_out
+    format: std-out
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      mclk_multiple: 256
+      data_bit_width: 16
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_STD_SLOT_BOTH
+      ws_width: 16
+      ws_pol: false
+      bit_shift: true
+      left_align: true
+  - name: i2s_audio_in
+    format: std-in
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      mclk_multiple: 256
+      data_bit_width: 16
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_STD_SLOT_BOTH
+      ws_width: 16
+      ws_pol: false
+      bit_shift: true
+      left_align: true
+  - name: spi_display
+    config:
+      spi_bus_config:
+        flags: 0xc0 # SPICOMMON_BUSFLAG_QUAD
+  - name: gpio_pa_control
+    config:
+      default_level: 0
+  - name: gpio_boot_button
+    gen_skip: true
+devices:
+  - name: codec_settle
+    type: custom
+    chip: gpio_rail
+    init_skip: true
+    depends_on: lcd_power_ctrl
+    config:
+      settle_ms: 10
+  - name: display_lcd
+    depends_on: codec_settle
+    config:
+      io_spi_config:
+        pclk_hz: 40000000
+        trans_queue_depth: 4
+  - name: lcd_touch
+    depends_on: display_lcd
+    config:
+      io_i2c_config:
+        scl_speed_hz: 400000
+  - name: audio_dac
+    depends_on: speaker_pa
+    config:
+      dac_cfg:
+        ref_enable: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x32
+        frequency: 100000
+  - name: audio_adc
+    depends_on: codec_settle
+    peripherals:
+      - i2c_name: i2c_master
+        frequency: 100000
+  - name: speaker_pa
+    type: gpio_ctrl
+    depends_on: codec_settle
+    config:
+      active_level: 1
+      init_level: 0
+    peripherals:
+      - gpio_name: gpio_pa_control
+  - name: boot_button
+    gen_skip: true
+  - name: vibration_motor
+    init_skip: true
+  - name: status_led
+    init_skip: true

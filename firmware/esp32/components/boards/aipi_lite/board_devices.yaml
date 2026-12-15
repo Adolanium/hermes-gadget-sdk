@@ -1,0 +1,125 @@
+# Xorigin AIPI Lite. Wiring and driver settings follow Hermes main/board.cpp and the ESP32 ports.
+devices:
+  - name: power_latch_hold
+    type: gpio_ctrl
+    config:
+      active_level: 1
+      init_level: 1
+      default_level: 1
+    peripherals:
+      - gpio_name: gpio_latch_enable
+  - name: latch_power
+    type: custom
+    chip: gpio_adc
+    init_skip: true
+    config:
+      enable_gpio: 10
+      enable_active_high: true
+      key_gpio: -1
+      key_active_low: true
+      adc_gpio: -1
+      backlight_gpio: -1
+      adc_divider_num: 3
+      adc_divider_den: 1
+      charge_gpio: -1
+      charge_active_high: false
+      max_battery_mv: 4998
+      sample_count: 8
+      power_off_supported: true
+      usb_external_power: false
+      key_hold_ms: 2500
+      battery_curve: ''
+      enable_periph: gpio_latch_enable
+      key_periph: ''
+      adc_periph: ''
+      charge_periph: ''
+    peripherals:
+      - gpio_latch_enable
+  - name: display_lcd
+    type: display_lcd
+    chip: st7789
+    sub_type: spi
+    depends_on: power_latch_hold
+    config:
+      x_max: 128
+      y_max: 128
+      swap_xy: true
+      mirror_x: true
+      mirror_y: false
+      invert_color: false
+      need_reset: true
+      io_spi_config:
+        cs_gpio_num: 15
+        dc_gpio_num: 7
+        spi_mode: 0
+        pclk_hz: 20000000
+        trans_queue_depth: 4
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      lcd_panel_config:
+        reset_gpio_num: 18
+        bits_per_pixel: 16
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_BGR
+        flags:
+          reset_active_high: false
+    peripherals:
+      - spi_name: spi_display
+  - name: lcd_backlight
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 100
+    peripherals:
+      - ledc_name: ledc_backlight
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    depends_on: power_latch_hold
+    config:
+      adc_enabled: false
+      dac_enabled: true
+      sys_cfg:
+        no_mclk: false
+    peripherals:
+      - pa_name: gpio_pa_control
+        active_level: 1
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+  - name: audio_adc
+    type: audio_codec
+    chip: es8311
+    depends_on: power_latch_hold
+    config:
+      adc_enabled: true
+      dac_enabled: false
+      sys_cfg:
+        no_mclk: false
+      adc_cfg:
+        label:
+          - FC
+          - NA
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      enable_power_save: false
+      disable_pull: false
+    peripherals:
+      - gpio_name: gpio_boot_button
+  - name: btn_cancel
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      enable_power_save: false
+      disable_pull: false
+    peripherals:
+      - gpio_name: gpio_btn_cancel

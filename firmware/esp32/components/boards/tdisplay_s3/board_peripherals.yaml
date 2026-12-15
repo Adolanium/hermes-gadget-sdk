@@ -1,0 +1,41 @@
+peripherals:
+  - name: gpio_lcd_power
+    type: gpio
+    config:
+      pin: 15
+      mode: GPIO_MODE_OUTPUT
+      default_level: 1
+  - name: gpio_lcd_rd
+    type: gpio
+    config:
+      pin: 9
+      mode: GPIO_MODE_OUTPUT
+      default_level: 1
+  - name: gpio_lcd_backlight
+    type: gpio
+    config:
+      pin: 38
+      mode: GPIO_MODE_OUTPUT
+      default_level: 0
+  - name: gpio_boot_button
+    type: gpio
+    config:
+      pin: 0
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+  - name: gpio_button_cancel
+    type: gpio
+    config:
+      pin: 14
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+
+  # ESP32-S3 ADC1 channel 3 is GPIO4.
+  - name: adc_battery
+    type: adc
+    role: oneshot
+    config:
+      unit_id: ADC_UNIT_1
+      channel_id: 3
+      atten: ADC_ATTEN_DB_12
+      bit_width: ADC_BITWIDTH_DEFAULT

@@ -1,0 +1,144 @@
+# Device addresses and power ordering from the legacy Hermes port.
+devices:
+  - name: pmic_axp2101
+    type: custom
+    chip: axp2101
+    config:
+      addr: 0x34
+      scl_speed_hz: 400000
+      aldo1_mv: 0.0
+      has_pwr_key: true
+      battery_curve: 4126:100,4112:95,4050:90,3964:80,3863:70,3775:60,3709:50,3654:40,3610:30,3547:20,3508:15,3479:10,3385:5,3216:2,3054:0
+      battery_charge_curve: ''
+    peripherals:
+      - name: i2c_master
+  - name: rtc
+    type: custom
+    chip: pcf85063
+    config:
+      addr: 0x51
+      scl_speed_hz: 400000
+    peripherals:
+      - name: i2c_master
+  - name: display_lcd
+    type: display_lcd
+    sub_type: spi
+    chip: co5300
+    config:
+      x_max: 410
+      y_max: 486
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+      invert_color: false
+      need_reset: true
+      frame_format: RGB565_BE
+      io_spi_config:
+        cs_gpio_num: 12
+        dc_gpio_num: -1
+        spi_mode: 0
+        pclk_hz: 40000000
+        trans_queue_depth: 10
+        lcd_cmd_bits: 32
+        lcd_param_bits: 8
+        flags:
+          quad_mode: true
+      lcd_panel_config:
+        reset_gpio_num: 8
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        bits_per_pixel: 16
+    peripherals:
+      - spi_name: spi_lcd
+  # Release reset before the BMGR I2C address probe.
+  - name: touch_reset
+    type: custom
+    chip: ft3168
+    config:
+      hold_ms: 10
+      settle_ms: 10
+      irq_periph: ''
+    peripherals:
+      - gpio_touch_reset
+  - name: lcd_touch
+    type: lcd_touch
+    sub_type: i2c
+    depends_on: touch_reset
+    chip: ft3168
+    dependencies:
+      espressif/esp_lcd_touch_ft5x06: ^1
+    config:
+      io_i2c_config:
+        control_phase_bytes: 1
+        scl_speed_hz: 100000
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        transaction_timeout_ms: 0
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 410
+        y_max: 502
+        rst_gpio_num: -1
+        int_gpio_num: 38
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          mirror_x: false
+          mirror_y: false
+          swap_xy: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr:
+          - 0x70
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+    peripherals:
+      - gpio_name: gpio_boot
+  # Hermes switches this amplifier at playback boundaries. The rail starts off.
+  - name: speaker_pa
+    type: gpio_ctrl
+    config:
+      active_level: 1
+      init_level: 0
+    peripherals:
+      - gpio_name: gpio_speaker_pa
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    depends_on:
+      - speaker_pa
+    config:
+      dac_enabled: true
+      adc_enabled: false
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+  - name: audio_adc
+    type: audio_codec
+    chip: es7210
+    config:
+      dac_enabled: false
+      adc_enabled: true
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+      adc_cfg:
+        label:
+          - FL
+          - FR
+          - NA
+          - NA
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x80
+        frequency: 100000

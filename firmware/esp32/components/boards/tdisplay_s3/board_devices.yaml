@@ -1,0 +1,111 @@
+devices:
+  - name: lcd_power
+    type: power_ctrl
+    sub_type: gpio
+    peripherals:
+      - gpio_name: gpio_lcd_power
+        active_level: 1
+
+  - name: lcd_read_strobe
+    type: gpio_ctrl
+    config:
+      active_level: 1
+      default_level: 1
+    peripherals:
+      - gpio_name: gpio_lcd_rd
+
+  - name: display_lcd
+    type: display_lcd
+    sub_type: i80
+    chip: st7789
+    depends_on: lcd_read_strobe
+    power_ctrl_device: lcd_power
+    config:
+      x_max: 320
+      y_max: 170
+      swap_xy: true
+      mirror_x: false
+      mirror_y: true
+      invert_color: true
+      need_reset: true
+      frame_format: RGB565_BE
+      bus_config:
+        dc_gpio_num: 7
+        wr_gpio_num: 8
+        clk_src: LCD_CLK_SRC_PLL160M
+        data_gpio_nums: [39, 40, 41, 42, 45, 46, 47, 48]
+        bus_width: 8
+        max_transfer_bytes: 12800
+      io_config:
+        cs_gpio_num: 6
+        pclk_hz: 16000000
+        trans_queue_depth: 10
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+        dc_levels:
+          dc_idle_level: 0
+          dc_cmd_level: 0
+          dc_dummy_level: 0
+          dc_data_level: 1
+        flags:
+          pclk_idle_low: false
+      panel_config:
+        reset_gpio_num: 5
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        bits_per_pixel: 16
+        data_endian: LCD_RGB_DATA_ENDIAN_BIG
+
+  - name: lcd_backlight
+    type: custom
+    chip: aw9364
+    depends_on: display_lcd
+    peripherals:
+      - name: gpio_lcd_backlight
+    config:
+      steps: 16
+      reset_us: 3000
+      startup_us: 30
+      default_percent: 100
+
+  - name: latch_power
+    type: custom
+    chip: gpio_adc
+    config:
+      enable_gpio: 15
+      enable_active_high: true
+      key_gpio: -1
+      key_active_low: true
+      adc_gpio: 4
+      backlight_gpio: 38
+      adc_divider_num: 2
+      adc_divider_den: 1
+      charge_gpio: -1
+      charge_active_high: false
+      max_battery_mv: 4300
+      sample_count: 8
+      power_off_supported: false
+      usb_external_power: false
+      key_hold_ms: 2500
+      battery_curve: ''
+      enable_periph: gpio_lcd_power
+      key_periph: ''
+      adc_periph: adc_battery
+      charge_periph: ''
+    peripherals:
+      - adc_battery
+
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+    peripherals:
+      - gpio_name: gpio_boot_button
+
+  - name: btn_cancel
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+    peripherals:
+      - gpio_name: gpio_button_cancel

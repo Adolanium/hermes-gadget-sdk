@@ -1,0 +1,102 @@
+# The two audio devices use the same physical ES8311. The application owns a shared duplex codec session.
+# ADC ranges are half-open [min, max), in mV, from the calibrated legacy input.
+# A long press of OK (TALK) supplies CANCEL.
+devices:
+  - name: display_lcd
+    type: display_lcd
+    sub_type: spi
+    chip: st7789
+    config:
+      x_max: 240
+      y_max: 320
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+      invert_color: true
+      need_reset: true
+      frame_format: RGB565_BE
+      io_spi_config:
+        cs_gpio_num: 1
+        dc_gpio_num: 20
+        spi_mode: 0
+        pclk_hz: 80000000
+        trans_queue_depth: 4
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      lcd_panel_config:
+        reset_gpio_num: -1
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        data_endian: LCD_RGB_DATA_ENDIAN_BIG
+        bits_per_pixel: 16
+        flags:
+          reset_active_high: false
+    peripherals:
+      - spi_name: spi_display
+  - name: lcd_brightness
+    type: ledc_ctrl
+    config:
+      default_percent: 0
+    peripherals:
+      - ledc_name: ledc_backlight
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    config:
+      adc_enabled: false
+      dac_enabled: true
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+      dac_cfg:
+        ref_enable: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+  - name: audio_adc
+    type: audio_codec
+    chip: es8311
+    config:
+      adc_enabled: true
+      dac_enabled: false
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+      dac_cfg:
+        ref_enable: false
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+  - name: adc_buttons
+    type: custom
+    config:
+      adc_gpio: 0
+      up_mv: 0
+      down_mv: 300
+      talk_mv: 595
+      cancel_mv: -1
+      up_min_mv: 0
+      up_max_mv: 150
+      down_min_mv: 150
+      down_max_mv: 447
+      talk_min_mv: 447
+      talk_max_mv: 1900
+      released_mv: 3300
+      confirm_press_ms: 40
+      switch_window_ms: 120
+      cancel_long_press_ms: 800
+      adc_full_scale_mv: 3100
+    init_skip: true
+    peripherals:
+      - name: adc_buttons_ladder
+  - name: cw2017
+    type: custom
+    config:
+      addr: 0x63
+      scl_speed_hz: 100000
+    init_skip: true
+    peripherals:
+      - name: i2c_master

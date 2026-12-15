@@ -1,0 +1,145 @@
+devices:
+  - name: display_lcd
+    type: display_lcd
+    sub_type: dsi
+    chip: jd9365
+    dependencies:
+      espressif/esp_lcd_jd9365: "2.0.2"
+    config:
+      need_reset: true
+      reset_gpio_num: 27
+      reset_active_high: false
+      rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+      bits_per_pixel: 16
+      frame_format: RGB565_LE
+      dbi_config:
+        virtual_channel: 0
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      dpi_config:
+        virtual_channel: 0
+        dpi_clk_src: MIPI_DSI_DPI_CLK_SRC_DEFAULT
+        dpi_clock_freq_mhz: 80
+        in_color_format: LCD_COLOR_FMT_RGB565
+        out_color_format: LCD_COLOR_FMT_RGB565
+        num_fbs: 3
+        flags:
+          use_dma2d: false
+        video_timing:
+          h_size: 800
+          v_size: 800
+          hsync_pulse_width: 20
+          hsync_back_porch: 20
+          hsync_front_porch: 40
+          vsync_pulse_width: 4
+          vsync_back_porch: 12
+          vsync_front_porch: 24
+    peripherals:
+      - ldo_name: ldo_mipi
+      - dsi_name: dsi_display
+
+  - name: lcd_brightness
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 0
+    peripherals:
+      - ledc_name: ledc_backlight
+
+  - name: lcd_touch
+    type: lcd_touch
+    sub_type: i2c
+    chip: gt911
+    dependencies:
+      espressif/esp_lcd_touch_gt911: "^1"
+    config:
+      io_i2c_config:
+        control_phase_bytes: 1
+        lcd_cmd_bits: 16
+        lcd_param_bits: 0
+        scl_speed_hz: 400000
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 800
+        y_max: 800
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr: [0x28, 0xba]
+
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+    peripherals:
+      - gpio_name: gpio_boot_button
+
+  - name: amp_enable
+    type: gpio_ctrl
+    config:
+      active_level: 1
+      default_level: 0
+      init_level: 0
+    peripherals:
+      - gpio_name: gpio_pa_control
+
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    depends_on: amp_enable
+    config:
+      dac_enabled: true
+      sys_cfg:
+        no_mclk: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+
+  - name: audio_adc
+    type: audio_codec
+    chip: es7210
+    config:
+      adc_enabled: true
+      sys_cfg:
+        no_mclk: false
+      adc_cfg:
+        # Enable the same first two physical microphones as the legacy MIC1|MIC2 mask.
+        label: [FL, FR, NA, NA]
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x80
+        frequency: 100000
+
+  # Mount only on request. The C6 Wi-Fi link occupies SDMMC slot 1.
+  - name: fs_sdcard
+    type: fs_fat
+    sub_type: sdmmc
+    init_skip: true
+    config:
+      mount_point: /sdcard
+      vfs_config:
+        format_if_mount_failed: false
+        max_files: 2
+        allocation_unit_size: 0
+      sub_config:
+        slot: SDMMC_HOST_SLOT_0
+        frequency: SDMMC_FREQ_DEFAULT
+        bus_width: 4
+        slot_flags: 0
+        pins:
+          clk: 43
+          cmd: 44
+          d0: 39
+          d1: 40
+          d2: 41
+          d3: 42

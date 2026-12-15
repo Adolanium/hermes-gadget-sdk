@@ -1,0 +1,5 @@
+# Board-level settings from the corresponding Hermes profile.
+# CONFIG_SPIRAM is not set
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+CONFIG_HG_I2S_MIC_PDM_GAIN=4

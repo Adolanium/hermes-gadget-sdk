@@ -1,0 +1,5 @@
+apply:
+  - board_delta.yaml
+  - sdkconfig.defaults.board
+  - board_power.c
+  - setup_device.c

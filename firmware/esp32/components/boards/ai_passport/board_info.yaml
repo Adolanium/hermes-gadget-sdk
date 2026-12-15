@@ -1,0 +1,5 @@
+board: ai_passport
+chip: esp32c3
+version: 1.0.0
+description: FoloToy AI Passport
+manufacturer: FoloToy

@@ -1,0 +1,155 @@
+# LCDWIKI ES3C28P. Wiring and driver settings follow Hermes main/board.cpp and the ESP32 ports.
+devices:
+  - name: latch_power
+    type: custom
+    chip: gpio_adc
+    init_skip: true
+    config:
+      enable_gpio: -1
+      enable_active_high: true
+      key_gpio: -1
+      key_active_low: true
+      adc_gpio: 9
+      backlight_gpio: -1
+      adc_divider_num: 2
+      adc_divider_den: 1
+      charge_gpio: -1
+      charge_active_high: false
+      max_battery_mv: 4998
+      sample_count: 8
+      power_off_supported: false
+      usb_external_power: true
+      key_hold_ms: 2500
+      battery_curve: ''
+      enable_periph: ''
+      key_periph: ''
+      adc_periph: adc_battery
+      charge_periph: ''
+    peripherals:
+      - adc_battery
+  - name: power_amplifier
+    type: power_ctrl
+    sub_type: gpio
+    peripherals:
+      - gpio_name: gpio_power_amplifier
+        active_level: 0
+  - name: display_lcd
+    type: display_lcd
+    chip: ili9341
+    sub_type: spi
+    dependencies:
+      espressif/esp_lcd_ili9341: ^2.1.0
+    config:
+      x_max: 240
+      y_max: 320
+      swap_xy: false
+      mirror_x: true
+      mirror_y: false
+      invert_color: true
+      need_reset: true
+      io_spi_config:
+        cs_gpio_num: 10
+        dc_gpio_num: 46
+        spi_mode: 0
+        pclk_hz: 20000000
+        trans_queue_depth: 4
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      lcd_panel_config:
+        reset_gpio_num: -1
+        bits_per_pixel: 16
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_BGR
+        flags:
+          reset_active_high: false
+    peripherals:
+      - spi_name: spi_display
+  - name: lcd_backlight
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 100
+    peripherals:
+      - ledc_name: ledc_backlight
+  # Release reset before the BMGR I2C address probe.
+  - name: touch_reset
+    type: custom
+    chip: ft5x06
+    config:
+      hold_ms: 10
+      settle_ms: 10
+      irq_periph: ''
+    peripherals:
+      - gpio_touch_reset
+  - name: lcd_touch
+    type: lcd_touch
+    chip: ft5x06
+    sub_type: i2c
+    depends_on: touch_reset
+    dependencies:
+      espressif/esp_lcd_touch_ft5x06: ^1.1.1
+    config:
+      io_i2c_config:
+        scl_speed_hz: 100000
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        control_phase_bytes: 1
+        transaction_timeout_ms: 0
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 240
+        y_max: 320
+        rst_gpio_num: -1
+        int_gpio_num: 17
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr:
+          - 0x70
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    config:
+      adc_enabled: false
+      dac_enabled: true
+      sys_cfg:
+        no_mclk: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+    power_ctrl_device: power_amplifier
+  - name: audio_adc
+    type: audio_codec
+    chip: es8311
+    config:
+      adc_enabled: true
+      dac_enabled: false
+      sys_cfg:
+        no_mclk: false
+      adc_cfg:
+        label:
+          - FC
+          - NA
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+    power_ctrl_device: power_amplifier
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      enable_power_save: false
+      disable_pull: false
+    peripherals:
+      - gpio_name: gpio_boot_button

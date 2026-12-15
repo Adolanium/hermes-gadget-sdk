@@ -1,0 +1,175 @@
+# Device addresses and power ordering from the legacy Hermes port.
+devices:
+  - name: gpio_expander
+    type: gpio_expander
+    chip: tca9554
+    config:
+      max_pins: 8
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr:
+          - 0x40
+  - name: expander_ctrl
+    type: custom
+    chip: tca9554
+    depends_on:
+      - gpio_expander
+    config:
+      addr: 0x20
+      alt_addr: -1
+      scl_speed_hz: 400000
+      dir_mask: 0.0
+      out_mask: 0.0
+      reset_pins_mask: 7
+      bl_pin: -1
+      bl_active_low: false
+      latch_pin: -1
+      touch_int_pin: -1
+      touch_int_active_low: false
+      key_bit: 4
+      key_active_high: true
+      hold_ms: 20
+      settle_ms: 150.0
+      timeout_ms: 50
+      sequence_count: 0
+      port_values:
+        - 255
+        - 255
+        - 255
+        - 255
+        - 255
+        - 255
+        - 255
+        - 255
+        - 255
+      delays_ms:
+        - 0
+        - 0
+        - 0
+        - 0
+        - 0
+        - 0
+        - 0
+        - 0
+        - 0
+    peripherals:
+      - i2c_master
+  - name: pmic_axp2101
+    type: custom
+    chip: axp2101
+    config:
+      addr: 0x34
+      scl_speed_hz: 400000
+      aldo1_mv: 0.0
+      has_pwr_key: false
+      battery_curve: ''
+      battery_charge_curve: ''
+    peripherals:
+      - name: i2c_master
+  - name: display_lcd
+    type: display_lcd
+    sub_type: spi
+    chip: co5300
+    depends_on:
+      - expander_ctrl
+    config:
+      x_max: 368
+      y_max: 432
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+      invert_color: false
+      need_reset: false
+      frame_format: RGB565_BE
+      io_spi_config:
+        cs_gpio_num: 12
+        dc_gpio_num: -1
+        spi_mode: 0
+        pclk_hz: 40000000
+        trans_queue_depth: 10
+        lcd_cmd_bits: 32
+        lcd_param_bits: 8
+        flags:
+          quad_mode: true
+      lcd_panel_config:
+        reset_gpio_num: -1
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        bits_per_pixel: 16
+    peripherals:
+      - spi_name: spi_lcd
+  - name: lcd_touch
+    type: lcd_touch
+    sub_type: i2c
+    chip: cst820
+    depends_on:
+      - expander_ctrl
+    config:
+      io_i2c_config:
+        control_phase_bytes: 1
+        scl_speed_hz: 400000
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        transaction_timeout_ms: 20
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 368
+        y_max: 448
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          mirror_x: false
+          mirror_y: false
+          swap_xy: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr:
+          - 0x2A
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+    peripherals:
+      - gpio_name: gpio_boot
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    depends_on:
+      - expander_ctrl
+    config:
+      dac_enabled: true
+      adc_enabled: false
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+      dac_cfg:
+        ref_enable: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+      - pa_name: gpio_speaker_pa
+        active_level: 1
+  - name: audio_adc
+    type: audio_codec
+    chip: es8311
+    depends_on:
+      - expander_ctrl
+    config:
+      dac_enabled: false
+      adc_enabled: true
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+      dac_cfg:
+        ref_enable: false
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000

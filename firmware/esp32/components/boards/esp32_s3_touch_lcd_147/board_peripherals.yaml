@@ -1,0 +1,53 @@
+# Waveshare ESP32-S3-Touch-LCD-1.47. Wiring and driver settings follow Hermes main/board.cpp and the ESP32 ports.
+peripherals:
+  - name: spi_display
+    type: spi
+    role: master
+    config:
+      spi_bus_config:
+        spi_port: SPI2_HOST
+        mosi_io_num: 39
+        sclk_io_num: 38
+        max_transfer_sz: 12800
+  - name: i2c_master
+    type: i2c
+    role: master
+    config:
+      port: 0
+      pins:
+        sda: 42
+        scl: 41
+      glitch_count: 7
+      enable_internal_pullup: true
+  - name: ledc_backlight
+    type: ledc
+    role: none
+    config:
+      gpio_num: 46
+      freq_hz: 5000
+      duty: 0
+      duty_resolution: LEDC_TIMER_10_BIT
+      timer_num: LEDC_TIMER_0
+      channel: LEDC_CHANNEL_0
+      output_invert: false
+  - name: gpio_boot_button
+    type: gpio
+    role: io
+    config:
+      pin: 0
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+  - name: gpio_touch_reset
+    type: gpio
+    role: io
+    config:
+      pin: 47
+      mode: GPIO_MODE_OUTPUT
+      default_level: 0
+  - name: gpio_touch_interrupt
+    type: gpio
+    role: io
+    config:
+      pin: 48
+      mode: GPIO_MODE_INPUT
+      pull_up: true

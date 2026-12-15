@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+board: waveshare_esp32_s3_touch_lcd_1_83
+chip: esp32s3
+version: 1.0.0
+description: Waveshare ESP32-S3-Touch-LCD-1.83
+manufacturer: Waveshare

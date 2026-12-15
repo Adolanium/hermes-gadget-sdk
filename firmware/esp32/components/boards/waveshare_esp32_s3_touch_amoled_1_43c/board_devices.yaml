@@ -1,0 +1,159 @@
+# Device addresses and power ordering from the legacy Hermes port.
+devices:
+  - name: latch_power
+    type: custom
+    chip: gpio_adc
+    config:
+      enable_gpio: -1
+      enable_active_high: true
+      key_gpio: -1
+      key_active_low: true
+      adc_gpio: 4
+      backlight_gpio: -1
+      adc_divider_num: 2
+      adc_divider_den: 1
+      charge_gpio: 7
+      charge_active_high: false
+      max_battery_mv: 4998
+      sample_count: 8
+      power_off_supported: false
+      usb_external_power: true
+      key_hold_ms: 2500
+      battery_curve: ''
+      enable_periph: ''
+      key_periph: ''
+      adc_periph: adc_battery
+      charge_periph: gpio_charging
+    peripherals:
+      - adc_battery
+  - name: codec_supply
+    type: gpio_ctrl
+    config:
+      active_level: 1
+    peripherals:
+      - gpio_name: gpio_codec_supply
+  - name: codec_settle
+    type: custom
+    chip: gpio_rail
+    depends_on:
+      - codec_supply
+    config:
+      settle_ms: 10
+  - name: touch_reset
+    type: custom
+    chip: cst820
+    config:
+      hold_ms: 10
+      settle_ms: 50
+      irq_periph: ''
+    peripherals:
+      - gpio_touch_reset
+  - name: display_lcd
+    type: display_lcd
+    sub_type: spi
+    chip: co5300
+    depends_on:
+      - codec_settle
+    config:
+      x_max: 466
+      y_max: 466
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+      invert_color: false
+      need_reset: true
+      frame_format: RGB565_BE
+      io_spi_config:
+        cs_gpio_num: 15
+        dc_gpio_num: -1
+        spi_mode: 0
+        pclk_hz: 40000000
+        trans_queue_depth: 10
+        lcd_cmd_bits: 32
+        lcd_param_bits: 8
+        flags:
+          quad_mode: true
+      lcd_panel_config:
+        reset_gpio_num: 13
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        bits_per_pixel: 16
+    peripherals:
+      - spi_name: spi_lcd
+  - name: lcd_touch
+    type: lcd_touch
+    sub_type: i2c
+    chip: cst820
+    depends_on:
+      - touch_reset
+    config:
+      io_i2c_config:
+        control_phase_bytes: 1
+        scl_speed_hz: 400000
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        transaction_timeout_ms: 20
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 466
+        y_max: 466
+        rst_gpio_num: -1  # Reset is owned by touch_reset.
+        int_gpio_num: -1
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          mirror_x: true
+          mirror_y: true
+          swap_xy: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr:
+          - 0x2A
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+    peripherals:
+      - gpio_name: gpio_boot
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    depends_on:
+      - codec_settle
+    config:
+      dac_enabled: true
+      adc_enabled: false
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+      - pa_name: gpio_speaker_pa
+        active_level: 1
+  - name: audio_adc
+    type: audio_codec
+    chip: es7210
+    depends_on:
+      - codec_settle
+    config:
+      dac_enabled: false
+      adc_enabled: true
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+      adc_cfg:
+        label:
+          - FL
+          - FR
+          - NA
+          - NA
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x80
+        frequency: 100000

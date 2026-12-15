@@ -1,0 +1,86 @@
+# Waveshare ESP32-S3-Touch-LCD-1.47. Wiring and driver settings follow Hermes main/board.cpp and the ESP32 ports.
+devices:
+  - name: display_lcd
+    type: display_lcd
+    chip: st7789
+    sub_type: spi
+    config:
+      x_max: 320
+      y_max: 172
+      swap_xy: true
+      mirror_x: false
+      mirror_y: false
+      invert_color: false
+      need_reset: true
+      io_spi_config:
+        cs_gpio_num: 21
+        dc_gpio_num: 45
+        spi_mode: 0
+        pclk_hz: 40000000
+        trans_queue_depth: 4
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      lcd_panel_config:
+        reset_gpio_num: 40
+        bits_per_pixel: 16
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        flags:
+          reset_active_high: false
+    peripherals:
+      - spi_name: spi_display
+  - name: lcd_backlight
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 100
+    peripherals:
+      - ledc_name: ledc_backlight
+  # Release reset before the BMGR I2C address probe.
+  - name: touch_reset
+    type: custom
+    chip: axs5106
+    config:
+      hold_ms: 10
+      settle_ms: 50
+      irq_periph: gpio_touch_interrupt
+    peripherals:
+      - gpio_touch_reset
+  - name: lcd_touch
+    type: lcd_touch
+    chip: axs5106
+    sub_type: i2c
+    depends_on: touch_reset
+    config:
+      io_i2c_config:
+        scl_speed_hz: 400000
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        control_phase_bytes: 1
+        transaction_timeout_ms: 20
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 172
+        y_max: 320
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          swap_xy: true
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr:
+          - 0xC6
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      enable_power_save: false
+      disable_pull: false
+    peripherals:
+      - gpio_name: gpio_boot_button
