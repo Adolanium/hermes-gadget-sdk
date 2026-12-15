@@ -49,3 +49,11 @@ CONFIG_BT_NIMBLE_ENABLED=y
 # CONFIG_BT_NIMBLE_ROLE_OBSERVER is not set
 CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
 CONFIG_BT_NIMBLE_NVS_PERSIST=y
+# NimBLE host buffers in PSRAM: with Wi-Fi, Hermes and Bluetooth all running, internal RAM
+# ran out (6.8 KB free, 132 B at its lowest) when they were internal, and lwIP crashed
+# when it could not allocate a semaphore.
+# CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_INTERNAL is not set
+CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
+# Only allocations up to 4 KB default to internal RAM (16 KB otherwise): Bluetooth
+# leaves too little internal RAM for the rest at the default.
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
