@@ -106,6 +106,8 @@ hg::App* g_app = nullptr;
 bool g_wifi_up = false;
 std::string g_wifi_detail;
 int g_net_reported = -1;  // what the app last heard: -1 nothing yet, 0 down, 1 up
+std::string g_net_detail;  // ...and the detail with it
+bool g_relay_ready = false;  // the relay and the phone link both started: the `link` setting applies
 uint32_t g_relay_since = 0;
 
 hg::LinkInputs link_inputs() {
@@ -119,14 +121,29 @@ hg::LinkInputs link_inputs() {
 hg::LinkTransport g_link(g_transport, g_relay, g_policy, [] { return link_inputs(); }, [] { return g_system.now_ms(); });
 
 // What the app hears as "the network": Wi-Fi, or a phone the link policy will
-// relay through. Only changes reach the app.
+// relay through. Only changes reach the app: up or down, and while down a new
+// detail ("Wi-Fi lost (reason ...)"), for the No-Network screen. Never "up"
+// twice: that would start another reconnect.
 void report_network(hg::App& app) {
   const hg::LinkInputs in = link_inputs();
   const bool up = g_policy.available(in, g_system.now_ms());
-  if (g_net_reported == static_cast<int>(up)) return;
-  g_net_reported = up;
-  if (up) app.on_network(true, in.wifi_up ? g_wifi_detail : std::string("phone"));
-  else app.on_network(false, g_policy.mode() == hg::LinkMode::Phone ? std::string("phone unavailable") : g_wifi_detail);
+  if (up) {
+    if (g_net_reported == 1) return;
+    g_net_reported = 1;
+    g_net_detail = in.wifi_up ? g_wifi_detail : std::string("phone");
+    app.on_network(true, g_net_detail);
+    return;
+  }
+  const std::string detail = g_policy.mode() == hg::LinkMode::Phone ? std::string("phone unavailable") : g_wifi_detail;
+  if (g_net_reported == 0 && detail == g_net_detail) return;
+  g_net_reported = 0;
+  g_net_detail = detail;
+  app.on_network(false, g_net_detail);
+}
+
+// The `link` setting, when the relay started; Wi-Fi only otherwise.
+hg::LinkMode link_mode() {
+  return g_relay_ready ? hg::parse_link_mode(g_storage.get("link").value_or("")) : hg::LinkMode::Wifi;
 }
 
 // A Wi-Fi session event the app should hear. On a board with the phone link,
@@ -848,7 +865,7 @@ extern "C" void app_main(void) {
     if (key == "sd_log") g_sdlog.set_enabled(app.sd_log());
     if (key == "name" && hgp::board_config().bluetooth) g_phone.set_name(device_name());
     if (key == "tailnet" || key == "ts_key") g_tailnet.settings_changed();
-    if (key == "link") g_policy.set_mode(hg::parse_link_mode(g_storage.get("link").value_or("")));
+    if (key == "link") g_policy.set_mode(link_mode());
 #endif
   };
 #if !CONFIG_HG_BOARD_ESP32_CYD
@@ -859,7 +876,11 @@ extern "C" void app_main(void) {
     app.on_phone_pair = [] { return g_phone.open_pairing(); };
     app.on_phone_pair_close = [] { g_phone.close_pairing(); };
     app.on_phone_forget = [] { g_phone.forget(); };
-    g_policy.set_mode(relay ? hg::parse_link_mode(g_storage.get("link").value_or("")) : hg::LinkMode::Wifi);
+    g_relay_ready = relay;
+  }
+  if (board.bluetooth) {
+    g_policy.set_mode(link_mode());  // Wi-Fi only when Bluetooth or the relay didn't start: behave as before
+    // Always on a Bluetooth board, so status has `relay` even when Bluetooth failed.
     app.relay_status = [] {
       hg::json::Value v = hg::json::Value::object();
       const bool active = g_link.active() == hg::LinkPath::Phone && g_relay.session_open();
@@ -870,8 +891,6 @@ extern "C" void app_main(void) {
           .set("encode_max_us", static_cast<int64_t>(relay_encode_max_us()));
       return v;
     };
-  } else if (board.bluetooth) {
-    g_policy.set_mode(hg::LinkMode::Wifi);  // no Bluetooth after all: behave as before
   }
   if (profile.tailnet) {
     g_tailnet.begin(app, device_name());
@@ -957,8 +976,10 @@ extern "C" void app_main(void) {
       report_network(app);
       if (g_link.switch_if_wanted())
         app.on_transport_closed(g_link.active() == hg::LinkPath::Phone ? "leaving the phone for Wi-Fi" : "moving to the phone");
-      // The server the app connects to: the `server` setting, or the build's default.
-      g_probe.tick(g_link.active() == hg::LinkPath::Phone && g_link.live() && g_wifi_up, g_system.now_ms(),
+      // The server the app connects to: the `server` setting, or the build's default. Not during a
+      // turn: arming does a blocking host-name lookup, and switching waits for the turn anyway.
+      g_probe.tick(g_link.active() == hg::LinkPath::Phone && g_link.live() && g_wifi_up && !(g_app && g_app->link_busy()),
+                   g_system.now_ms(),
                    [] { return g_app ? g_app->server_url() : std::string(); }, g_policy);
     }
 #endif
