@@ -395,6 +395,7 @@ void App::clock_tick() {
   if (clock_showing_) return;
 
   if (!s_home_clock_booted) {
+    if (now() < 2500) return;
     s_home_clock_booted = true;
     clock_showing_ = true;
     apply_backlight();

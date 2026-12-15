@@ -1899,23 +1899,26 @@ void App::on_button(Button button, bool pressed, bool touch) {
       return;
     }
   }
-  if (touch && pressed && !face_down_ && !display_sleeping_ && !display_dimmed_ &&
-      !screen_busy() && !settings_open()) {
+  if (touch && !face_down_ && !display_sleeping_ && !screen_busy() && !settings_open()) {
     static uint32_t s_last_tap_ms = 0;
     const uint32_t t_now = now();
-    if (s_last_tap_ms != 0 && (t_now - s_last_tap_ms) <= 450) {
-      s_last_tap_ms = 0;
-      activity_at_ = t_now;
-      clock_rest_at_ = t_now;
-      clock_showing_ = !clock_showing_;
-      apply_backlight();
-      if (ui_) ui_->invalidate();
-      update_model();
-      return;
+    if (!pressed && t_now > 2000) {
+      if (s_last_tap_ms != 0 && (t_now - s_last_tap_ms) <= 450) {
+        s_last_tap_ms = 0;
+        activity_at_ = t_now;
+        clock_rest_at_ = t_now;
+        display_dimmed_ = false;
+        clock_showing_ = !clock_showing_;
+        apply_backlight();
+        if (ui_) ui_->invalidate();
+        update_model();
+        return;
+      }
+      s_last_tap_ms = t_now;
     }
-    s_last_tap_ms = t_now;
     if (clock_showing_) {
-      wake_buttons_ |= bit;
+      if (pressed) wake_buttons_ |= bit;
+      else wake_buttons_ &= static_cast<uint8_t>(~bit);
       return;
     }
   }
@@ -3346,17 +3349,33 @@ void App::update_model() {
 // The resting clock owns the whole panel: the time, the date and the mascot.
 void App::clock_model(UiModel& m) const {
   using i18n::Msg;
+  WallTime w = wall_;
+  if (!wall_valid_) {
+    const uint32_t secs = now() / 1000;
+    w.second = static_cast<uint8_t>(secs % 60);
+    w.minute = static_cast<uint8_t>((secs / 60) % 60);
+    w.hour = static_cast<uint8_t>((12 + (secs / 3600)) % 24);
+    w.weekday = 0;
+    w.month = 1;
+    w.day = 1;
+  }
   m.screen = Screen::Clock;
-  m.clock_time = clock_time_text(wall_, clock_24h_);
-  m.clock_date = tr(Msg::ClockDate,
-                    {tr(static_cast<Msg>(static_cast<int>(Msg::WeekdaySun) + std::min<unsigned>(wall_.weekday, 6))),
-                     tr(static_cast<Msg>(static_cast<int>(Msg::MonthJan) + std::clamp<int>(wall_.month, 1, 12) - 1)),
-                     std::to_string(wall_.day)});
-  m.clock_minute = wall_.minute;
-  m.clock_second = wall_.second;
-  // The retro-fantasy "wayfinder" face replaces the plain clock on this board.
-  // It only ever shows while resting: any interaction leaves Screen::Clock and
-  // returns to the Hermes mascot, so the logo still owns the screen in use.
+  m.clock_time = clock_time_text(w, clock_24h_);
+  m.clock_date = wall_valid_
+                     ? tr(Msg::ClockDate,
+                          {tr(static_cast<Msg>(static_cast<int>(Msg::WeekdaySun) + std::min<unsigned>(w.weekday, 6))),
+                           tr(static_cast<Msg>(static_cast<int>(Msg::MonthJan) + std::clamp<int>(w.month, 1, 12) - 1)),
+                           std::to_string(w.day)})
+                     : std::string("WAYFINDER");
+  m.clock_minute = w.minute;
+  m.clock_second = w.second;
+  m.clock_volume = volume_;
+  m.clock_brightness = brightness_;
+  if (const auto pct = display_battery_percent()) {
+    m.battery = static_cast<int8_t>(std::min<int>(*pct, 100));
+    m.battery_charging = power_status_ && power_status_->charging == true;
+    m.battery_low = *pct <= low_battery_level() && (!power_status_ || power_status_->external_power == false);
+  }
   m.wayfinder = true;
   m.hero = false;
   m.name_target = false;
