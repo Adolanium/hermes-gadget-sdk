@@ -1120,7 +1120,7 @@ class BleRelayTransport final : public hg::Transport {
   uint32_t stalled_since_ms_ = 0;
   bool starved_ = false;  // waiting for a Bluetooth buffer or the channel to free up
   uint32_t starved_since_ms_ = 0;
-  uint8_t rx_[kSdu];
+  uint8_t* rx_ = nullptr;  // kSdu bytes, made in begin()
 };
 
 // While the phone carries the session and Wi-Fi is up: whether Hermes's host

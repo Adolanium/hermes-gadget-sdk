@@ -11,6 +11,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "freertos/idf_additions.h"
 #include "freertos/queue.h"
 #include "host/ble_hs.h"
 #include "host/ble_l2cap.h"
@@ -69,8 +70,12 @@ class BleRelayTransport::Locked {
 
 bool BleRelayTransport::begin(PhoneLink& phone, hg::AudioEncoder* encoder, uint32_t mic_rate) {
   phone_ = &phone;
-  tx_ = xQueueCreate(kTxItems, sizeof(Chunk));
-  if (!tx_) {
+  // In PSRAM where there is some: internal RAM is short on the Bluetooth boards.
+  tx_ = xQueueCreateWithCaps(kTxItems, sizeof(Chunk), MALLOC_CAP_SPIRAM);
+  if (!tx_) tx_ = xQueueCreate(kTxItems, sizeof(Chunk));
+  rx_ = static_cast<uint8_t*>(heap_caps_malloc(kSdu, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!rx_) rx_ = static_cast<uint8_t*>(malloc(kSdu));
+  if (!tx_ || !rx_) {
     ESP_LOGE(TAG, "out of memory for the relay");
     return false;
   }
