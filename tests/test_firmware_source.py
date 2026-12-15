@@ -9,6 +9,17 @@ from conftest import REPO
 FIRMWARE = REPO / "firmware"
 
 
+def test_cores3_display_preserves_native_bgr_landscape():
+    package = FIRMWARE / "esp32" / "components" / "board_overlays" / "m5stack_cores3" / "board_delta.yaml"
+    _, display = package.read_text(encoding="utf-8").split("  - name: display_lcd\n", 1)
+    fields = display.split("\n  - name:", 1)[0].splitlines()
+    assert {
+        "chip: ili9342", "x_max: 320", "y_max: 240",
+        "swap_xy: false", "mirror_x: false", "mirror_y: false",
+        "invert_color: true", "rgb_ele_order: LCD_RGB_ELEMENT_ORDER_BGR",
+    } <= {line.strip() for line in fields}
+
+
 def _code_lines(path):
     """Each line without its // comment, with its number."""
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):

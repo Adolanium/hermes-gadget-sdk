@@ -38,7 +38,11 @@ Your Hermes does the thinking. Real conversations need Hermes Agent and the Gadg
 
 ## Supported hardware
 
-Hermes Gadget runs on ESP32-S3 boards and Raspberry Pi 4/5, with a desktop simulator for trying it without hardware. See [Supported hardware](docs/supported-hardware.md) to compare boards, controls, audio, and setup options.
+Hermes Gadget runs on ESP32, ESP32-C3, ESP32-S3, ESP32-P4, ESP32-S31 and Raspberry Pi 4/5, with a desktop simulator for trying it without hardware. Compare controls, audio and setup options in [Supported hardware](docs/supported-hardware.md).
+
+All 37 ESP32 release profiles use ESP-IDF 6.1 and ESP Board Manager 0.7.6. From
+`firmware/esp32`, select the board with `idf.py bmgr -b <bmgr_board>` and run
+`idf.py build`. Find the board name and build instructions in the [porting guide](docs/porting.md#build-a-profile).
 
 Hardware ports remain experimental until a complete physical verification report is recorded for the exact revision. Check the [verification table](docs/hardware-validation.md) before choosing a board.
 

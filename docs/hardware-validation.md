@@ -30,7 +30,7 @@ Firmware builds and simulator tests check software behavior. A physical verifica
 | Elecrow CrowPanel Advanced 10.1-inch ESP32-P4 V1.1 | 1024×600 MIPI-DSI; GT911 touch; BOOT/TALK | PDM microphone; I²S speaker output | STC8 battery/charger status; uncalibrated | Experimental; [partial physical report](#crowpanel-advanced-p4-partial-physical-test-record): display/touch, normal speech submissions and speaker playback confirmed by the owner on an earlier build of the port, not this one; battery-only Wi-Fi startup issue remains unexplained; full checklist incomplete |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (SKU 32510; ESP32-P4 rev v3.2) | 1024×600 EK79007 MIPI-DSI; GT911 detected; BOOT | ES8311 speaker and ES7210 microphone codecs initialized | P4/C6 ESP-Hosted; 32 MiB NOR and PSRAM | Experimental; [bring-up](#waveshare-p4-7b-initial-bring-up) and [camera/online smoke test](#waveshare-p4-7b-camera-and-online-smoke-test): boot, panel/codec initialization, online status and OV5647 RGB565 capture verified; in a combined test the separate gateway handler wrote a valid 640×512 PNG; touch input, actual mic/speaker, OTA and full checklist remain unverified; image quality not reviewed |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C (SKU 31523; ESP32-P4 rev v1.3) | JD9365 800×800 round MIPI-DSI; GT911 touch; BOOT | ES8311 speaker + ES7210 microphone | USB power only; no battery connector or telemetry | Experimental; [partial physical report](#waveshare-p4-touch-lcd-34c-partial-physical-report): display and C6-hosted Wi-Fi confirmed by the owner; touch, microphone capture, speaker playback, OTA and the full checklist not completed |
-| Espressif ESP-Mosaico, CoreBoard V1.2 only (ESP32-S31NRV16, 16 MB flash, 16 MB in-package PSRAM) | CO5300 480×480 over QSPI, no rotation; CST9220 touch (CST9217 report), no reset line; Function key (GPIO 7) as TALK | One ES8311 at 0x19 for the analog microphone and the NS4150B speaker amplifier | GPIO 60 board rail with a 50 ms soft start; POWER key handled by the SAM8108 in hardware; BQ27220 fuel gauge, IMU, magnetometers, vibration motor, NAND and expansion modules unused; USB-C (USB OTG) carries no console | Experimental; [first owner report](#espressif-esp-mosaico-first-physical-report) (screen, touch, audio and a button work); full checklist not completed |
+| Espressif ESP-Mosaico, CoreBoard V1.2 only (ESP32-S31NRV16, 16 MB flash, 16 MB in-package PSRAM) | CO5300 480×480 over QSPI, no rotation; CST9220 touch (CST9217 report), no reset line; Function key (GPIO 7) as TALK | One ES8311 at 0x19 for the analog microphone and the NS4150B speaker amplifier | GPIO 60 board rail with a 50 ms soft start; POWER key handled by the SAM8108 in hardware; BQ27220 fuel gauge, IMU, magnetometers, vibration motor, NAND and expansion modules unused; USB-C exposes TinyUSB CDC in the BMGR build | Experimental; [first owner report](#espressif-esp-mosaico-first-physical-report) (screen, touch, audio and a button work on the earlier firmware); full checklist not completed |
 | Xorigin AIPI Lite | ST7789 128×128; BOOT and power keys | One ES8311 for speaker and microphone | GPIO 10 power latch and power-off; battery level and charging not reported | Experimental; contributor smoke test on an earlier revision (boot, display and audio start, online pairing); microphone capture, colors, USB console and battery not verified on this revision |
 | Spotpear ESP32-S3-1.28-BOX (SKU `sp-esp32-s3-1.28-box`) | GC9A01 240×240 round; CST816D touch on its own I2C bus, BOOT | One ES8311 for speaker and microphone | GPIO 3 battery latch and power-off; battery voltage on GPIO 1 (divider ratio 2, not measured) and charging on GPIO 41, active high | Experimental; firmware builds; not run on a board; full checklist not completed |
 | Spotpear ESP32-S3-1.54 muma (touch version, SKU `sp-esp32-s3-1.54-muma`; ESP32-S3 rev v0.2; PCB revision not marked) | ST7789 240×240; CST816D touch on its own I2C bus, BOOT | One ES8311 for speaker and microphone | GPIO 3 battery latch and power-off; battery voltage (divider by two, inferred from upstream, not metered) and active-high charging signal; external power from the charging signal or a USB host; idle CPU at 80 MHz and light sleep while dozing on battery | Experimental; owner smoke test on two units on USB power (boot, display, touch, phone Wi-Fi setup, pairing, voice turns, agent-driven volume and brightness); battery readings on one unit: on USB `diag` showed 3418 mV, charging and external power; on battery the latch held and the Power page showed 3512 mV and Not charging; colors, touch coordinates, power-off, external power on battery and OTA not verified; full checklist not completed |
@@ -52,9 +52,7 @@ The LCD-1.54 `-EN` SKU uses the same hardware. The separate Touch-LCD-1.54 model
 
 A [partial LCD-1.54 physical report](#waveshare-lcd-154-partial-physical-report) covers the Touch-LCD-1.54 SKU 33869 running the LCD-1.54 profile. It does not verify the separate non-touch SKUs.
 
-CI builds and packages every profile: the PlatformIO profiles with PlatformIO, and the CrowPanel P4 with ESP-IDF 6.1.0 in a separate job. Releases include the CrowPanel P4 image from the next tagged release on; its bootloader sits at 0x2000, as the ESP32-P4 requires, so the merged image is still flashed at 0x0. The browser installer lists profiles included in the latest published release, so newly merged profiles may require a source build until the next release. Other chips, wiring, and unlisted hardware revisions are porting targets, not verified configurations.
-
-The `ws-p4-touch-lcd-7b` profile is built and release-packaged by the dedicated ESP-IDF 6.1.0 P4 job.
+CI builds and packages the ESP32 profiles with ESP-IDF 6.1 and Board Manager 0.7.6. The P4 merged image starts at 0x0 and places the bootloader at 0x2000. The browser installer lists the profiles from the latest published release. The physical reports below apply to the firmware builds and board revisions recorded in each report.
 
 ## ESP-SparkBot N32R8 USB boot smoke test (historical)
 
@@ -412,7 +410,7 @@ One unit, owner-operated, reported by AbeerVaishnav13 on 2026-12-01 in [#333](ht
 - **Power and battery:** not implemented in this port (no BQ27220 driver); nothing reported.
 - **OTA / rollback:** not reported.
 - **Two-hour session:** not reported.
-- **Failed or untested steps:** the owner reported nothing as failing. Seen in the photographs and open: the panel's rounded corners cut the first and last letters of the top bar. Not reported: the CoreBoard revision, the commit flashed, the boot log (the `CO5300 480x480 ready`, codec and `touch ready` lines, and the absence of `soft start of the GPIO 60 rail failed`), the I2C scan, which button was pressed, the microphone level, pairing persistence, network recovery, OTA and a two-hour session. The battery gauge, the IMU and a USB console are not implemented. The port stays **experimental** until the full [checklist](#record-a-physical-test) is completed.
+- **Failed or untested steps:** the owner reported nothing as failing. Seen in the photographs and open: the panel's rounded corners cut the first and last letters of the top bar. Not reported: the CoreBoard revision, the commit flashed, the boot log (the `CO5300 480x480 ready`, codec and `touch ready` lines, and the absence of `soft start of the GPIO 60 rail failed`), the I2C scan, which button was pressed, the microphone level, pairing persistence, network recovery, OTA and a two-hour session. The tested firmware did not provide battery gauge or IMU readings or a USB console. The port stays **experimental** until the full [checklist](#record-a-physical-test) is completed.
 - **Sanitized logs and diagnostics:** none attached. The statements above come from the owner's comment and the two photographs. One photograph shows the temporary setup network's name and password, which are not repeated here.
 
 ## FoloToy AI Passport partial physical report
@@ -473,10 +471,7 @@ Sanitized logs and diagnostics:
 
 The [phone app link](protocol.md#phone-app-over-bluetooth) is off on every board. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
 
-To try it on a board, build it yourself with two changes, then flash over USB:
-
-1. In `firmware/esp32/main/board.cpp`, set `b.bluetooth = true;` in the board's section.
-2. Append these lines to `firmware/esp32/boards/<board>/sdkconfig.defaults`:
+To try Bluetooth on a board, append these lines to `firmware/esp32/boards/<board>/sdkconfig.defaults` and flash the build over USB.
 
    ```text
    # Bluetooth phone link (docs/hardware-validation.md#bluetooth).
@@ -489,7 +484,7 @@ To try it on a board, build it yourself with two changes, then flash over USB:
    CONFIG_BT_NIMBLE_NVS_PERSIST=y
    ```
 
-Delete the generated `firmware/esp32/sdkconfig.<board>` before building, or the configuration check stops the build. A board with the flag but without these lines logs `this board enables Bluetooth, but the build has no NimBLE` and runs without the link.
+Build with `tools/build_board.py <profile>` in a fresh build directory to enable NimBLE.
 
 With no app yet, use a generic Bluetooth LE app such as nRF Connect or LightBlue. Check:
 
@@ -508,7 +503,7 @@ Use this report format:
 
 ```text
 Model / PCB revision:
-Firmware commit (with the two changes above):
+Firmware commit and build settings:
 Phone model / OS / app used:
 Image size and free memory, Bluetooth on and off:
 Silence, pairing, wrong code, closed window:
@@ -522,16 +517,13 @@ One-hour run:
 Failed or untested steps:
 ```
 
-Attach the report to a pull request that makes the two changes for that board and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
+Attach the report to a pull request that enables NimBLE for that board and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
 
 ## Tailnet
 
-Reaching Hermes over a [Tailscale tailnet](tailnet.md) is off on every board. Turning it on adds TailTiny, a Tailscale client, to the image: about 119 KB of flash on the AMOLED-1.75C (measured with TailTiny 3.2.0: 1,760,592 → 1,882,528 bytes), four more tasks with 27 KB of internal-RAM stacks, and PSRAM while it syncs the tailnet's map. It needs a board with PSRAM. On the AMOLED-1.75C, the build leaves about 7% of the app slot free — under the 10% floor that shipped (non-tailnet) builds keep in `tools/check_size.py`. To unblock `pio run` and `-t upload` for experimental tailnet testing without altering `partitions.csv` (which would break OTA compatibility on already-flashed boards) or stripping TailTiny's logs while hardware reports are still coming in, `tools/pio_checks.py` passes `--min-free 5` when `CONFIG_HG_TAILNET=y` is set in the build's `sdkconfig` ([#329](https://github.com/Adolanium/hermes-gadget-sdk/issues/329)). Each board still turns it on in releases only after someone has checked it on that board.
+Reaching Hermes over a [Tailscale tailnet](tailnet.md) is off on every board. TailTiny adds about 119 KB of flash on the AMOLED-1.75C (1,760,592 → 1,882,528 bytes with TailTiny 3.2.0), four tasks with 27 KB of internal-RAM stacks, and requires PSRAM to sync the tailnet map. That image leaves about 7% free in the app slot. For experimental ESP-IDF builds, `tools/build_board.py` passes `--min-free 5` to `tools/check_size.py` when the generated `sdkconfig` sets `CONFIG_HG_TAILNET=y`, while shipped non-tailnet builds keep the 10% floor so the existing OTA partition layout and TailTiny logs stay intact during hardware testing ([#329](https://github.com/Adolanium/hermes-gadget-sdk/issues/329)). Recheck size and memory for the exact profile before flashing; each board enables Tailnet in releases only after someone has checked it on that board.
 
-To try it on a board, build it yourself with two changes, then flash over USB:
-
-1. In `firmware/esp32/main/board.cpp`, set `b.tailnet = true;` in the board's section.
-2. Append these lines to `firmware/esp32/boards/<board>/sdkconfig.defaults`:
+To try Tailnet on a board, append these lines to `firmware/esp32/boards/<board>/sdkconfig.defaults` and flash the build over USB.
 
    ```text
    # Tailnet (docs/hardware-validation.md#tailnet).
@@ -544,7 +536,7 @@ To try it on a board, build it yourself with two changes, then flash over USB:
    CONFIG_ML_TASK_DERP_CORE=1
    ```
 
-Delete the generated `firmware/esp32/sdkconfig.<board>` before building, or the configuration check stops the build. A board with the flag but without these lines logs `this board enables the tailnet, but the build has no CONFIG_HG_TAILNET` and runs without it.
+Build with `tools/build_board.py <profile>` in a fresh build directory to enable Tailnet.
 
 Check, with the Hermes host on the tailnet and its gadget plugin listening on its tailnet address:
 
@@ -562,7 +554,7 @@ Use this report format:
 
 ```text
 Model / PCB revision:
-Firmware commit (with the two changes above):
+Firmware commit and build settings:
 Tailnet (Tailscale or Headscale), key type and ACL:
 Image size and free memory, tailnet on and off:
 Join, refusal, restart:
@@ -575,14 +567,14 @@ One-hour run:
 Failed or untested steps:
 ```
 
-Attach the report to a pull request that makes the two changes for that board and adds the tailnet to its row in the table above. Release images include it only once a board has such a report and someone other than their author has reviewed the changes to TailTiny's encryption and TLS code (`firmware/esp32/components/TAILTINY.md`, changes 2 to 4).
+Attach the report to a pull request that enables Tailnet for that board and adds it to its row in the table above. Release images include it only once a board has such a report and someone other than their author has reviewed the changes to TailTiny's encryption and TLS code (`firmware/esp32/components/TAILTINY.md`, changes 2 to 4).
 
 ### AMOLED-1.75C with TailTiny 3.2.0
 
 A check of the TailTiny 3.2.0 update on one board, not a full report in the format above.
 
 - **Board:** the Waveshare ESP32-S3-Touch-AMOLED-1.75C from the [physical report](#waveshare-amoled-175c-physical-report).
-- **Firmware:** `firmware/tailtiny-3.2.0` on `main` at `7168ea9`, with the two changes above (including `CONFIG_ML_TASK_DERP_CORE=1`), ESP-IDF 6.1 through PlatformIO; ELF SHA-256 `390f78982…`. Installed by OTA over the tailnet and kept. The image leaves 7% of the app slot free, under the 10% the build check asks for ([#329](https://github.com/Adolanium/hermes-gadget-sdk/issues/329)).
+- **Firmware:** `firmware/tailtiny-3.2.0` on `main` at `7168ea9`, with the Tailnet settings (including `CONFIG_ML_TASK_DERP_CORE=1`), ESP-IDF 6.1 through PlatformIO; ELF SHA-256 `390f78982…`. Installed by OTA over the tailnet and kept. The image leaves 7% of the app slot free, under the 10% the build check asks for ([#329](https://github.com/Adolanium/hermes-gadget-sdk/issues/329)).
 - **Network:** a phone hotspot, Tailscale's control server and relays, a key already stored on the board.
 - **Screen while connecting:** five restarts, each watched. No freeze. The log shows the DERP task on core 1 and the relay's TLS handshake still taking 2.9 to 3.0 s. Before, with the task on core 0, the screen stood still for 2.6 to 2.9 s at every connect.
 - **Connect:** in all five, `hg.tailnet: up` 12.7 to 17.7 s after boot and `online (paired)` 14.1 to 18.3 s after, with no failed connect or reset. `diag`: `tailnet.hermes.path` `direct`.
@@ -594,7 +586,7 @@ A check of the TailTiny 3.2.0 update on one board, not a full report in the form
 A check of the TailTiny 3.1.0 update ([#283](https://github.com/Adolanium/hermes-gadget-sdk/pull/283)) on one board, not a full report in the format above.
 
 - **Board:** the Waveshare ESP32-S3-Touch-AMOLED-1.75C from the [physical report](#waveshare-amoled-175c-physical-report).
-- **Firmware:** `firmware/tailtiny-3.1.0` at `9354e8f` (its TailTiny files are unchanged at `e24a3dc`) with the two changes above, ESP-IDF 6.1 through PlatformIO; ELF SHA-256 `1240d65c7…`. The light-sleep share comes from a second image: the same build plus local counters of the time spent in doze and in light sleep, which `main` doesn't have (ELF `3c4332ee6…`). Its TailTiny files are identical.
+- **Firmware:** `firmware/tailtiny-3.1.0` at `9354e8f` (its TailTiny files are unchanged at `e24a3dc`) with the Tailnet settings, ESP-IDF 6.1 through PlatformIO; ELF SHA-256 `1240d65c7…`. The light-sleep share comes from a second image: the same build plus local counters of the time spent in doze and in light sleep, which `main` doesn't have (ELF `3c4332ee6…`). Its TailTiny files are identical.
 - **Network:** home Wi-Fi, Tailscale's control server and relays, a key already stored on the board.
 - **Boot and registration:** `Keys loaded from NVS` (no new key needed), the Noise handshake, and registration in 88 ms. Then `DERP handshake complete` with `CONFIG_ML_DERP_VERIFY_CERT=y` and no certificate refused, `hg.tailnet: up`, and `online (paired)` 24.6 s after boot. `diag`: `tailnet.hermes.path` `direct`.
 - **Voice turn (USB):** a 4.1 s recording with 0 frames lost. The reply played at 1.00x real time with one 16 ms underrun and 0 bytes dropped. Internal RAM low point 41.4 KB; TailTiny's task stacks had 2.0 to 3.5 KB free.

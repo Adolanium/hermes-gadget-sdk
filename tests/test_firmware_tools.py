@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-import importlib.util
 import json
 import re
-import shutil
 import struct
 import sys
 import zipfile
@@ -17,19 +15,12 @@ import pytest
 TOOLS = Path(__file__).resolve().parents[1] / "firmware" / "esp32" / "tools"
 
 
-def _load(name: str):
-    spec = importlib.util.spec_from_file_location(name, TOOLS / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module  # dataclasses look their module up while the class is built
-    spec.loader.exec_module(module)
-    return module
-
-
-check_config = _load("check_config")
-check_size = _load("check_size")
-package_release = _load("package_release")
-pio_checks = _load("pio_checks")
-stage_idf_build = _load("stage_idf_build")
+sys.path.insert(0, str(TOOLS))
+import build_board  # noqa: E402
+import check_config  # noqa: E402
+import check_size  # noqa: E402
+import package_release  # noqa: E402
+import stage_idf_build  # noqa: E402
 
 
 @pytest.fixture
@@ -137,57 +128,22 @@ def test_size_check_needs_an_app_partition(tmp_path):
     assert check_size.main(["--app", str(app), "--partitions", str(table)]) == 2
 
 
-class _FakePioEnv:
-    def __init__(self, vars_map: dict[str, str]):
-        self._vars = vars_map
-
-    def subst(self, expr: str) -> str:
-        out = expr
-        for key, value in self._vars.items():
-            out = out.replace(f"${key}", value)
-        return out
-
-
-def test_pio_checks_lowers_size_floor_only_when_tailnet_is_enabled(tmp_path):
-    project = tmp_path / "esp32"
-    build = project / ".pio" / "build" / "amoled-175c"
-    build.mkdir(parents=True)
-    env = _FakePioEnv({
-        "PROJECT_DIR": str(project),
-        "BUILD_DIR": str(build),
-        "PIOENV": "amoled-175c",
-        "PYTHONEXE": sys.executable,
-    })
-
-    # No sdkconfig yet: keep the 10% floor.
-    cmd = pio_checks.size_check_command(str(build / "firmware.bin"), env)
-    assert "--min-free" not in cmd
-
-    # Unset / commented out: still keep the 10% floor.
-    sdkconfig = project / "sdkconfig.amoled-175c"
-    sdkconfig.write_text("# CONFIG_HG_TAILNET is not set\n", encoding="utf-8")
-    assert "--min-free" not in pio_checks.size_check_command(str(build / "firmware.bin"), env)
-
-    # Tailnet enabled in sdkconfig.<env>: pass --min-free 5.
-    sdkconfig.write_text("CONFIG_HG_TAILNET=y\n", encoding="utf-8")
-    cmd = pio_checks.size_check_command(str(build / "firmware.bin"), env)
-    assert cmd[-2:] == ["--min-free", "5"]
-
-    # End-to-end via _check_size: 7% free fails at default 10% and passes with --min-free 5.
-    (project / "tools").mkdir()
-    shutil.copyfile(TOOLS / "check_size.py", project / "tools" / "check_size.py")
-    table = build / "partitions.bin"
+@pytest.mark.parametrize("setting, extra_args, expected", [
+    ("", [], 1),
+    ("# CONFIG_HG_TAILNET is not set\n", [], 1),
+    ("CONFIG_HG_TAILNET=y\n", ["--min-free", "5"], 0),
+])
+def test_build_board_lowers_size_floor_only_when_tailnet_is_enabled(tmp_path, setting, extra_args, expected):
+    sdkconfig = tmp_path / "sdkconfig"
+    sdkconfig.write_text(setting, encoding="utf-8")
+    table = tmp_path / "partitions.bin"
     table.write_bytes(_table((0x00, 0x10, "ota_0", 1000 * 1024)))
-    app = build / "firmware.bin"
+    app = tmp_path / "firmware.bin"
     app.write_bytes(b"\0" * (930 * 1024))
-    assert pio_checks._check_size([str(app)], None, env) == 0
-    sdkconfig.write_text("# CONFIG_HG_TAILNET is not set\n", encoding="utf-8")
-    assert pio_checks._check_size([str(app)], None, env) == 1
 
-    # Fallback to $BUILD_DIR/sdkconfig when sdkconfig.<env> is absent.
-    sdkconfig.unlink()
-    (build / "sdkconfig").write_text("CONFIG_HG_TAILNET=y\n", encoding="utf-8")
-    assert pio_checks._check_size([str(app)], None, env) == 0
+    args = build_board.size_check_args(app, table, build_board.sdkconfig_values(sdkconfig))
+    assert args == ["--app", str(app), "--partitions", str(table), *extra_args]
+    assert check_size.main(args) == expected  # 7% free fails at 10% and passes at 5%.
 
 
 # partitions.csv as built: (type, subtype, label, offset, size)
@@ -204,39 +160,48 @@ def _partition_table(layout=LAYOUT) -> bytes:
 
 @pytest.fixture
 def project(tmp_path, monkeypatch):
-    """A firmware/esp32 directory with PlatformIO build outputs for the boards it is asked for.
-
-    An `idf` board is left out of platformio.ini, as the boards in IDF_BOARDS are."""
+    """A firmware project with native ESP-IDF build files and board profiles."""
     from fakes.fake_firmware import fake_image
 
     root = tmp_path / "esp32"
     monkeypatch.setenv("IDF_PATH", str(tmp_path / "framework"))
     (root / "boards").mkdir(parents=True)
-    envs = []
 
-    def build(env: str, *, board_dir: str | None = None, version: str = "0.2.0", flash: str = "4MB",
-              psram: str | None = "OCT", image_board: str | None = None, meta: dict | None = None,
-              target: str = "esp32s3", idf: bool = False):
-        board_dir = board_dir or env
-        out = root / ".pio" / "build" / env
-        out.mkdir(parents=True)
-        (out / "bootloader.bin").write_bytes(b"\xe9\x03\x02\x20" + b"B" * 0x5000)
-        (out / "partitions.bin").write_bytes(_partition_table())
-        (out / "ota_data_initial.bin").write_bytes(b"\xff" * 0x2000)
-        (out / "firmware.bin").write_bytes(fake_image(board=image_board or env, version=version, size=0x30000))
-        sdk = [f'CONFIG_IDF_TARGET="{target}"', "CONFIG_PARTITION_TABLE_OFFSET=0x8000",
-               f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash}"']
+    def build(profile: str, *, version: str = "0.2.0", flash: str = "4MB", psram: str | None = "OCT",
+              image_board: str | None = None, meta: dict | None = None, target: str = "esp32s3",
+              layout=LAYOUT):
+        out = root / "build" / profile
+        (out / "bootloader").mkdir(parents=True)
+        (out / "partition_table").mkdir()
+        elf = b"\x7fELF test file"
+        (out / "hermes_gadget.elf").write_bytes(elf)
+        image_board = image_board or profile
+        app = bytearray(fake_image(board=image_board, version=version, size=0x30000))
+        app[0xB0:0xD0] = hashlib.sha256(elf).digest()
+        files = {"bootloader": ("bootloader/bootloader.bin", b"\xe9\x03\x02\x20" + b"B" * 0x5000),
+                 "partition-table": ("partition_table/partition-table.bin", _partition_table(layout)),
+                 "otadata": ("ota_data_initial.bin", b"\xff" * 0x2000),
+                 "app": ("hermes_gadget.bin", app)}
+        bootloader = {"esp32": 0x1000, "esp32p4": 0x2000, "esp32s31": 0x2000}.get(target, 0)
+        offsets = (bootloader, 0x8000, next(row[3] for row in layout if row[2] == "otadata"),
+                   next(row[3] for row in layout if row[2] == "ota_0"))
+        flasher = {"extra_esptool_args": {"chip": target}, "flash_files": {}}
+        for (entry, (name, data)), offset in zip(files.items(), offsets):
+            (out / name).write_bytes(data)
+            flasher[entry] = {"offset": hex(offset), "file": name, "encrypted": "false"}
+            flasher["flash_files"][hex(offset)] = name
+        (out / "flasher_args.json").write_text(json.dumps(flasher), encoding="utf-8")
+        sdk = [f'CONFIG_IDF_TARGET="{target}"', f'CONFIG_HG_BOARD_NAME="{image_board}"',
+               'CONFIG_PARTITION_TABLE_OFFSET=0x8000', f'CONFIG_ESPTOOLPY_FLASHSIZE="{flash}"']
         if psram:
             sdk += ["CONFIG_SPIRAM=y", f"CONFIG_SPIRAM_MODE_{psram}=y"]
-        (root / f"sdkconfig.{env}").write_text("\n".join(sdk) + "\n", encoding="utf-8")
-        (root / "boards" / board_dir).mkdir(exist_ok=True)
+        (out / "sdkconfig").write_text("\n".join(sdk) + "\n", encoding="utf-8")
+        board_dir = root / "boards" / profile
+        board_dir.mkdir()
+        (board_dir / "sdkconfig.defaults").write_text("\n".join(sdk[:2]) + "\n", encoding="utf-8")
+        (board_dir / "bmgr.env").write_text("BMGR_BOARD=mock_board\n", encoding="utf-8")
         if meta is not None:
-            (root / "boards" / board_dir / "board.json").write_text(json.dumps(meta), encoding="utf-8")
-        if idf:
-            return out
-        envs.append(f"[env:{env}]\nboard_build.cmake_extra_args =\n    "
-                    f'-DSDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/{board_dir}/sdkconfig.defaults"\n')
-        (root / "platformio.ini").write_text("[env]\nframework = espidf\n\n" + "\n".join(envs), encoding="utf-8")
+            (board_dir / "board.json").write_text(json.dumps(meta), encoding="utf-8")
         return out
 
     build.root = root
@@ -254,8 +219,8 @@ def test_release_image_puts_every_part_at_its_address(project, tmp_path):
     assert _package(project, "--board", "amoled", "--out", str(dist), "--expect-version", "0.2.0") == 0
 
     image = (dist / "hermes-gadget-amoled-0.2.0.bin").read_bytes()
-    app = (out_dir / "firmware.bin").read_bytes()
-    assert image[:0x5004] == (out_dir / "bootloader.bin").read_bytes()
+    app = (out_dir / "hermes_gadget.bin").read_bytes()
+    assert image[:0x5004] == (out_dir / "bootloader" / "bootloader.bin").read_bytes()
     assert image[0x8000:0x8000 + len(_partition_table())] == _partition_table()
     assert image[0x9000:0xF000] == b"\xff" * 0x6000  # the settings area is erased
     assert image[0xF000:0x11000] == b"\xff" * 0x2000
@@ -280,8 +245,7 @@ def test_release_never_writes_a_factory_partition(project, tmp_path):
     layout = [(0x01, 0x02, "nvsfactory", 0x9000, 0x32000), (0x01, 0x02, "nvs", 0x3B000, 0x6000),
               (0x01, 0x00, "otadata", 0x41000, 0x2000), (0x01, 0x01, "phy_init", 0x43000, 0x1000),
               (0x00, 0x10, "ota_0", 0x60000, 0x1F0000), (0x00, 0x11, "ota_1", 0x250000, 0x1F0000)]
-    out_dir = project("watcher", flash="32MB", meta={"title": "Watcher"})
-    (out_dir / "partitions.bin").write_bytes(_partition_table(layout))
+    project("watcher", flash="32MB", meta={"title": "Watcher"}, layout=layout)
     dist = tmp_path / "dist"
     assert _package(project, "--board", "watcher", "--out", str(dist), "--notes", str(tmp_path / "notes.md")) == 0
 
@@ -298,20 +262,19 @@ def test_release_lists_no_factory_partition_for_an_ordinary_table(project, tmp_p
     assert "keep" not in json.loads((dist / "manifest.json").read_text(encoding="utf-8"))["builds"][0]
 
 
-def test_esp32p4_image_has_its_bootloader_at_0x2000(project, tmp_path, monkeypatch):
+def test_esp32p4_image_has_its_bootloader_at_0x2000(project, tmp_path):
     """The ESP32-P4's ROM loads the bootloader from 0x2000; one written at 0 doesn't boot."""
-    monkeypatch.setattr(package_release, "IDF_BOARDS", {"p4": "a test"})
     project("breadboard")
-    out_dir = project("p4", flash="16MB", psram="HEX", target="esp32p4", idf=True, meta={"title": "P4 panel"})
+    out_dir = project("p4", flash="16MB", psram="HEX", target="esp32p4", meta={"title": "P4 panel"})
     dist = tmp_path / "dist"
     assert _package(project, "--all", "--board", "p4", "--out", str(dist)) == 0
 
     image = (dist / "hermes-gadget-p4-0.2.0.bin").read_bytes()
-    bootloader = (out_dir / "bootloader.bin").read_bytes()
+    bootloader = (out_dir / "bootloader" / "bootloader.bin").read_bytes()
     assert image[:0x2000] == b"\xff" * 0x2000
     assert image[0x2000:0x2000 + len(bootloader)] == bootloader
     assert image[0x8000:0x8000 + len(_partition_table())] == _partition_table()
-    assert image[0x20000:] == (out_dir / "firmware.bin").read_bytes()
+    assert image[0x20000:] == (out_dir / "hermes_gadget.bin").read_bytes()
     builds = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))["builds"]
     assert [(b["board"], b["chip"], b["psram"]) for b in builds] == [
         ("breadboard", "ESP32-S3", "octal"), ("p4", "ESP32-P4", "hex")]
@@ -319,98 +282,94 @@ def test_esp32p4_image_has_its_bootloader_at_0x2000(project, tmp_path, monkeypat
     assert f"{hashlib.sha256(image).hexdigest()}  hermes-gadget-p4-0.2.0.bin" in sums
 
 
-def test_esp32s31_image_has_its_bootloader_at_0x2000(project, tmp_path, monkeypatch):
+def test_esp32s31_image_has_its_bootloader_at_0x2000(project, tmp_path):
     """The ESP32-S31's ROM also loads the bootloader from 0x2000 (ESP_ROM_BOOTLOADER_OFFSET_FLASH)."""
-    monkeypatch.setattr(package_release, "IDF_BOARDS", {"s31": "a test"})
-    out_dir = project("s31", flash="16MB", target="esp32s31", idf=True, meta={"title": "S31 board"})
+    out_dir = project("s31", flash="16MB", target="esp32s31", meta={"title": "S31 board"})
     dist = tmp_path / "dist"
     assert _package(project, "--board", "s31", "--out", str(dist)) == 0
 
     image = (dist / "hermes-gadget-s31-0.2.0.bin").read_bytes()
-    bootloader = (out_dir / "bootloader.bin").read_bytes()
+    bootloader = (out_dir / "bootloader" / "bootloader.bin").read_bytes()
     assert image[:0x2000] == b"\xff" * 0x2000
     assert image[0x2000:0x2000 + len(bootloader)] == bootloader
     builds = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))["builds"]
     assert [(b["board"], b["chip"]) for b in builds] == [("s31", "ESP32-S31")]
 
 
-def _idf_build(path: Path, chip: str = "esp32p4", bootloader: str = "0x2000") -> Path:
-    """An idf.py build directory: the files and the flasher_args.json that names them."""
-    from fakes.fake_firmware import fake_image
-
-    files = {"bootloader": ("bootloader/bootloader.bin", b"\xe9" + b"B" * 0x4000),
-             "partition-table": ("partition_table/partition-table.bin", _partition_table()),
-             "otadata": ("ota_data_initial.bin", b"\xff" * 0x2000),
-             "app": ("hermes_gadget.bin", fake_image(board="p4", version="0.2.0", size=0x30000))}
-    offsets = {"bootloader": bootloader, "partition-table": "0x8000", "otadata": "0xf000", "app": "0x20000"}
-    flasher = {"extra_esptool_args": {"chip": chip}}
-    for entry, (name, data) in files.items():
-        (path / name).parent.mkdir(parents=True, exist_ok=True)
-        (path / name).write_bytes(data)
-        flasher[entry] = {"offset": offsets[entry], "file": name}
-    (path / "flasher_args.json").write_text(json.dumps(flasher), encoding="utf-8")
-    (path / "sdkconfig").write_text('CONFIG_IDF_TARGET="esp32p4"\nCONFIG_ESPTOOLPY_FLASHSIZE="16MB"\n'
-                                    "CONFIG_SPIRAM=y\nCONFIG_SPIRAM_MODE_HEX=y\n", encoding="utf-8")
-    return path
-
-
-def test_idf_build_is_staged_and_packaged_like_a_platformio_one(project, tmp_path, monkeypatch):
-    monkeypatch.setattr(package_release, "IDF_BOARDS", {"p4": "a test"})
-    monkeypatch.setattr(stage_idf_build, "IDF_BOARDS", {"p4": "a test"})
-    project("breadboard")
+def test_stage_idf_build_keeps_flash_files_matching_elf_and_notices(project, tmp_path):
     driver = project.root / "managed_components" / "example__dsi"
     driver.mkdir(parents=True)
     (driver / "LICENSE").write_bytes(b"DSI driver license\n")
-    build = _idf_build(tmp_path / "idf-build")
+    build = project("bench", target="esp32p4", image_board="vendor_p4_panel")
+    staged = tmp_path / "staged"
     notices = tmp_path / "notices"
-    assert stage_idf_build.main(["p4", str(build), "--project", str(project.root), "--notices", str(notices)]) == 0
-    assert (project.root / ".pio" / "build" / "p4" / "firmware.bin").read_bytes() == (build / "hermes_gadget.bin").read_bytes()
-    assert (notices / "p4" / "components" / "example__dsi" / "LICENSE").is_file()
+    assert stage_idf_build.main(["bench", str(build), "--project", str(project.root), "--out", str(staged),
+                                 "--notices", str(notices)]) == 0
+    for path in (build / "flasher_args.json", build / "hermes_gadget.elf", build / "hermes_gadget.bin",
+                 build / "bootloader/bootloader.bin", build / "sdkconfig"):
+        assert (staged / "bench" / path.relative_to(build)).read_bytes() == path.read_bytes()
+    assert (notices / "bench" / "components" / "example__dsi" / "LICENSE").is_file()
 
     dist = tmp_path / "dist"
-    assert _package(project, "--all", "--board", "p4", "--out", str(dist), "--notices", str(notices)) == 0
-    image = (dist / "hermes-gadget-p4-0.2.0.bin").read_bytes()
-    assert image[0x2000:0x6001] == (build / "bootloader" / "bootloader.bin").read_bytes()
+    assert _package(project, "--all", "--out", str(dist), "--build-root", str(staged), "--notices", str(notices)) == 0
+    image = (dist / "hermes-gadget-bench-0.2.0.bin").read_bytes()
+    assert image[0x2000:0x7004] == (build / "bootloader" / "bootloader.bin").read_bytes()
     manifest = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))
-    assert [b["board"] for b in manifest["builds"]] == ["breadboard", "p4"]
+    assert manifest["builds"][0]["image_board"] == "vendor_p4_panel"
     with zipfile.ZipFile(dist / manifest["licenses"]["path"]) as archive:
-        assert archive.read("p4/components/example__dsi/LICENSE") == b"DSI driver license\n"
+        assert archive.read("bench/components/example__dsi/LICENSE") == b"DSI driver license\n"
 
 
-def test_staging_a_build_without_an_elf_removes_the_previous_one(tmp_path, monkeypatch):
-    monkeypatch.setattr(stage_idf_build, "IDF_BOARDS", {"p4": "a test"})
-    build = _idf_build(tmp_path / "idf-build")
-    project = tmp_path / "esp32"
-    (build / "hermes_gadget.elf").write_bytes(b"ELF first build")
-    assert stage_idf_build.main(["p4", str(build), "--project", str(project)]) == 0
-    staged = project / ".pio" / "build" / "p4" / "firmware.elf"
-    assert staged.read_bytes() == b"ELF first build"
-    (build / "hermes_gadget.elf").unlink()
-    assert stage_idf_build.main(["p4", str(build), "--project", str(project)]) == 0
-    assert not staged.exists()
+def test_staging_refuses_a_stale_elf(project, tmp_path, capsys):
+    build = project("bench")
+    (build / "hermes_gadget.elf").write_bytes(b"\x7fELF from another build")
+    assert stage_idf_build.main(["bench", str(build), "--project", str(project.root), "--out", str(tmp_path / "staged")]) == 1
+    assert "ELF SHA-256" in capsys.readouterr().err
 
 
-def test_staging_refuses_a_bootloader_offset_the_packager_disagrees_with(tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(stage_idf_build, "IDF_BOARDS", {"p4": "a test"})
-    build = _idf_build(tmp_path / "idf-build", bootloader="0x0")
-    assert stage_idf_build.main(["p4", str(build), "--project", str(tmp_path / "esp32")]) == 1
-    assert "fix BOOTLOADER_OFFSET" in capsys.readouterr().err
-    assert stage_idf_build.main(["breadboard", str(build), "--project", str(tmp_path / "esp32")]) == 1
-    assert "not in IDF_BOARDS" in capsys.readouterr().err
+def test_packaging_refuses_a_bootloader_offset_conflicting_with_the_chip(project, tmp_path, capsys):
+    build = project("p4", target="esp32p4")
+    manifest = build / "flasher_args.json"
+    flasher = json.loads(manifest.read_text(encoding="utf-8"))
+    flasher["bootloader"]["offset"] = "0x0"
+    flasher["flash_files"]["0x0"] = flasher["flash_files"].pop("0x2000")
+    manifest.write_text(json.dumps(flasher), encoding="utf-8")
+    assert _package(project, "--board", "p4", "--out", str(tmp_path / "dist")) == 1
+    assert "bootloader offset" in capsys.readouterr().err
 
 
-def test_every_board_comes_from_platformio_ini(project, tmp_path):
+def test_packaging_rejects_wrong_ota_identity(project, tmp_path, capsys):
+    build = project("amoled", image_board="amoled-1.75")
+    sdkconfig = build / "sdkconfig"
+    sdkconfig.write_text(sdkconfig.read_text(encoding="utf-8").replace('"amoled-1.75"', '"some-other-board"'),
+                         encoding="utf-8")
+    assert _package(project, "--board", "amoled", "--out", str(tmp_path / "dist")) == 1
+    assert "amoled-1.75" in capsys.readouterr().err
+
+
+def test_packaging_uses_the_bmgr_identity_when_no_name_is_set(project, tmp_path):
+    build = project("test-board", image_board="mock_board")
+    for config in (build / "sdkconfig", project.root / "boards/test-board/sdkconfig.defaults"):
+        text = config.read_text(encoding="utf-8").replace('CONFIG_HG_BOARD_NAME="mock_board"', 'CONFIG_HG_BOARD_NAME=""')
+        config.write_text(text, encoding="utf-8")
+    sdk = build / "sdkconfig"
+    sdk.write_text(sdk.read_text(encoding="utf-8") + 'CONFIG_ESP_BOARD_NAME="mock_board"\n', encoding="utf-8")
+    assert _package(project, "--board", "test-board", "--out", str(tmp_path / "dist")) == 0
+
+
+def test_every_profile_can_be_packaged_and_published_ids_are_preserved(project, tmp_path):
     project("breadboard", psram="QUAD", meta={"title": "Breadboard"})
-    project("lcd-154", board_dir="waveshare-lcd-154", meta={"title": "LCD 1.54"})  # names needn't match
+    project("waveshare-esp32s3-lcd-154", meta={"title": "LCD 1.54"})
     project("plain", psram=None)
     dist, notes = tmp_path / "dist", tmp_path / "notes.md"
     assert _package(project, "--all", "--out", str(dist), "--notes", str(notes)) == 0
     builds = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))["builds"]
     assert [(b["board"], b["title"], b["psram"]) for b in builds] == [
-        ("breadboard", "Breadboard", "quad"), ("lcd-154", "LCD 1.54", "octal"), ("plain", "plain", None)]
+        ("breadboard", "Breadboard", "quad"), ("plain", "plain", None), ("esp32s3-lcd-154", "LCD 1.54", "octal")]
+    assert builds[2]["image_board"] == "waveshare-esp32s3-lcd-154"
     text = notes.read_text(encoding="utf-8")
     assert package_release.INSTALLER_URL in text
-    assert "| LCD 1.54 | `hermes-gadget-lcd-154-0.2.0.bin` | `hermes-gadget-lcd-154-0.2.0-app.bin` |" in text
+    assert "| LCD 1.54 | `hermes-gadget-esp32s3-lcd-154-0.2.0.bin` | `hermes-gadget-esp32s3-lcd-154-0.2.0-app.bin` |" in text
     assert "hermes plugins install" not in text  # no commit given, so no pinned plugin
 
 
@@ -444,7 +403,7 @@ def test_binary_release_keeps_driver_licenses_and_checksums(project, tmp_path, m
 
 
 def _release_boards() -> dict[str, str]:
-    return package_release.environments(package_release.PROJECT_DIR) | {b: b for b in package_release.IDF_BOARDS}
+    return {package_release.release_id(profile): profile for profile in package_release.profiles(package_release.PROJECT_DIR)}
 
 
 def test_every_real_board_has_what_the_installer_shows():
@@ -488,7 +447,7 @@ def test_every_board_with_psram_has_the_network_buffers():
     checked = 0
     for path in boards:
         settings = {symbol: value for _, symbol, value in check_config.parse(path)}
-        if settings.get("CONFIG_SPIRAM") != "y":
+        if settings.get("CONFIG_SPIRAM_USE_MALLOC") != "y":
             continue
         checked += 1
         assert {k: settings.get(k) for k in want} == want, path.parent.name
@@ -530,14 +489,15 @@ def test_release_refuses_what_it_cannot_vouch_for(project, tmp_path, capsys):
     assert "reports 0.2.0, not 1.0.0" in capsys.readouterr().err
 
     assert _package(project, "--board", "three", "--out", dist) == 1
-    assert "not in platformio.ini or IDF_BOARDS: three" in capsys.readouterr().err
+    assert "unknown board profile: three" in capsys.readouterr().err
 
-    (project.root / ".pio" / "build" / "one" / "firmware.bin").unlink()
+    (project.root / "build" / "one" / "hermes_gadget.bin").unlink()
     assert _package(project, "--board", "one", "--out", dist) == 1
-    assert "run: pio run -e one" in capsys.readouterr().err
+    assert "build/one/hermes_gadget.bin" in capsys.readouterr().err
 
-    assert _package(project, "--board", "crowpanel-p4-101", "--out", dist) == 1
-    assert "then run tools/stage_idf_build.py" in capsys.readouterr().err
+    (project.root / "build" / "two" / "flasher_args.json").unlink()
+    assert _package(project, "--board", "two", "--out", dist) == 1
+    assert "tools/build_board.py two" in capsys.readouterr().err
 
 
 def test_release_skips_a_nameless_copy_of_the_board_tag():
@@ -557,3 +517,52 @@ def test_release_skips_a_nameless_copy_of_the_board_tag():
 def test_merge_refuses_overlapping_parts():
     with pytest.raises(package_release.PackageError, match="overlap"):
         package_release.merge([(0, b"x" * 0x2000), (0x1000, b"y")])
+
+
+@pytest.mark.parametrize("source", [
+    "components/boards",
+    "managed_components/espressif__esp_boards",
+    "managed_components/espressif__m5stack_boards",
+    "managed_components/espressif__esp_friends_boards",
+])
+def test_build_command_bootstraps_and_generates_the_selected_board(project, tmp_path, monkeypatch, capsys, source):
+    out = project("test-board")
+    defaults = project.root / "boards/test-board/sdkconfig.defaults"
+    (project.root / "sdkconfig.defaults").touch()
+    idf_script = tmp_path / "framework/tools/idf.py"
+    idf_script.parent.mkdir(parents=True)
+    idf_script.touch()
+    extension = project.root / "managed_components/espressif__esp_board_manager/idf_ext.py"
+    calls = []
+
+    def run(command, *, cwd, env, check):
+        args = command[2:]
+        calls.append(args)
+        assert (command[1], cwd, env["IDF_TARGET"], env["IDF_PY_BUILD_JOBS"], check) == (
+            str(idf_script), project.root, "esp32s3", "3", True)
+        if "reconfigure" in args:
+            extension.parent.mkdir(parents=True)
+            extension.touch()
+            for pack in ("esp_boards", "m5stack_boards", "esp_friends_boards"):
+                (project.root / "managed_components" / f"espressif__{pack}").mkdir()
+            package_root = project.root / source / "mock_board"
+            package_root.mkdir(parents=True)
+            (package_root / "board_info.yaml").touch()
+        elif "bmgr" in args:
+            generated = project.root / "components/gen_bmgr_codes/board_manager.defaults"
+            generated.parent.mkdir(parents=True)
+            generated.write_text('CONFIG_IDF_TARGET="esp32s3"\nCONFIG_ESP_BOARD_NAME="mock_board"\n', encoding="utf-8")
+
+    monkeypatch.setattr(build_board.subprocess, "run", run)
+    assert build_board.main(["test-board", "--project", str(project.root), "--jobs", "3"]) == 0
+    assert [next(action for action in ("reconfigure", "bmgr", "build") if action in args) for args in calls] == [
+        "reconfigure", "bmgr", "build"]
+    assert "HG_BMGR_BOOTSTRAP=ON" in calls[0]
+    bootstrap = Path(calls[0][calls[0].index("-B") + 1])
+    assert bootstrap.parent == out.parent
+    assert f"SDKCONFIG={bootstrap / 'sdkconfig'}" in calls[0]
+    assert not bootstrap.exists()
+    assert calls[1][2:] == ["bmgr", "-b", "mock_board", "--skip-sdkconfig-check"]
+    assert f"SDKCONFIG={out / 'sdkconfig'}" in calls[2]
+    assert f"SDKCONFIG_DEFAULTS={project.root / 'sdkconfig.defaults'};{defaults}" in calls[2]
+    assert "HGBOARD=test-board" in capsys.readouterr().out

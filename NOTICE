@@ -20,12 +20,29 @@ Third-party material
 The MIT license above covers only the code and documentation written for this
 project. Except as noted below, third-party code is not included in this
 repository; it is fetched at build or install time and keeps its own license:
-ESP-IDF, esp_codec_dev, esp_websocket_client, esp_hosted 2.12.6,
+ESP-IDF, esp_websocket_client, esp_hosted 2.12.6,
 esp_wifi_remote 1.6.5, esp_lcd_ek79007 2.0.2, esp_lcd_jd9365 2.0.2,
 esp_lcd_st7123 1.0.2, and
 esp_lcd_st7701 2.0.2
 (1.1.0 for ESP-IDF below 5.4; Apache License 2.0, Espressif Systems), plus the
 Python packages listed in pyproject.toml (each under its own license).
+
+The ESP Board Manager backend fetches esp_board_manager 0.7.6, esp_boards 0.7.3,
+m5stack_boards 0.6.2 and esp_friends_boards 0.6.1 from the Espressif Component
+Registry. They are Copyright (c) 2025–2026 Espressif Systems (Shanghai) CO., LTD,
+under the Espressif Modified MIT License included in each component.
+ESP32-S3-BOX-3, ESP32-S3-Korvo-2, ESP-VoCat and ESP-Mosaico use esp_boards.
+CoreS3, StickS3 and Cardputer ADV use m5stack_boards. ESP-SparkBot uses
+esp_friends_boards.
+
+The app manifest requires esp_codec_dev ^2.0.0-beta4. The build's
+dependencies.lock records the resolved version. The component is Copyright
+(c) 2023-2026 Espressif Systems (Shanghai) CO., LTD and is distributed under
+the Espressif Modified MIT License. The ESP-Mosaico board definition fetches
+Espressif's esp_lcd_co5300 2.2.0,
+esp_lcd_touch_cst9220 0.1.2 and esp_tinyusb 2.4.0 (Apache License 2.0).
+The Waveshare P4 Touch-LCD-7B profile fetches esp_video 2.3.0 under the
+ESPRESSIF MIT License for its optional OV5647 camera.
 
 Firmware images include libopus, Xiph.Org's Opus codec, built for ESP-IDF by the
 esp-opus component (78/esp-opus 1.0.x,
@@ -69,38 +86,39 @@ FONTS) and Galmuri (OFL 1.1, (c) 2019-2025 Lee Minseo). The licenses are in
 LICENSES/Fusion-Pixel-OFL.txt, LICENSES/Ark-Pixel-OFL.txt,
 LICENSES/Cubic-11-License.txt and LICENSES/Galmuri-OFL.txt.
 
-The CO5300 panel start-up commands in firmware/esp32/main/port_amoled.cpp (the
-register values and their order) follow Waveshare's board support package for
-the ESP32-S3-Touch-AMOLED-1.75,
+The CO5300 panel start-up commands in
+firmware/esp32/components/boards/esp32s3_touch_amoled_175/co5300_panel.c follow
+Waveshare's board support package for the ESP32-S3-Touch-AMOLED-1.75,
 https://components.espressif.com/components/waveshare/esp32_s3_touch_amoled_1_75,
 released by Waveshare under the Apache License 2.0. A copy of that license is in
-LICENSES/Apache-2.0.txt.
+LICENSES/Apache-2.0.txt. The AMOLED-1.75C and M5Stack StopWatch use the same
+register values in their own board sources.
 
-The CO5300 start-up commands for the rectangular 368x448 module (kInit368 in
-firmware/esp32/main/port_amoled.cpp) follow Waveshare's board support package
+The CO5300 start-up commands for the rectangular 368x448 module (kHgCo5300Init368 in
+firmware/esp32/components/boards/esp32s3_touch_amoled_18/co5300_panel.c) follow Waveshare's board support package
 for the ESP32-S3-Touch-AMOLED-1.8,
 https://github.com/waveshareteam/Waveshare-ESP32-components/tree/9f4030c6e5cb888ad4cc268bfa7584c93ad53e30/bsp/esp32_s3_touch_amoled_1_8,
 released by Waveshare under the Apache License 2.0. A copy of that license is in
 LICENSES/Apache-2.0.txt.
 
-The CO5300 start-up commands for the 410x502 watch module (kInit410 in
-firmware/esp32/main/port_amoled.cpp) and the ESP32-S3-Touch-AMOLED-2.06 pin map
-in firmware/esp32/main/board.cpp follow Waveshare's board support package for
+The CO5300 start-up commands for the 410x502 watch module (kHgCo5300Init410 in
+firmware/esp32/components/boards/esp32s3_touch_amoled_206/co5300_panel.c) and the ESP32-S3-Touch-AMOLED-2.06 pin map
+in the corresponding Board Manager package follow Waveshare's board support package for
 the ESP32-S3-Touch-AMOLED-2.06, version 2.0.0,
 https://github.com/waveshareteam/Waveshare-ESP32-components/tree/9daffb7168b3c093a330da700988a22092294eef/bsp/esp32_s3_touch_amoled_2_06,
 released by Waveshare under the Apache License 2.0. A copy of that license is in
 LICENSES/Apache-2.0.txt.
 
-The CO5300 start-up commands for the 480x480 module (kInit480 in
-firmware/esp32/main/port_amoled.cpp) and the ESP32-S3-Touch-AMOLED-2.16 pin map
-and touch orientation in firmware/esp32/main/board.cpp follow Waveshare's board
+The CO5300 start-up commands for the 480x480 module (kHgCo5300Init480 in
+firmware/esp32/components/boards/esp32s3_touch_amoled_216/co5300_panel.c) and the ESP32-S3-Touch-AMOLED-2.16 pin map
+and touch orientation in the corresponding Board Manager package follow Waveshare's board
 support package for the ESP32-S3-Touch-AMOLED-2.16, version 2.0.1,
 https://github.com/waveshareteam/Waveshare-ESP32-components/tree/63ac675334db62509082e182ff900bf60f21f009/bsp/esp32_s3_touch_amoled_2_16,
 released by Waveshare under the Apache License 2.0. A copy of that license is in
 LICENSES/Apache-2.0.txt.
 
 The ESP-Mosaico V1.2 pin map, supply sequence (GPIO 60 soft start and settle
-time), codec address and touch orientation in firmware/esp32/main/board.cpp
+time), codec address and touch orientation in the corresponding Board Manager package
 follow Espressif's ESP-Mosaico board support package at commit
 d1eef04db4c96f027891cdb05aa6c1c5f2cbc5e8,
 https://github.com/esp-mosaico/esp-mosaico-bsp/tree/d1eef04db4c96f027891cdb05aa6c1c5f2cbc5e8/components/esp-mosaico-bsp,
@@ -110,10 +128,10 @@ https://github.com/espressif/esp-brookesia/tree/ff6e05fcc9362bbf1d608108b5a07790
 both released by Espressif Systems (Shanghai) CO LTD under the Apache License
 2.0. A copy of that license is in LICENSES/Apache-2.0.txt. Only these hardware
 facts are used; no Espressif source is copied. Its CO5300 start-up table matches
-kInit480 apart from the MADCTL value.
+kHgCo5300Init480 apart from the MADCTL value.
 
-The JD9365 start-up commands for the 800x800 round panel (kJd9365InitCmds in
-firmware/esp32/main/port_dsi.cpp) follow Waveshare's board support package for
+The JD9365 start-up commands for the 800x800 round panel (s_jd9365_init_cmds in
+firmware/esp32/components/boards/ws_p4_touch_lcd_3_4c/setup_device.c) follow Waveshare's board support package for
 the ESP32-P4-WIFI6-Touch-LCD-XC, version 2.0.0 (its
 CONFIG_BSP_LCD_TYPE_800_800_3_4_INCH table, values and order unchanged),
 https://components.espressif.com/components/waveshare/esp32_p4_wifi6_touch_lcd_xc/versions/2.0.0,
@@ -122,18 +140,18 @@ released by Waveshare under the Apache License 2.0. A copy of that license is in
 LICENSES/Apache-2.0.txt.
 
 The AIPI Lite pin map, panel settings and power wiring in
-firmware/esp32/main/board.cpp follow xiaozhi-esp32's xorigin/aipi-lite board,
+the corresponding Board Manager package follow xiaozhi-esp32's xorigin/aipi-lite board,
 https://github.com/78/xiaozhi-esp32/tree/0d576d3d4c049c6f55eaf879725dc23e516511b4/main/boards/xorigin/aipi-lite,
 MIT License. Only these hardware facts are used.
 
 The Spotpear ESP32-S3-1.54 muma pin map, panel settings and power wiring in
-firmware/esp32/main/board.cpp follow xiaozhi-esp32's
+the corresponding Board Manager package follow xiaozhi-esp32's
 spotpear/sp-esp32-s3-1.54-muma board,
 https://github.com/78/xiaozhi-esp32/tree/d91d6824309d12df5fc3db5edf8145ee829135d7/main/boards/spotpear/sp-esp32-s3-1.54-muma,
 MIT License. Only these hardware facts are used.
 
 The LCDWIKI ES3C28P codec, amplifier polarity, panel settings and battery
-divider in firmware/esp32/main/board.cpp follow xiaozhi-esp32's
+divider in the corresponding Board Manager package follow xiaozhi-esp32's
 freenove-esp32s3-display-2.8-lcd board,
 https://github.com/78/xiaozhi-esp32/tree/d91d6824309d12df5fc3db5edf8145ee829135d7/main/boards/freenove-esp32s3-display-2.8-lcd,
 MIT License. Only these hardware facts are used. No vendor source is copied.
@@ -145,7 +163,7 @@ Copyright Espressif (Shanghai) CO LTD, Apache License 2.0. Only hardware
 facts are used; no vendor driver source or initialization table is copied.
 
 The Waveshare ESP32-S3-Touch-LCD-1.83 pin numbers in
-firmware/esp32/main/board.cpp follow Waveshare's esp32_s3_touch_lcd_1_83
+the corresponding Board Manager package follow Waveshare's esp32_s3_touch_lcd_1_83
 board support package,
 https://github.com/waveshareteam/Waveshare-ESP32-components/tree/7945883d5d930caba5af6101af6007905748bc77/bsp/esp32_s3_touch_lcd_1_83,
 Apache License 2.0. The panel size, color inversion, SPI clock, touch reset
@@ -155,15 +173,15 @@ https://github.com/78/xiaozhi-esp32/tree/49b4380b3faa0ceadd28a3e78aaf0f311c46c57
 MIT License. Only these hardware facts are used. No vendor source is copied.
 
 The Waveshare ESP32-S3-Touch-AMOLED-1.75 microphone power supply in
-firmware/esp32/main/board.cpp (ALDO1 on the AXP2101, set to 3.3 V and enabled at
+the corresponding Board Manager package (ALDO1 on the AXP2101, set to 3.3 V and enabled at
 boot) follows Waveshare's board reference PMIC init in xiaozhi-esp32's
 waveshare/esp32-s3-touch-amoled-1.75 board,
 https://github.com/78/xiaozhi-esp32/tree/3e78cd73bd7e08c96b24c8d0710aa659f4157f38/main/boards/waveshare/esp32-s3-touch-amoled-1.75,
 MIT License. Only these hardware facts are used. No vendor source is copied.
 
 The Waveshare ESP32-S3-Touch-AMOLED-1.32 pin numbers, the CO5300 command
-bytes and the 6-pixel column gap in firmware/esp32/main/board.cpp and
-firmware/esp32/main/port_amoled.cpp follow Waveshare's
+bytes and the 6-pixel column gap in the corresponding Board Manager package and
+firmware/esp32/components/boards/waveshare_esp32_s3_touch_amoled_1_32/co5300_panel.c follow Waveshare's
 esp32_s3_touch_amoled_1_32 board support package,
 https://github.com/waveshareteam/Waveshare-ESP32-components/tree/b9a7308173d196925d6853daaa754f414e21eab8/bsp/esp32_s3_touch_amoled_1_32,
 Apache License 2.0. The battery-latch pin (GPIO 18) and the PWR pin (GPIO 17)
@@ -173,7 +191,8 @@ MIT License. Only these hardware facts are used. No vendor source is copied.
 
 The Waveshare ESP32-S3-Touch-AMOLED-1.43C pin numbers, the CO5300 command
 bytes, the 8-pixel column gap, the codec-supply pin and the battery divider
-in firmware/esp32/main/board.cpp and firmware/esp32/main/port_amoled.cpp
+in the corresponding Board Manager package and
+firmware/esp32/components/boards/waveshare_esp32_s3_touch_amoled_1_43c/co5300_panel.c
 follow Waveshare's ESP32-S3-Touch-AMOLED-1.43C repository,
 https://github.com/waveshareteam/ESP32-S3-Touch-AMOLED-1.43C/tree/8cea11ddae6167dd591d1f5465fd7b615080360f,
 Apache License 2.0, Copyright 2026 Waveshare. The facts come from
@@ -182,20 +201,20 @@ examples/arduino/examples/01_ADC_Test. Only these hardware facts are used.
 No vendor source is copied.
 
 The Spotpear ESP32-S3-1.28-BOX pin map, panel settings and power wiring in
-firmware/esp32/main/board.cpp, and the GC9A01 register changes in
-firmware/esp32/main/panel_spotpear128.hpp, follow xiaozhi-esp32's
+the corresponding Board Manager package, and the GC9A01 register changes in
+firmware/esp32/components/boards/spotpear_esp32_s3_1_28_box/setup_device.c, follow xiaozhi-esp32's
 spotpear/sp-esp32-s3-1.28-box board,
 https://github.com/78/xiaozhi-esp32/tree/d91d6824309d12df5fc3db5edf8145ee829135d7/main/boards/spotpear/sp-esp32-s3-1.28-box,
 MIT License. Only these hardware facts are used.
 
 The ESP32-2432S028 (CYD, two-USB revision) pin map and panel settings in
-firmware/esp32/main/board.cpp follow Brian Lough's ESP32-Cheap-Yellow-Display
+the corresponding Board Manager package follow Brian Lough's ESP32-Cheap-Yellow-Display
 reference, https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/tree/0564a140c76de76ef34a8b7115044e7c6c852695,
 files PINS.md and DisplayConfig/CYD2USB/User_Setup.h, Copyright (c) 2023 Brian
 Lough, MIT License. Only these hardware facts are used.
 
 The ESP32-S3-Korvo-2 pin numbers, ILI9341 mirror, BGR color order, touch X
-mirror and TCA9554 levels in firmware/esp32/main/board.cpp follow Espressif's
+mirror and TCA9554 levels in the corresponding Board Manager package follow Espressif's
 ESP32-S3-Korvo-2 BSP,
 https://github.com/espressif/esp-bsp/tree/67f41a169401d1f23e827188dd08fb351cb0febe/bsp/esp32_s3_korvo_2,
 commit 67f41a169401d1f23e827188dd08fb351cb0febe,
@@ -204,7 +223,7 @@ Only hardware facts are used; no vendor source is copied. The files used are
 include/bsp/esp32_s3_korvo_2.h, include/bsp/display.h, src/bsp_display.c,
 src/bsp_feature_en.c, src/bsp_io_expander.c and src/bsp_battery.c.
 
-The original ESP32-S3-BOX pin numbers in firmware/esp32/main/board.cpp follow
+The original ESP32-S3-BOX pin numbers in the corresponding Board Manager package follow
 Espressif's ESP-BOX BSP,
 https://github.com/espressif/esp-bsp/tree/67f41a169401d1f23e827188dd08fb351cb0febe/bsp/esp-box,
 commit 67f41a169401d1f23e827188dd08fb351cb0febe,
@@ -212,28 +231,29 @@ Copyright 2022-2026 Espressif Systems (Shanghai) CO LTD, Apache License 2.0.
 Only hardware facts are used; no vendor source is copied.
 
 The BOX-3 panel initialization register values in
-firmware/esp32/main/panel_box3.hpp follow Espressif's ESP32-S3-BOX-3 BSP,
+firmware/esp32/components/board_overlays/esp32_s3_box_3/setup_device.c follow Espressif's ESP32-S3-BOX-3 BSP,
 https://github.com/espressif/esp-bsp/tree/master/bsp/esp-box-3,
 Copyright 2022-2026 Espressif Systems (Shanghai) CO LTD, Apache License 2.0.
 The adapter changes sleep-out and display-on to zero data bytes and explicit
 delays, and omits the legacy table terminator.
 
 The CoreS3 LCD register probe and software-SPI timing in
-firmware/drivers/cores3_panel.hpp are adapted from M5Stack M5GFX,
+firmware/drivers/cores3_panel.hpp and
+firmware/esp32/components/board_overlays/m5stack_cores3/panel_probe.cpp are adapted from M5Stack M5GFX,
 https://github.com/m5stack/M5GFX/tree/28d47949bdc84f30881623476f555398e2194313,
 src/board_detect/m5/board_registry.inl and src/board_detect/probe_hardware.inl,
 Copyright (c) 2021 M5Stack, MIT License (LICENSES/M5GFX-MIT.txt).
 The adapter retains known touch-firmware hints, uses a bounded CoreS3-only GPIO
 interface and rejects unrecognized LCD signatures instead of assuming C.
 
-The CoreS3 ILI9342E initialization table in firmware/esp32/main/panel_cores3.hpp
+The CoreS3 ILI9342E initialization table in firmware/esp32/components/board_overlays/m5stack_cores3/setup_device.c
 is adapted from Espressif's m5stack_core_s3 BSP,
 https://github.com/espressif/esp-bsp/tree/master/bsp/m5stack_core_s3,
 Copyright 2026 Espressif Systems (Shanghai) CO LTD, Apache License 2.0.
 The adapter expresses the register payloads as C++ byte strings and uses
 zero-length sleep-out and display-on commands with explicit delays.
 
-The ST77916 initialization tables in firmware/esp32/main/panel_ws185.hpp
+The ST77916 initialization tables in firmware/esp32/components/boards/waveshare_esp32_s3_touch_lcd_1_85c_v2/panel_factory.cpp
 follow Waveshare's ESP32-S3-Touch-LCD-1.85C factory demo,
 https://github.com/waveshareteam/ESP32-S3-Touch-LCD-1.85C,
 commit 8ead4a96bf3a278fc4ebd8ef4768657e17fa2880, Apache License 2.0.
@@ -244,20 +264,20 @@ ID scheme. No vendor application, ESP-SR code or legacy I2C driver is copied.
 The managed esp_lcd_st77916 2.0.2 driver keeps its Apache License 2.0; source
 and binary packages include LICENSES/Apache-2.0.txt and matching notices.
 
-The ST77916 initialization table in firmware/esp32/main/panel_vocat.hpp is
+The ST77916 initialization table in the official esp_boards esp_vocat package is
 adapted from Espressif's ESP-VoCat BSP,
 https://github.com/espressif/esp-bsp/tree/f259a6abd5808019b1903a422092a4234ca95a51/bsp/esp_vocat,
 file bsp/esp_vocat/priv_include/disp_init_data.h,
 Copyright 2026 Espressif Systems (Shanghai) CO LTD, Apache License 2.0.
 The adapter expresses the register payloads as C++ byte strings; the values,
 order and delays are unchanged. The ESP-VoCat v1.2 pin map and power switching
-in firmware/esp32/main/board.cpp follow the same BSP and Espressif's ESP-VoCat
+in the corresponding Board Manager package follow the same BSP and Espressif's ESP-VoCat
 v1.2 schematic, https://dl.espressif.com/AE/esp-dev-kits/ESP-VoCat_SCH_V1_2.pdf.
 Only these hardware facts are used. A copy of the license is in
 LICENSES/Apache-2.0.txt.
 
-The SH8601 initialization values in firmware/esp32/main/panel_sh8601.hpp and
-the Knob-Touch-LCD-1.8 pin map in firmware/esp32/main/board.cpp follow
+The SH8601 initialization values in firmware/esp32/components/boards/esp32s3_knob_touch_lcd_1_8/setup_device.c and
+the Knob-Touch-LCD-1.8 pin map in the corresponding Board Manager package follow
 Waveshare's ESP32-S3-Knob-Touch-LCD-1.8 demo,
 https://files.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8/ESP32-S3-Knob-Touch-LCD-1.8-Demo.zip,
 last modified 2025-06-20, downloaded 2026-10-19, SHA-256
@@ -269,8 +289,8 @@ payloads re-expressed as C++ byte strings for Espressif's esp_lcd_sh8601
 driver; the values, order and delays are unchanged.
 
 The CrowPanel 2.1 ST7701 initialization values in
-firmware/esp32/main/crowpanel_st7701_init.hpp, and the RGB timings, PCF8574
-power and reset sequence and pin map in port_rgb.cpp and board.cpp, follow
+firmware/esp32/components/boards/crowpanel_21/st7701_panel.c, and the RGB timings, PCF8574
+power and reset sequence and pin map in the CrowPanel 2.1 Board Manager package, follow
 Elecrow's RotaryScreen_2_1 Arduino example,
 https://github.com/Elecrow-RD/CrowPanel-2.1inch-HMI-ESP32-Rotary-Display-480-480-IPS-Round-Touch-Knob-Screen/tree/faf8ecf27ec1504b51de7dc4e15b2e7d7e87c79c/example/Arduino/RotaryScreen_2_1.
 That repository carries no license. Only these hardware facts are used,
@@ -296,7 +316,7 @@ They are fetched at build time. Binary release packages include the installed
 component and ESP-IDF license files alongside this notice.
 
 The T-Display-S3 ST7789 initialization values and AW9364 backlight control in
-firmware/esp32/main/port_parallel.cpp follow Xinyuan-LilyGO's factory example,
+firmware/esp32/components/boards/tdisplay_s3/setup_device.c follow Xinyuan-LilyGO's factory example,
 https://github.com/Xinyuan-LilyGO/T-Display-S3/blob/ec889e789b3cf093412689a143f7f37b42b56af7/examples/factory/factory.ino,
 Copyright (c) 2022 Xinyuan-LilyGO, MIT License.
 The adapter uses ESP-IDF GPIO and panel APIs, bounds brightness to 16 levels,
@@ -332,7 +352,7 @@ M5GFX at commit 65c816a38386062d2c3dc47d41237a9083acbc75 (both MIT,
 Copyright (c) M5Stack). Hardware facts only; no M5Stack code is included.
 
 The M5Stack StopWatch facts in firmware/drivers/stopwatch.cpp and
-firmware/esp32/main/board.cpp come from M5Stack: the pin map and the M5PM1 and
+the corresponding Board Manager package come from M5Stack: the pin map and the M5PM1 and
 M5IOE1 pin functions from its StopWatch documentation,
 https://docs.m5stack.com/en/products/sku/C152, and schematic
 C152-SCH_Stopwatch_PRJ_Main_VA_20251201 (SHA-256
@@ -409,7 +429,9 @@ register layout are hardware facts referenced from Elecrow V1.1 commit
 THIRD_PARTY_NOTICES.md. The Elecrow repository has no license file; only those
 hardware facts are used and no Elecrow source code is copied.
 
-The optional OV5647 camera build fetches Espressif's `esp_video` 2.5.0 and `esp_ipa` 2.4.0 (Espressif MIT), plus `esp_cam_sensor` 2.6.0 (Apache License 2.0). The Espressif MIT license text is included in `LICENSES/Espressif-MIT.txt`.
+The optional OV5647 camera build uses Espressif's esp_video 2.3.0 and esp_ipa
+2.2.0~1 (Espressif MIT), plus esp_cam_sensor 2.3.0 (Apache License 2.0).
+The Espressif MIT license text is included in LICENSES/Espressif-MIT.txt.
 
 The Waveshare ESP32-P4-WIFI6-Touch-LCD-7B camera connector and SCCB wiring facts follow the vendor's Arduino camera preview example at commit `9fcd49a8c927a00f5583c22d568b3448addbe51c`: https://github.com/waveshareteam/ESP32-P4-WIFI6-Touch-LCD-7B/tree/9fcd49a8c927a00f5583c22d568b3448addbe51c/examples/arduino/examples/06_Camera_Preview. The vendor repository is Apache License 2.0. Only hardware facts are used; no vendor source code is copied.
 
@@ -422,7 +444,7 @@ bf64d3178ab43928fa02365fbe3937cec99716ad, M5Unified commit
 independent implementations; no M5Stack or Adafruit source is copied.
 
 The FoloToy AI Passport pin map, resistor-ladder thresholds, ES8311 parameters
-and CW2017 register use in firmware/esp32/main/board.cpp,
+and CW2017 register use in the corresponding Board Manager package,
 firmware/esp32/main/port_buttons.cpp, firmware/esp32/main/port_codec.cpp and
 firmware/esp32/main/port_power_cw2017.cpp follow FoloToy's AI Passport board
 support package at commit c1edee11d69904eb9ff5040f368ad4980f40eeb5,
@@ -433,7 +455,7 @@ independent implementations and no vendor source is copied.
 
 The Seeed Studio SenseCAP Watcher W1-A pin numbers, PCA9535 address and rail
 bits, ES7243/ES7243E addresses, microphone I2S slot, battery divider and the
-`nvsfactory` partition in firmware/esp32/main/board.cpp and
+`nvsfactory` partition in the corresponding Board Manager package and
 firmware/esp32/partitions-sensecap-watcher.csv follow Seeed's SenseCAP Watcher
 board support package and factory firmware,
 https://github.com/Seeed-Studio/SenseCAP-Watcher-Firmware/tree/8e37f7ccd3d836bb99f483e0f6e74e8252406644,
@@ -441,3 +463,14 @@ Apache License 2.0, cross-checked against xiaozhi-esp32's sensecap-watcher
 board,
 https://github.com/78/xiaozhi-esp32/tree/aaf1eb7798cabee87a0c6a0649aabf4d17e9e383/main/boards/sensecap-watcher,
 MIT License. Only these hardware facts are used. No vendor source is copied.
+
+The BMGR board packages and Hermes amend factories reuse hardware data and
+driver logic attributed above. This includes the CO5300 tables in the board
+and amend sources, the 1.85C v2 ST77916 tables,
+the Knob-Touch-LCD-1.8 SH8601 commands, the CrowPanel 2.1 ST7701 register
+data, and the Waveshare P4 3.4C JD9365 commands. The BMGR BOX-3 and CoreS3
+factories retain the Espressif copyright and Apache 2.0 notices for their
+ILI9342C and ILI9342E tables. The BMGR T-Display-S3 setup_device.c and
+board_power.c retain the Xinyuan-LilyGO MIT attribution for the ST7789 and
+AW9364 logic. CoreS3 SPI SD pin and gate data follow Espressif's CoreS3 BSP
+at 67f41a169401d1f23e827188dd08fb351cb0febe.

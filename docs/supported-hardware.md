@@ -4,6 +4,10 @@ Compare the available hardware profiles below. To try Hermes Gadget without a bo
 
 Hardware ports remain experimental until the [verification table](hardware-validation.md) links a complete physical report for the exact model and revision. CI builds and simulator tests check software behavior; they do not verify physical hardware.
 
+## ESP Board Manager
+
+All 37 ESP32 release profiles use ESP-IDF 6.1 and ESP Board Manager 0.7.6. Each profile selects a board from a managed pack or the project board directory. [Build a profile](porting.md#build-a-profile)
+
 ## ESP32-S3 boards
 
 | Board | Controls | Audio |
@@ -58,13 +62,13 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 |---|---|---|
 | [Elecrow CrowPanel Advanced 10.1-inch ESP32-P4](hardware.md#elecrow-crowpanel-advanced-101-inch-esp32-p4) | Hold the touch screen to talk; BOOT is configured as TALK | Onboard PDM microphone and I²S speaker output; STC8 battery/charger reporting |
 | [Waveshare ESP32-P4-WIFI6-Touch-LCD-7B](hardware.md#waveshare-esp32-p4-wifi6-touch-lcd-7b) | BOOT is configured as TALK; GT911 touch is configured but not yet validated | ES7210 microphone ADC and ES8311 speaker codec; optional OV5647 still capture is experimentally verified |
-| [Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C](hardware.md#waveshare-esp32-p4-wifi6-touch-lcd-34c) | Hold the touch screen to talk; BOOT is TALK. Touch and audio aren't verified on the board yet | ES7210 microphones and ES8311 speaker; USB power, no battery. Source build only; the C6 needs its own firmware first |
+| [Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C](hardware.md#waveshare-esp32-p4-wifi6-touch-lcd-34c) | Hold the touch screen to talk; BOOT is TALK. Touch and audio aren't verified on the board yet | ES7210 microphones and ES8311 speaker; USB power, no battery. The C6 companion requires its matching network firmware |
 
 ## ESP32-S31 boards
 
 | Board | Controls | Audio |
 |---|---|---|
-| [Espressif ESP-Mosaico V1.2](hardware.md#esp-mosaico) | Hold the screen or the Function key to talk; swipe down to cancel | One ES8311 for the onboard microphone and speaker. Source build only (ESP-IDF 6.1.1); the USB-C port carries no console, so the console is on the back UART pads. Battery not read. Experimental: one owner reports that it works, without a full report yet |
+| [Espressif ESP-Mosaico V1.2](hardware.md#esp-mosaico) | Hold the screen or the Function key to talk; swipe down to cancel. The console uses USB-C | One ES8311 for the onboard microphone and speaker. Battery not read. Experimental: one owner reports that it works, without a full report yet |
 
 Check the exact model and connections in [Hardware and wiring](hardware.md), then follow [Set up a board](setup-board.md). The browser installer lists profiles included in the latest published release. Newly merged profiles may need a [source build](development.md) until the next release.
 

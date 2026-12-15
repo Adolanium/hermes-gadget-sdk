@@ -81,7 +81,7 @@ Then build and flash as in [hardware.md](hardware.md), or install your build ove
 the Hermes computer:
 
 ```
-hermes gadget update "Kitchen" firmware/esp32/.pio/build/<board>/firmware.bin
+hermes gadget update "Kitchen" firmware/esp32/build/hermes_gadget.bin
 ```
 
 Either way the device keeps its settings, so it stays paired and keeps its Wi-Fi, its volume
