@@ -30,9 +30,14 @@ class StopWatchControl final : public Power {
     Read read;
     Write write;
   };
-  StopWatchControl(Chip pm1, Read ioe_read, Write16 ioe_write, Delay delay)
+  struct RuntimeConfig {
+    uint8_t amp_enable_bit;
+    uint8_t charge_status_bit;
+    bool charge_active_low;
+  };
+  StopWatchControl(Chip pm1, Read ioe_read, Write16 ioe_write, Delay delay, RuntimeConfig cfg = {9, 2, true})
       : pm1_(std::move(pm1)), ioe_read_(std::move(ioe_read)), ioe_write_(std::move(ioe_write)),
-        delay_(std::move(delay)) {}
+        delay_(std::move(delay)), cfg_(cfg) {}
 
   // The supplies come on, the touch controller and the panel get their reset
   // pulse, and the amplifier stays off. Returns once the panel may be started.
@@ -57,6 +62,7 @@ class StopWatchControl final : public Power {
   Read ioe_read_;
   Write16 ioe_write_;
   Delay delay_;
+  RuntimeConfig cfg_;
   std::optional<BatteryPercent> percent_;
   bool amplifier_ = false;
   bool key_down_ = false;

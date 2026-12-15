@@ -7,12 +7,13 @@
 #include <string>
 
 #include "esp_console.h"
+#include "esp_err.h"
 #include "esp_log.h"
+#include "freertos/task.h"
 #include "hg/console_args.hpp"
 #include "sdkconfig.h"
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 #include "driver/usb_serial_jtag.h"
-#include "freertos/task.h"
 #include "hal/usb_serial_jtag_ll.h"
 #endif
 
@@ -62,17 +63,23 @@ void begin() {
   static const char* const kCommands[] = {"help",      "status", "diag",   "get",         "set",       "say",       "camera",
                                           "talk",      "release", "cancel", "new-session", "reconnect", "forget-key",
                                           "factory-reset", "settings", "wifi-setup", "wifi", "phone", "perf", "log", "face", "choose"};
+#if CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_INIT && !CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG && !CONFIG_ESP_CONSOLE_USB_CDC
+  esp_console_config_t console_cfg = ESP_CONSOLE_CONFIG_DEFAULT();
+  console_cfg.max_cmdline_length = 256;
+  ESP_ERROR_CHECK(esp_console_init(&console_cfg));
+#else
+  esp_console_repl_t* repl = nullptr;
+  esp_console_repl_config_t repl_cfg = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
+  repl_cfg.prompt = "gadget>";
+  repl_cfg.max_cmdline_length = 256;
+#endif
   for (const char* name : kCommands) {
     esp_console_cmd_t cmd = {};
     cmd.command = name;
     cmd.help = "Hermes Gadget command (see: help)";
     cmd.func = &run;
-    esp_console_cmd_register(&cmd);
+    ESP_ERROR_CHECK(esp_console_cmd_register(&cmd));
   }
-  esp_console_repl_t* repl = nullptr;
-  esp_console_repl_config_t repl_cfg = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
-  repl_cfg.prompt = "gadget>";
-  repl_cfg.max_cmdline_length = 256;
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
   // The USB Serial/JTAG block keeps its interrupt enables and status through a software reset,
   // and the driver installed below adds its two (bytes received, send buffer empty) without
@@ -94,6 +101,60 @@ void begin() {
 #elif CONFIG_ESP_CONSOLE_USB_CDC
   esp_console_dev_usb_cdc_config_t dev = ESP_CONSOLE_DEV_CDC_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_console_new_repl_usb_cdc(&dev, &repl_cfg, &repl));
+#elif CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_INIT
+  // The board package redirects stdio before app_main. CDC reads return immediately
+  // when idle, so wait for input without asking linenoise to print another prompt.
+  const BaseType_t started = xTaskCreate(
+      [](void*) {
+        static char line[256];
+        size_t length = 0;
+        bool skip_lf = false;
+        std::setvbuf(stdin, nullptr, _IONBF, 0);
+        std::fputs("gadget> ", stdout);
+        std::fflush(stdout);
+        for (;;) {
+          unsigned char ch;
+          if (std::fread(&ch, 1, 1, stdin) == 0) {
+            std::clearerr(stdin);
+            vTaskDelay(pdMS_TO_TICKS(10));
+            continue;
+          }
+          if (ch == '\n' && skip_lf) {
+            skip_lf = false;
+            continue;
+          }
+          skip_lf = ch == '\r';
+          if (ch == '\r' || ch == '\n') {
+            std::putchar('\n');
+            if (length > 0) {
+              line[length] = '\0';
+              int cmd_ret = 0;
+              const esp_err_t err = esp_console_run(line, &cmd_ret);
+              if (err == ESP_ERR_NOT_FOUND) {
+                std::printf("Unrecognized command\n");
+              } else if (err != ESP_OK && err != ESP_ERR_INVALID_ARG) {
+                std::printf("Internal error: %s\n", esp_err_to_name(err));
+              }
+              length = 0;
+            }
+            std::fputs("gadget> ", stdout);
+            std::fflush(stdout);
+          } else if (ch == '\b' || ch == 0x7f) {
+            if (length > 0) {
+              --length;
+              std::fputs("\b \b", stdout);
+              std::fflush(stdout);
+            }
+          } else if (ch >= 0x20 && ch <= 0x7e && length < sizeof(line) - 1) {
+            line[length++] = static_cast<char>(ch);
+            std::putchar(ch);
+            std::fflush(stdout);
+          }
+        }
+      },
+      "hg-console", 4096, nullptr, 1, nullptr);
+  ESP_ERROR_CHECK(started == pdPASS ? ESP_OK : ESP_ERR_NO_MEM);
+  ESP_LOGI(TAG, "console ready (type: help)");
 #else
   esp_console_dev_uart_config_t dev = ESP_CONSOLE_DEV_UART_CONFIG_DEFAULT();
   ESP_ERROR_CHECK(esp_console_new_repl_uart(&dev, &repl_cfg, &repl));
@@ -121,7 +182,7 @@ void begin() {
     ESP_ERROR_CHECK(esp_console_start_repl(repl));
     ESP_LOGI(TAG, "console ready (type: help)");
   }
-#else
+#elif CONFIG_ESP_CONSOLE_USB_CDC || !CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_INIT
   ESP_ERROR_CHECK(esp_console_start_repl(repl));
   ESP_LOGI(TAG, "console ready (type: help)");
 #endif

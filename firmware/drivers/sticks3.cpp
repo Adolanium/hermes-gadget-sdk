@@ -18,8 +18,6 @@ constexpr uint8_t kBatteryMv = 0x22;     // 16-bit little-endian millivolts
 
 constexpr uint8_t kShutdown = 0xA1;
 constexpr uint8_t kFromUsb = 1 << 0;
-constexpr uint8_t kChargeStatus = 1 << 0, kLcdRail = 1 << 2, kAmplifier = 1 << 3;  // PM1 GPIO0, 2, 3
-constexpr uint8_t kFunctionFields = 0x03 | 0x30 | 0xC0;                             // GPIO0, 2, 3
 // A reading outside a single Li-ion cell's range means the gauge has nothing to measure.
 constexpr uint16_t kMinCellMv = 2600, kMaxCellMv = 4450;
 }  // namespace
@@ -36,17 +34,22 @@ bool StickS3Control::begin() {
   // Set the levels before switching the pins to outputs: LCD rail on,
   // amplifier off. GPIO0 becomes an input for the charge status. The PM1's
   // other pins keep their configuration.
-  constexpr uint8_t outputs = kLcdRail | kAmplifier;
-  if (!change(kGpioFunction, kFunctionFields, 0) || !change(kGpioDrive, outputs, 0) ||
-      !change(kGpioOut, outputs, kLcdRail) || !change(kGpioMode, outputs | kChargeStatus, outputs)) return false;
+  const uint8_t lcd = 1u << pins_.lcd_enable_bit;
+  const uint8_t outputs = lcd | (1u << pins_.amp_enable_bit);
+  const uint8_t charge = 1u << pins_.charge_status_bit;
+  const uint8_t functions = (3u << (2 * pins_.lcd_enable_bit)) | (3u << (2 * pins_.amp_enable_bit)) |
+                            (3u << (2 * pins_.charge_status_bit));
+  if (!change(kGpioFunction, functions, 0) || !change(kGpioDrive, outputs, 0) ||
+      !change(kGpioOut, outputs, lcd) || !change(kGpioMode, outputs | charge, outputs)) return false;
   amplifier_ = false;
-  delay_(100);  // the panel needs its rail settled before reset
+  delay_(pins_.lcd_settle_ms);  // the panel needs its rail settled before reset
   return true;
 }
 
 bool StickS3Control::set_amplifier(bool on) {
   if (on == amplifier_) return true;
-  if (!change(kGpioOut, kAmplifier, on ? kAmplifier : 0)) return false;
+  const uint8_t mask = 1u << pins_.amp_enable_bit;
+  if (!change(kGpioOut, mask, on ? mask : 0)) return false;
   amplifier_ = on;
   return true;
 }
@@ -70,7 +73,8 @@ std::optional<PowerStatus> StickS3Control::read() {
     out.battery_mv = mv;
     out.battery_percent = estimate_liion_curve_percent(mv);
     // The charger pulls its status low only while current flows.
-    out.charging = usb && !(pins & kChargeStatus);
+    const bool charge_high = (pins & (1u << pins_.charge_status_bit)) != 0;
+    out.charging = usb && charge_high != pins_.charge_active_low;
   }
   return out;
 }
