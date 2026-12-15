@@ -45,6 +45,9 @@ bool PhoneLink::open_pairing() { return false; }
 void PhoneLink::close_pairing() {}
 void PhoneLink::forget() {}
 void PhoneLink::set_name(const std::string&) {}
+bool PhoneLink::ready() const { return false; }
+void PhoneLink::set_relay_wanted(bool) {}
+bool phone_trusted(uint16_t) { return false; }
 
 #else
 
@@ -59,10 +62,14 @@ constexpr uint16_t kNone = BLE_HS_CONN_HANDLE_NONE;
 // and ...0003 (reply), little-endian as NimBLE stores them.
 constexpr uint8_t kUuidBase[16] = {0x92, 0x61, 0x57, 0x85, 0x71, 0xe8, 0xf6, 0xb8,
                                    0x0f, 0x40, 0x2a, 0x7a, 0x00, 0x00, 0x53, 0xdc};
-ble_uuid128_t g_service_uuid, g_command_uuid, g_reply_uuid;
-ble_gatt_chr_def g_chrs[3];
+ble_uuid128_t g_service_uuid, g_command_uuid, g_reply_uuid, g_relay_uuid;
+ble_gatt_chr_def g_chrs[4];
 ble_gatt_svc_def g_svcs[2];
 uint16_t g_reply_handle = 0;
+uint16_t g_relay_handle;
+std::atomic<bool> g_relay_wanted{false};
+std::atomic<bool> g_trusted{false};  // the connected phone passed ENC_CHANGE as bonded and authenticated
+ble_npl_event g_relay_ev;
 
 struct Line {
   uint16_t conn;
@@ -71,7 +78,7 @@ struct Line {
 };
 QueueHandle_t g_lines = nullptr;
 
-bool g_started = false;  // app task: begin() succeeded
+std::atomic<bool> g_started{false};  // begin() succeeded; read from the app and host tasks
 std::atomic<bool> g_synced{false}, g_pairing{false};
 std::atomic<uint16_t> g_conn{kNone};
 uint16_t g_pairing_conn = kNone;  // host task only: the connection shown a passkey
@@ -150,6 +157,17 @@ void advertise() {
 
 void on_update(ble_npl_event*) { advertise(); }
 
+void on_relay(ble_npl_event*) {
+  if (g_relay_handle) ble_gatts_chr_updated(g_relay_handle);  // notifies a subscribed phone
+}
+
+int on_relay_access(uint16_t, uint16_t, ble_gatt_access_ctxt* ctxt, void*) {
+  if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_UNLIKELY;
+  const uint8_t value[3] = {static_cast<uint8_t>(kRelayPsm & 0xff), static_cast<uint8_t>(kRelayPsm >> 8),
+                            static_cast<uint8_t>(g_relay_wanted.load() ? 1 : 0)};
+  return os_mbuf_append(ctxt->om, value, sizeof value) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
 void on_drop(ble_npl_event*) {
   const uint16_t conn = g_conn.load();
   if (conn != kNone) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
@@ -173,12 +191,19 @@ int on_gap(ble_gap_event* event, void*) {
         return 0;
       }
       g_conn = event->connect.conn_handle;
+#if CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT
+      // The relay's throughput: the 2M PHY and long data packets (relay spike).
+      ble_gap_set_prefered_le_phy(event->connect.conn_handle, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK,
+                                  BLE_GAP_LE_PHY_CODED_ANY);
+      ble_gap_set_data_len(event->connect.conn_handle, 251, 2120);
+#endif
       ESP_LOGI(TAG, "phone connected");
       post(PhoneSample::Kind::Status);
       return 0;
 
     case BLE_GAP_EVENT_DISCONNECT:
       g_conn = kNone;
+      g_trusted = false;
       if (g_pairing_conn == event->disconnect.conn.conn_handle) {
         g_pairing_conn = kNone;
         post(PhoneSample::Kind::Failed);
@@ -218,6 +243,10 @@ int on_gap(ble_gap_event* event, void*) {
       // still asked for the code) isn't kept either.
       const bool closed_too_soon = pairing_conn && !g_pairing;
       if (event->enc_change.status == 0 && d.sec_state.authenticated && d.sec_state.bonded && !closed_too_soon) {
+        g_trusted = true;
+        // A bonded phone caches this table; a phone bonded before the relay
+        // characteristic existed never sees it without Service Changed (relay spike).
+        ble_svc_gatt_changed(0x0001, 0xffff);
         if (pairing_conn) {
           ESP_LOGI(TAG, "phone paired");
           post(PhoneSample::Kind::Paired);
@@ -309,6 +338,7 @@ void on_sync() {
   g_synced = true;
   post(PhoneSample::Kind::Status);
   advertise();
+  ble_relay_on_sync();
 }
 
 void on_reset(int reason) {
@@ -322,6 +352,8 @@ void host_task(void*) {
 }
 
 }  // namespace
+
+bool phone_trusted(uint16_t conn) { return trusted(conn); }
 
 bool PhoneLink::begin(const std::string& name) {
   {
@@ -353,6 +385,7 @@ bool PhoneLink::begin(const std::string& name) {
   make_uuid(g_service_uuid, 0x01);
   make_uuid(g_command_uuid, 0x02);
   make_uuid(g_reply_uuid, 0x03);
+  make_uuid(g_relay_uuid, 0x04);
   g_chrs[0] = {};
   g_chrs[0].uuid = &g_command_uuid.u;
   g_chrs[0].access_cb = on_access;
@@ -363,6 +396,11 @@ bool PhoneLink::begin(const std::string& name) {
   g_chrs[1].flags = BLE_GATT_CHR_F_NOTIFY;
   g_chrs[1].val_handle = &g_reply_handle;
   g_chrs[2] = {};
+  g_chrs[2].uuid = &g_relay_uuid.u;
+  g_chrs[2].access_cb = on_relay_access;
+  g_chrs[2].flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC | BLE_GATT_CHR_F_READ_AUTHEN | BLE_GATT_CHR_F_NOTIFY;
+  g_chrs[2].val_handle = &g_relay_handle;
+  g_chrs[3] = {};
   g_svcs[0] = {};
   g_svcs[0].type = BLE_GATT_SVC_TYPE_PRIMARY;
   g_svcs[0].uuid = &g_service_uuid.u;
@@ -379,6 +417,7 @@ bool PhoneLink::begin(const std::string& name) {
   ble_store_config_init();
   ble_npl_event_init(&g_update_ev, on_update, nullptr);
   ble_npl_event_init(&g_forget_ev, on_forget, nullptr);
+  ble_npl_event_init(&g_relay_ev, on_relay, nullptr);
   ble_npl_callout_init(&g_drop, nimble_port_get_dflt_eventq(), on_drop, nullptr);
   nimble_port_freertos_init(host_task);
   g_started = true;
@@ -411,6 +450,16 @@ void PhoneLink::set_name(const std::string& name) {
   }
   if (g_started) schedule(&g_update_ev);
 }
+
+bool PhoneLink::ready() const { return g_conn.load() != kNone && g_trusted.load(); }
+
+void PhoneLink::set_relay_wanted(bool wanted) {
+  if (g_relay_wanted.exchange(wanted) == wanted || !g_started) return;
+  schedule(&g_relay_ev);
+}
+
+// temporary: port_ble_relay.cpp replaces this (next task)
+void ble_relay_on_sync() {}
 
 #endif  // CONFIG_BT_NIMBLE_ENABLED
 

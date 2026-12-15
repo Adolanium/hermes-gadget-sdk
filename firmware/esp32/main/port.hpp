@@ -1014,6 +1014,13 @@ namespace console {
 void begin();
 }
 
+// The phone relay's L2CAP channel (docs/protocol.md#relay-over-bluetooth).
+constexpr uint16_t kRelayPsm = 0x0081;
+// True for a connection that is encrypted with a bonded phone's authenticated keys (NimBLE host task).
+bool phone_trusted(uint16_t conn);
+// Starts the relay's L2CAP server; port_ble.cpp calls it from NimBLE's sync (port_ble_relay.cpp).
+void ble_relay_on_sync();
+
 // A phone companion app over Bluetooth LE, on boards with BoardConfig::bluetooth
 // (port_ble.cpp; docs/protocol.md#phone-app-over-bluetooth). The phone writes a
 // console line and reads the reply as notifications. Only a phone paired with
@@ -1029,6 +1036,10 @@ class PhoneLink {
   void close_pairing();
   void forget();  // removes every paired phone and drops a connected one
   void set_name(const std::string& name);
+  // A bonded phone is connected over an encrypted, authenticated link.
+  bool ready() const;
+  // Sets the relay characteristic's "relay wanted" flag and notifies the phone.
+  void set_relay_wanted(bool wanted);
 };
 
 // The device's own Tailscale node (TailTiny, components/tailtiny), for a Hermes host

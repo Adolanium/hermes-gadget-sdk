@@ -57,3 +57,12 @@ CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y
 # Only allocations up to 4 KB default to internal RAM (16 KB otherwise): Bluetooth
 # leaves too little internal RAM for the rest at the default.
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
+
+# Phone relay (docs/protocol.md#relay-over-bluetooth): one L2CAP channel to the
+# phone app, 2M PHY, and 600-byte buffers for 512-byte SDUs. NimBLE's buffers
+# are in PSRAM (above), so the larger pool costs no internal RAM.
+CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=1
+CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT=y
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU=512
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT=32
+CONFIG_BT_NIMBLE_MSYS_1_BLOCK_SIZE=600
