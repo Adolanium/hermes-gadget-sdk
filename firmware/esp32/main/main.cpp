@@ -134,8 +134,9 @@ void report_network(hg::App& app) {
     app.on_network(true, g_net_detail);
     return;
   }
-  const std::string detail = g_policy.mode() == hg::LinkMode::Phone ? std::string("phone unavailable") : g_wifi_detail;
-  if (g_net_reported == 0 && detail == g_net_detail) return;
+  static const std::string kPhoneUnavailable = "phone unavailable";
+  const std::string& detail = g_policy.mode() == hg::LinkMode::Phone ? kPhoneUnavailable : g_wifi_detail;
+  if (g_net_reported == 0 && detail == g_net_detail) return;  // compared in place: no copy per loop pass
   g_net_reported = 0;
   g_net_detail = detail;
   app.on_network(false, g_net_detail);
