@@ -1,0 +1,94 @@
+// Forwards each Hermes session to Wi-Fi or the phone relay, as the policy says.
+#include <string>
+
+#include "check.hpp"
+#include "hg/link_transport.hpp"
+
+namespace {
+
+struct FakeTransport : hg::Transport {
+  int connects = 0, closes = 0, texts = 0;
+  std::string url;
+  void connect(const std::string& u, const std::string&) override {
+    ++connects;
+    url = u;
+  }
+  bool send_text(std::string_view) override {
+    ++texts;
+    return true;
+  }
+  bool send_binary(const uint8_t*, size_t) override { return true; }
+  void close() override { ++closes; }
+};
+
+struct Rig {
+  FakeTransport wifi, phone;
+  hg::LinkPolicy policy;
+  hg::LinkInputs inputs;
+  uint32_t now = 0;
+  hg::LinkTransport link{wifi, phone, policy, [this] { return inputs; }, [this] { return now; }};
+  Rig() {
+    inputs.wifi_up = true;
+    inputs.phone_ready = true;
+  }
+};
+
+}  // namespace
+
+TEST("link transport: connects over Wi-Fi first and forwards sends there") {
+  Rig r;
+  r.link.connect("ws://h:1/g", "hermes-gadget.v1");
+  CHECK(r.link.active() == hg::Link::Wifi);
+  CHECK(r.link.live());
+  CHECK_EQ(r.wifi.connects, 1);
+  CHECK(r.link.send_text("x"));
+  CHECK_EQ(r.wifi.texts, 1);
+  CHECK_EQ(r.phone.texts, 0);
+}
+
+TEST("link transport: a failed Wi-Fi session sends the next connect to the phone after 10 s") {
+  Rig r;
+  r.link.connect("ws://h:1/g", "p");
+  r.link.close();  // the app gave up: connect timeout
+  CHECK(!r.link.live());
+  r.now = 10000;
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(r.link.active() == hg::Link::Phone);
+  CHECK_EQ(r.phone.connects, 1);
+  CHECK_EQ(r.phone.url, std::string("ws://h:1/g"));
+}
+
+TEST("link transport: an opened session isn't counted as a failure until it ends") {
+  Rig r;
+  r.link.connect("ws://h:1/g", "p");
+  r.link.on_open();
+  r.now = 60000;
+  r.link.connect("ws://h:1/g", "p");  // a reconnect after a clean session stays on Wi-Fi
+  CHECK(r.link.active() == hg::Link::Wifi);
+  r.link.on_closed();
+  r.now = 70000;
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(r.link.active() == hg::Link::Phone);
+}
+
+TEST("link transport: switch_if_wanted closes the live link without counting it as a failure") {
+  Rig r;
+  r.link.connect("ws://h:1/g", "p");
+  r.link.on_open();
+  CHECK(!r.link.switch_if_wanted());
+  r.policy.set_mode(hg::LinkMode::Phone);
+  CHECK(r.link.switch_if_wanted());
+  CHECK_EQ(r.wifi.closes, 1);
+  CHECK(!r.link.live());
+  r.policy.set_mode(hg::LinkMode::Auto);
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(r.link.active() == hg::Link::Wifi);  // the switch didn't mark Wi-Fi bad
+}
+
+TEST("link transport: no switch while busy") {
+  Rig r;
+  r.link.connect("ws://h:1/g", "p");
+  r.policy.set_mode(hg::LinkMode::Phone);
+  r.inputs.busy = true;
+  CHECK(!r.link.switch_if_wanted());
+}
