@@ -249,6 +249,7 @@ class App {
   static constexpr uint32_t kProfileReplyMs = 15000;
   int profile_row_hit(int x, int y) const;
   void profile_tap(int x, int y);
+  bool wayfinder_tap(int x, int y);
   // A choice from Hermes on a touchscreen (TouchGestures): whether its list takes the touch, a tap
   // on an answer, and a swipe up, which shows the next page of a list longer than the screen.
   bool choice_touch_live() const;

@@ -31,7 +31,13 @@ void TouchGestures::update(bool touching, int x, int y, uint32_t now_ms) {
   if (!touching) {
     switch (state_) {
       case State::Pending:  // a quick tap
-        if (from_clock_) break;  // Ready came back at touch-down; a tap does nothing else
+        if (from_clock_) {
+        if (!app_.wayfinder_tap(x0_, y0_)) {
+          press(Button::Talk);
+          release(Button::Talk);
+        }
+        break;
+      }
         // A long press that didn't become TALK (touch_talk off) isn't a tap: it opens nothing on lift.
         if (!app_.touch_presses_talk() && static_cast<int32_t>(now_ms - t0_) >= static_cast<int32_t>(kTapMaxMs)) break;
         if (app_.show_reply_text()) break;  // the caption under the talking face gives way to the text

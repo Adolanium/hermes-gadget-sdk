@@ -1158,6 +1158,44 @@ int App::profile_row_hit(int x, int y) const { return ui_ ? ui_->profile_row_hit
 
 void App::profile_tap(int x, int y) { profile_choose(profile_row_hit(x, y)); }
 
+bool App::wayfinder_tap(int x, int y) {
+  if (!clock_showing_ || !ui_) return false;
+  const int W = ui_->area().width;
+  const int H = ui_->area().height;
+  // Bottom corners of the 410x502 AMOLED (or scaled panel)
+  if (y < H - 95) return false;
+  if (x < W / 2 - 20) {
+    // Bottom-left: cycle volume 0 -> 25 -> 50 -> 75 -> 100
+    int next_vol = ((volume_ / 25) + 1) * 25;
+    if (next_vol > 100) next_vol = 0;
+    volume_ = static_cast<uint8_t>(next_vol);
+    if (hal_.speaker) hal_.speaker->set_volume(volume_);
+    if (hal_.storage) hal_.storage->set("volume", std::to_string(volume_));
+    activity_at_ = now();
+    clock_rest_at_ = now();
+    ui_->invalidate();
+    update_model();
+    return true;
+  }
+  if (x > W / 2 + 20) {
+    // Bottom-right: cycle brightness 10 -> 30 -> 55 -> 80 -> 100
+    uint8_t next_bri = 10;
+    if (brightness_ < 30) next_bri = 30;
+    else if (brightness_ < 55) next_bri = 55;
+    else if (brightness_ < 80) next_bri = 80;
+    else if (brightness_ < 100) next_bri = 100;
+    brightness_ = next_bri;
+    apply_backlight();
+    if (hal_.storage) hal_.storage->set("brightness", std::to_string(brightness_));
+    activity_at_ = now();
+    clock_rest_at_ = now();
+    ui_->invalidate();
+    update_model();
+    return true;
+  }
+  return false;
+}
+
 void App::profile_choose(int cell) {
   if (cell >= 0 && cell == model_.settings_row) {
     open_settings();  // the gear: the grid closes under Settings
