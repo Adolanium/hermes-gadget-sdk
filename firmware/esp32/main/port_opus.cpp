@@ -4,6 +4,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "opus.h"
 
 namespace hgp {
@@ -45,6 +46,47 @@ int OpusSpeakerDecoder::decode(const uint8_t* packet, size_t len, int16_t* pcm, 
     return -1;
   }
   return n;
+}
+
+namespace {
+// Low complexity keeps a 40 ms frame to a few milliseconds on the app task;
+// speech at 24 kbps still decodes clearly.
+constexpr int kMicComplexity = 2;
+}  // namespace
+
+OpusMicEncoder::~OpusMicEncoder() { heap_caps_free(encoder_); }
+
+bool OpusMicEncoder::begin(uint32_t sample_rate) {
+  if (sample_rate != 8000 && sample_rate != 12000 && sample_rate != 16000 && sample_rate != 24000 && sample_rate != 48000)
+    return false;
+  if (encoder_ && rate_ == sample_rate) return opus_encoder_ctl(encoder_, OPUS_RESET_STATE) == OPUS_OK;
+  heap_caps_free(encoder_);
+  encoder_ = nullptr;
+  rate_ = 0;
+  // The state lives in PSRAM where a board has it, like the decoder's.
+  const int size = opus_encoder_get_size(1);
+  encoder_ = static_cast<OpusEncoder*>(heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+  if (!encoder_) encoder_ = static_cast<OpusEncoder*>(heap_caps_malloc(size, MALLOC_CAP_8BIT));
+  if (!encoder_ || opus_encoder_init(encoder_, static_cast<opus_int32>(sample_rate), 1, OPUS_APPLICATION_VOIP) != OPUS_OK) {
+    ESP_LOGE(TAG, "Opus mic encoder didn't start");
+    heap_caps_free(encoder_);
+    encoder_ = nullptr;
+    return false;
+  }
+  opus_encoder_ctl(encoder_, OPUS_SET_BITRATE(24000));
+  opus_encoder_ctl(encoder_, OPUS_SET_VBR(1));
+  opus_encoder_ctl(encoder_, OPUS_SET_COMPLEXITY(kMicComplexity));
+  rate_ = sample_rate;
+  return true;
+}
+
+int OpusMicEncoder::encode(const int16_t* pcm, size_t samples, uint8_t* out, size_t max_out) {
+  if (!encoder_) return -1;
+  const int64_t start = esp_timer_get_time();
+  const opus_int32 n = opus_encode(encoder_, pcm, static_cast<int>(samples), out, static_cast<opus_int32>(max_out));
+  const auto us = static_cast<uint32_t>(esp_timer_get_time() - start);
+  if (us > max_us_) max_us_ = us;
+  return n < 0 ? -1 : static_cast<int>(n);
 }
 
 }  // namespace hgp

@@ -69,6 +69,7 @@
 #include "hg/wifi_networks.hpp"
 
 struct OpusDecoder;  // libopus (opus.h); only port_opus.cpp includes it
+struct OpusEncoder;
 
 namespace hgp {
 
@@ -834,6 +835,23 @@ class OpusSpeakerDecoder final : public hg::AudioDecoder {
  private:
   ::OpusDecoder* decoder_ = nullptr;
   uint32_t rate_ = 0;
+};
+
+// Opus mic audio for the phone relay (port_opus.cpp): mono, VoIP, 24 kbps VBR.
+// It encodes on the app task (inside Transport::send_binary), whose stack
+// CONFIG_ESP_MAIN_TASK_STACK_SIZE sizes for libopus's alloca scratch.
+class OpusMicEncoder final : public hg::AudioEncoder {
+ public:
+  ~OpusMicEncoder() override;
+  const char* format() const override { return "opus"; }
+  bool begin(uint32_t sample_rate) override;
+  int encode(const int16_t* pcm, size_t samples, uint8_t* out, size_t max_out) override;
+  uint32_t max_encode_us() const { return max_us_; }
+
+ private:
+  ::OpusEncoder* encoder_ = nullptr;
+  uint32_t rate_ = 0;
+  uint32_t max_us_ = 0;
 };
 
 class LatchPower final : public hg::Power {
