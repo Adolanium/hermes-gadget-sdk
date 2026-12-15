@@ -1125,7 +1125,9 @@ class BleRelayTransport final : public hg::Transport {
 
 // While the phone carries the session and Wi-Fi is up: whether Hermes's host
 // accepts a TCP connection over Wi-Fi again (port_link_probe.cpp). Polled from
-// the app loop without blocking, except one host-name lookup each time it arms.
+// the app loop without blocking, except for a host-name lookup: the first time,
+// after a failed connection, and when the server changes. The address and the
+// lookup's backoff outlive disarming, so re-arming after each turn costs nothing.
 class WifiProbe {
  public:
   static constexpr uint32_t kEveryMs = 5000;
@@ -1137,9 +1139,10 @@ class WifiProbe {
  private:
   void finish(bool reached, uint32_t now_ms, hg::LinkPolicy& policy);
   void reset();
-  bool armed_ = false, resolved_ = false;
+  bool armed_ = false, resolved_ = false, lookup_failed_ = false;
   int sock_ = -1;
-  uint32_t next_at_ = 0, started_ = 0, lookup_at_ = 0;
+  uint32_t next_at_ = 0, started_ = 0, lookup_failed_at_ = 0;
+  std::string url_;        // the server addr_ was looked up for
   uint8_t addr_[16] = {};  // a sockaddr_in, kept opaque here
 };
 
