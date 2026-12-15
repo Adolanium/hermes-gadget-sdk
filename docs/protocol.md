@@ -527,7 +527,7 @@ For both kinds, the plugin refuses an image that names another board than the de
 
 ## Phone app over Bluetooth
 
-Boards whose firmware enables Bluetooth (none yet; see [hardware validation](hardware-validation.md#bluetooth)) also accept a phone app over Bluetooth LE. It is a local channel to the device's console, not part of the Hermes protocol: the phone sends the same commands as the [USB console](hardware.md#serial-console) and gets the same `@` replies, so an app can set up Wi-Fi (`set wifi_ssid`, `set wifi_pass`), change settings and read `status`.
+Boards whose firmware enables Bluetooth (none yet; see [hardware validation](hardware-validation.md#bluetooth)) also accept a phone app over Bluetooth LE, and, on boards that turn it on, a [relay](#relay-over-bluetooth) that carries the Hermes session. The console channel is local to the device, not part of the Hermes protocol: the phone sends the same commands as the [USB console](hardware.md#serial-console) and gets the same `@` replies, so an app can set up Wi-Fi (`set wifi_ssid`, `set wifi_pass`), change settings and read `status`.
 
 | | UUID | Properties |
 |---|---|---|
@@ -540,6 +540,43 @@ Boards whose firmware enables Bluetooth (none yet; see [hardware validation](har
 - **Commands:** subscribe to Reply, then write one console line (UTF-8, up to 256 bytes) to Command. Wait for its reply before writing the next; a third pending line is refused with "insufficient resources".
 - **Replies:** the reply text arrives in notifications sized to the link's MTU, ending with a single `0x00` byte. `@error device busy` means the device didn't answer within 3 s.
 - **State:** `status` includes `"phone": {"paired": 1, "connected": true, "pairing": false}` on these boards; `phone` alone returns the same object as `@phone {...}`.
+
+### Relay over Bluetooth
+
+When Wi-Fi can't reach Hermes, the phone app opens the WebSocket for the device and passes its frames over a Bluetooth channel. Hermes sees an ordinary device connection: the protocol and the plugin are unchanged.
+
+**Relay characteristic.** `dc530004-7a2a-400f-b8f6-e87185576192` in the same service. Properties: read and notify, both needing an encrypted, authenticated link. The value is 3 bytes: the channel's PSM as a little-endian `u16`, then a `u8` "relay wanted" flag (1 or 0). The device notifies when the flag changes: it sets it when it wants a session and the channel isn't open, and clears it once the channel opens or the device gives up. A phone that sees 1 opens the channel.
+
+**Channel.** An L2CAP connection-oriented channel on PSM `0x0081` with an SDU of 512. The device accepts it only from a bonded, authenticated phone, and one channel at a time. The channel is a byte stream of relay frames that doesn't depend on SDU boundaries: `[u8 type][u24 length, big-endian][payload]`, with a payload of at most 65536 bytes. An unknown type or a longer payload breaks the stream.
+
+| Type | Name | Direction | Payload |
+|---|---|---|---|
+| `0x01` | `open` | device → phone | JSON `{"url": ..., "subprotocol": ...}`: the device's `server` setting and the Hermes subprotocol |
+| `0x02` | `opened` | phone → device | empty: the WebSocket is open |
+| `0x03` | `closed` | both | JSON `{"reason": ..., "detail": ...}` |
+| `0x04` | `text` | both | one WebSocket text message |
+| `0x05` | `binary` | both | one WebSocket binary message |
+| `0x06` | `mic-opus` | device → phone | the 4-byte binary header, then one Opus packet |
+| `0x07` | `ping` | both | 4 bytes, a little-endian counter |
+| `0x08` | `pong` | both | the ping's 4 bytes, echoed |
+
+**Session.** The device sends `open`. The phone checks that `url` equals the device's `server` setting, opens the WebSocket with that subprotocol and answers `opened`. Until `opened`, the device passes no `text` or `binary` frames to its client. Then frames pass through in both directions. Either side sends `closed` to end the session, and a dropped channel ends it with the reason `peer`. The device's own reasons are `peer` (also for a close the device asks for), `decode` (a bad frame, or `open` or `mic-opus` from the phone) and `timeout`. A reason the phone sends is passed on as it is.
+
+**mic-opus.** The device keeps the binary header and replaces the microphone samples with one Opus packet: mono, VoIP, 24 kbps. A 40 ms frame (640 samples at 16 kHz) is packed this way; 10, 20 and 60 ms frames would be too, and any other size, an odd byte count or a failed encode goes out as plain `binary`. The phone decodes the packet to PCM16 little-endian and sends the header plus the samples to Hermes as one WebSocket binary message.
+
+**Pings.** Each side sends `ping` every 10 s and answers the other's with `pong`. After three pings without a `pong`, the device ends the session with `closed` and the reason `timeout`.
+
+**Choosing the link.** The `link` setting is `auto` (the default), `wifi` or `phone`; `wifi` and `phone` use only that link. With `auto` the device keeps Wi-Fi until it has been down, or its connection attempts have failed, for 10 s and a bonded phone is connected; then it connects through the phone. It goes back to Wi-Fi once its Wi-Fi can open a TCP connection to Hermes's host for 10 s. It never switches during a recording, a turn or playback. `status` includes the `relay` object on these boards:
+
+```json
+"relay": {"link": "auto", "active": false, "since_ms": 0, "last_error": "", "encode_max_us": 0}
+```
+
+`active` is true while the phone carries an open session, and `since_ms` is how long. `last_error` is the last session's close, as `reason: detail`. `encode_max_us` is the longest Opus encode so far, in microseconds.
+
+**Golden vectors.** [`relay-vectors.json`](relay-vectors.json) has one frame for each type, in hex. `firmware/tests/test_relay.cpp` checks the firmware's encoder and decoder against them; a phone app can use the same file.
+
+**Service Changed.** After a phone's link is encrypted with its bonded keys, the device sends a Service Changed indication for the whole attribute range. A phone bonded before the relay characteristic existed has cached the old service table and would never see it otherwise.
 
 ## Versioning
 
