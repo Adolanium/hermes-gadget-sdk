@@ -2964,7 +2964,7 @@ void App::update_model() {
       const auto& p = *power_status_;
       m.battery = static_cast<int8_t>(std::min<int>(*percent, 100));
       m.battery_charging = p.charging == true;
-      m.battery_low = *percent <= low_battery_level() && p.external_power == false;
+      m.battery_low = *percent <= 15 && p.external_power == false;
       // A voltage estimate reads high on a charger, so show the icon without a number there,
       // with the bolt even once the cell is full and the charger has stopped.
       if (battery_is_estimated() && (p.charging == true || p.external_power == true)) {
@@ -3374,7 +3374,7 @@ void App::clock_model(UiModel& m) const {
   if (const auto pct = display_battery_percent()) {
     m.battery = static_cast<int8_t>(std::min<int>(*pct, 100));
     m.battery_charging = power_status_ && power_status_->charging == true;
-    m.battery_low = *pct <= low_battery_level() && (!power_status_ || power_status_->external_power == false);
+    m.battery_low = *pct <= 15 && (!power_status_ || power_status_->external_power == false);
   }
   m.wayfinder = true;
   m.hero = false;
