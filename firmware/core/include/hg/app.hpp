@@ -317,6 +317,9 @@ class App {
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
   // reply has finished playing. The port keeps Wi-Fi at full power until it ends.
   bool in_turn() const { return mode_ != Mode::Idle; }
+  // Recording, waiting for or playing a reply, or holding an unsent recording:
+  // the port must not move the session to another link now.
+  bool link_busy() const { return in_turn() || speaking() || recording_held(); }
   // Reporting a TALK press starts something no release can take back: the open
   // tap-mode recording is sent, or the question on screen is answered (a choice,
   // TALK picks). A board whose only OK key doubles as CANCEL asks this before it
@@ -367,6 +370,8 @@ class App {
   void on_phone_status(int paired, bool connected);
   // These run on the app task. on_phone_pair returns false when Bluetooth can't start.
   std::function<bool()> on_phone_pair;
+  // Adds "relay" to status: the phone relay's state, on ports that have one.
+  std::function<json::Value()> relay_status;
   std::function<void()> on_phone_pair_close;
   std::function<void()> on_phone_forget;  // removes every paired phone
   // Factory reset: drops the device's tailnet identity. False when the port couldn't do that.

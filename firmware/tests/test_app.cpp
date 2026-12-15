@@ -11707,3 +11707,38 @@ TEST("profile thumbnails: a board with UP and DOWN and room asks for them too; w
   CHECK(colour_px(buttons) > 0);
   CHECK_EQ(thumb_px(buttons), 0);
 }
+
+TEST("app: the link setting takes auto, wifi or phone") {
+  Rig r;
+  r.app.begin();
+  CHECK_EQ(r.app.console("set link phone"), std::string("@ok link"));
+  CHECK(r.app.console("get link").find("phone") != std::string::npos);
+  CHECK_EQ(r.app.console("set link bluetooth"), std::string("@error link must be auto, wifi or phone"));
+  CHECK_EQ(r.app.console("set link auto"), std::string("@ok link"));
+}
+
+TEST("app: status carries relay only when the port supplies it") {
+  Rig r;
+  r.app.begin();
+  Value s;
+  CHECK(hg::json::parse(r.app.status_json(), s));
+  CHECK(s["relay"].is_null());
+  r.app.relay_status = [] {
+    Value v = Value::object();
+    v.set("link", "auto").set("active", false);
+    return v;
+  };
+  CHECK(hg::json::parse(r.app.status_json(), s));
+  CHECK_EQ(s["relay"]["link"].as_string(), std::string("auto"));
+}
+
+TEST("app: link_busy is false online and idle, true while recording") {
+  Rig r;
+  r.bring_online(true);
+  CHECK(!r.app.link_busy());
+  r.app.console("talk");
+  CHECK(r.app.link_busy());
+  r.app.console("cancel");
+  r.advance(100);
+  CHECK(!r.app.link_busy());
+}
