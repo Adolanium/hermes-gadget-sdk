@@ -21,6 +21,7 @@ set(HG_CORE_SOURCES
     src/i18n_ja.cpp
     src/frame_stats.cpp
     src/json.cpp
+    src/link_policy.cpp
     src/mascot.cpp
     src/mascot_data.cpp
     src/protocol.cpp
