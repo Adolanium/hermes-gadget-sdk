@@ -532,6 +532,29 @@ Failed or untested steps:
 
 Attach the report to a pull request that makes the two changes for that board and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
 
+### Bluetooth relay, first firmware (2026-12)
+
+Waveshare ESP32-S3-Touch-AMOLED-2.06 at commit `0819555` (branch `ble-relay`). The phone was an iPhone running the GadgetBLESpike test app (Mercury branch `spike/gadget-ble`), already bonded to the watch. GadgetBLESpike reads the relay characteristic and opens the channel when the flag rises, but it doesn't speak the relay protocol. So each check stops at the watch's `open` frame.
+
+- **Boot:** the log showed `hg.relay: relay channel server on PSM 0x0081` and `hg: online (paired)` over Wi-Fi. `status.relay` was `{"link":"auto","active":false,…}`. Image size: 2053 KB of the 4096 KB slot. `diag` showed internal memory at 47,235 bytes free, with a low of 20,488. After the relay checks the low was 16,588, still above the 8 KB limit.
+- **Wi-Fi stays as it was:** 645 s online over Wi-Fi with the phone connected and the app open. No switch to the phone, `closes_total` stayed at 0, and there were no resets.
+- **`link phone`, phone's Bluetooth off:** right away the phase was `no_network`, with `network down: phone unavailable`. After `set link auto` the watch was online over Wi-Fi again within 3 s.
+- **`link phone`, app in the foreground:** the watch ended its Wi-Fi session (`moving to the phone`). The app logged `relay psm=0x0081 wanted=true`, then `l2cap open`, then `wanted=false`, and the watch logged `relay channel open (SDU 512)`. The app then received 74 bytes, the watch's `open` frame. GadgetBLESpike never answers with `opened`, so each session ended at the 10 s connect timeout. The watch retried with backoff on the same channel.
+  - The plan expected a `decode` close caused by the app's one-byte `'B'` test byte. That didn't happen, and the firmware is right not to close: a single byte is less than the 4-byte frame header, so the decoder waits for more.
+- **Wake with the phone locked:** the app closed the channel and the phone was locked. 13 s later the watch wanted the channel again, and the notification woke the app in the background: `[BG] relay … wanted=true`, `[BG] l2cap open`, `[BG] uplink rx 74 B`.
+- **Back to `link auto`** after the phone checks: online over Wi-Fi at the end of the current reconnect wait, within 55 s.
+
+Not verified yet:
+- voice turns over the relay, which need Plan 4's Mercury bridge;
+- Opus encode time (`encode_max_us` stays 0 until a mic frame crosses the relay);
+- auto switching when Wi-Fi really fails;
+- background behaviour with the real bridge;
+- the memory low during a relayed turn with spoken audio.
+
+Found during the check, for a follow-up:
+- **`set link` waits out a reconnect delay that has already started**, up to 30 s, so it doesn't take effect at once.
+- **`status.relay.last_error` mislabels the watch's own closes.** After the watch closes a session for a connect timeout, it reads `peer: device closed`, as if the phone had closed it.
+
 ## Tailnet
 
 Reaching Hermes over a [Tailscale tailnet](tailnet.md) is off on every board. Turning it on adds TailTiny, a Tailscale client, to the image: about 119 KB of flash on the AMOLED-1.75C (measured with TailTiny 3.2.0: 1,760,592 → 1,882,528 bytes), four more tasks with 27 KB of internal-RAM stacks, and PSRAM while it syncs the tailnet's map. It needs a board with PSRAM. On the AMOLED-1.75C, the build leaves about 7% of the app slot free — under the 10% floor that shipped (non-tailnet) builds keep in `tools/check_size.py`. To unblock `pio run` and `-t upload` for experimental tailnet testing without altering `partitions.csv` (which would break OTA compatibility on already-flashed boards) or stripping TailTiny's logs while hardware reports are still coming in, `tools/pio_checks.py` passes `--min-free 5` when `CONFIG_HG_TAILNET=y` is set in the build's `sdkconfig` ([#329](https://github.com/Adolanium/hermes-gadget-sdk/issues/329)). Each board still turns it on in releases only after someone has checked it on that board.
