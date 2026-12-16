@@ -113,7 +113,7 @@ uint32_t g_relay_since = 0;
 hg::LinkInputs link_inputs() {
   hg::LinkInputs in;
   in.wifi_up = g_wifi_up;
-  in.phone_ready = g_phone.ready();
+  in.phone_ready = g_phone.ready() && g_app && g_app->relay_allowed();
   in.busy = g_app && g_app->link_busy();
   return in;
 }

@@ -133,13 +133,11 @@ void BleRelayTransport::connect(const std::string& url, const std::string& subpr
   ++gen_;
   url_ = url;
   subprotocol_ = subprotocol;
-  if (chan_.load()) {
-    wanted_ = false;  // so a CONNECTED racing this one doesn't start a second session
-    link_->start(url_, subprotocol_, now_ms());
-  } else {
-    wanted_ = true;
-    phone_->set_relay_wanted(true);  // the phone app opens the channel when it sees this
-  }
+  // A late opened/closed has no session id. Only CONNECTED on a fresh channel
+  // may start a session. If the old channel is still here, DISCONNECTED asks
+  // the phone for its replacement once the host task has retired it.
+  wanted_ = true;
+  if (!chan_.load()) phone_->set_relay_wanted(true);
 }
 
 bool BleRelayTransport::send_text(std::string_view text) {
@@ -213,8 +211,7 @@ void BleRelayTransport::pump() {
     }
     ble_l2cap_chan* chan = chan_.load();
     if (!chan || cur_.epoch != epoch_.load() || at_ >= cur_.len) {
-      // Done, or for a channel that has since closed. A session reusing the same
-      // channel still gets its predecessor's `closed` first, in order.
+      // Done, or for a channel that has since closed.
       heap_caps_free(cur_.data);
       cur_ = {};
       continue;
@@ -291,8 +288,14 @@ void BleRelayTransport::on_tick(ble_npl_event*) {
   if (self->stalled_ && now_ms() - self->stalled_since_ms_ >= kStallTimeoutMs) {
     if (ble_l2cap_chan* chan = self->chan_.load()) self->drop_channel(chan, "no credits from the phone for 5 s");
   }
-  Locked lock(*self);
-  self->link_->tick(now_ms());
+  ble_l2cap_chan* finished = nullptr;
+  {
+    Locked lock(*self);
+    self->link_->tick(now_ms());
+    if (!self->link_->active()) finished = self->chan_.load();
+  }
+  // NimBLE may call back synchronously. Never hold the link mutex here.
+  if (finished) self->drop_channel(finished, "session finished");
 }
 
 int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
@@ -300,7 +303,7 @@ int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
   switch (event->type) {
     case BLE_L2CAP_EVENT_COC_ACCEPT: {
       if (!phone_trusted(event->accept.conn_handle)) return BLE_HS_EAUTHEN;  // only a bonded phone
-      if (self->chan_.load()) return BLE_HS_ENOMEM;                            // one channel at a time
+      if (!self->wanted_.load() || self->chan_.load()) return BLE_HS_ENOMEM;  // one channel at a time
       // recv_ready keeps the buffer even when it fails (ENOENT), so it is never freed here.
       os_mbuf* rx = os_msys_get_pkthdr(kSdu, 0);
       if (!rx || ble_l2cap_recv_ready(event->accept.chan, rx) != 0) return BLE_HS_ENOMEM;
@@ -308,6 +311,10 @@ int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
     }
     case BLE_L2CAP_EVENT_COC_CONNECTED: {
       if (event->connect.status != 0) return 0;
+      if (self->chan_.load() || !self->wanted_.load()) {
+        ble_l2cap_disconnect(event->connect.chan);
+        return 0;
+      }
       ble_l2cap_chan_info info;
       uint16_t sdu = kSdu;
       if (ble_l2cap_get_chan_info(event->connect.chan, &info) == 0) sdu = std::min<uint16_t>(kSdu, info.peer_coc_mtu);
@@ -332,6 +339,7 @@ int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
       ESP_LOGI(TAG, "relay channel closed");
       Locked lock(*self);
       self->link_->channel_lost();
+      if (self->wanted_.load()) self->phone_->set_relay_wanted(true);
       return 0;
     }
     case BLE_L2CAP_EVENT_COC_DATA_RECEIVED: {

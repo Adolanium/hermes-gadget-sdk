@@ -70,6 +70,8 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
     return true;
   }
   void close() override { ++closes; }
+  bool via_phone = false;
+  bool relayed() const override { return via_phone; }
   int restarts = 0;
   void close_for_reconnect() override {
     ++restarts;
@@ -397,6 +399,42 @@ TEST("app: first contact enrolls the key, later contact proves it with an HMAC")
   auth = r.fake.last("auth");
   CHECK(auth && !(*auth)["key"].is_string());
   CHECK_EQ((*auth)["mac"].as_string(), hg::proto::auth_mac(key.data(), key.size(), r.app.device_id(), "n2"));
+}
+
+TEST("relay: enrollment requires Wi-Fi but an enrolled device can answer a challenge") {
+  Rig r;
+  r.fake.via_phone = true;
+  r.app.begin();
+  r.app.on_network(true);
+  r.advance(1000);
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"abc","enrolled":false})");
+  CHECK(!r.fake.last("auth"));
+  CHECK_EQ(r.fake.closes, 1);
+  r.advance(3000);
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"def","enrolled":true})");
+  const Value* auth = r.fake.last("auth");
+  CHECK(auth && (*auth)["mac"].is_string() && (*auth)["key"].is_null());
+}
+
+TEST("relay: no token or firmware confirmation through a phone") {
+  Rig token;
+  token.fake.via_phone = true;
+  token.fake.kv["token"] = "test-token";
+  token.bring_online(true);
+  CHECK(!token.app.relay_allowed());
+  CHECK(!token.fake.last("hello"));
+  CHECK(!token.fake.last("auth"));
+
+  FakeUpdater upd;
+  upd.pending = true;
+  Rig probation;
+  probation.hal.updater = &upd;
+  probation.fake.via_phone = true;
+  probation.bring_online(true);
+  CHECK(!probation.app.relay_allowed());
+  CHECK(!upd.confirmed);
 }
 
 TEST("app: the device key persists across restarts") {

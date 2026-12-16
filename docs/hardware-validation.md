@@ -512,6 +512,8 @@ With no app yet, use a generic Bluetooth LE app such as nRF Connect or LightBlue
 9. **Coexistence:** with a phone connected, a voice turn and its spoken reply play without new dropouts, and an OTA update still installs.
 10. **Long run:** a phone connected for an hour of normal use, with no resets and stable free memory.
 
+For a relay build, also record a manual reconnect with Wi-Fi associated but Hermes unreachable. Check that the phone opens a fresh channel and that late frames on the old channel have no effect. Restore reachability and check that the device switches to Wi-Fi after ten seconds of successful checks. Repeat with a turn interrupting the checks. Confirm that enrollment, token use and post-update verification require a direct connection.
+
 Use this report format:
 
 ```text

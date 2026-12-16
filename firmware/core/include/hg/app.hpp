@@ -317,6 +317,10 @@ class App {
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
   // reply has finished playing. The port keeps Wi-Fi at full power until it ends.
   bool in_turn() const { return mode_ != Mode::Idle; }
+  // Enrollment, access tokens and verification of a new image require a direct link.
+  bool relay_allowed() const {
+    return access_token_.empty() && !(hal_.updater && hal_.updater->pending_verify());
+  }
   // Recording, waiting for or playing a reply, holding an unsent recording
   // or updating firmware: keep the session on the same link.
   bool link_busy() const { return in_turn() || speaking() || recording_held() || ota_ != Ota::Idle; }

@@ -56,6 +56,7 @@ TEST("link transport: a failed Wi-Fi session sends the next connect to the phone
   CHECK(r.link.active() == hg::LinkPath::Phone);
   CHECK_EQ(r.phone.connects, 1);
   CHECK_EQ(r.phone.url, std::string("ws://h:1/g"));
+  CHECK(r.link.relayed());
 }
 
 TEST("link transport: an opened session isn't counted as a failure until it ends") {

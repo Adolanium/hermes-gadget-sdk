@@ -129,6 +129,7 @@ class Transport {
   virtual void close() = 0;
   // A deliberate restart says nothing about the health of the underlying link.
   virtual void close_for_reconnect() { close(); }
+  virtual bool relayed() const { return false; }
 };
 
 // Small persistent key/value store (NVS on ESP32).

@@ -21,6 +21,7 @@ class LinkTransport final : public Transport {
   bool send_binary(const uint8_t* data, size_t len) override { return live_ && target().send_binary(data, len); }
   void close() override;
   void close_for_reconnect() override;
+  bool relayed() const override { return active_ == LinkPath::Phone; }
 
   // From the port: the active transport's session opened, or ended.
   void on_open();

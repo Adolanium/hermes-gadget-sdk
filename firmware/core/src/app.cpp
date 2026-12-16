@@ -603,6 +603,12 @@ void App::drop_session(std::string_view reason) {
 
 void App::on_transport_open() {
   if (!transport_active_ || phase_ != Phase::Connecting) return;
+  if (hal_.transport->relayed() && !relay_allowed()) {
+    hal_.transport->close();
+    drop_session("direct connection required for token or firmware verification");
+    update_model();
+    return;
+  }
   phase_ = Phase::Handshake;
   phase_since_ = now();
   last_rx_ = now();
@@ -763,6 +769,12 @@ void App::h_challenge(const json::Value& m) {
   if (m["enrolled"].as_bool()) {
     auth.set("mac", proto::auth_mac(key_.data(), key_.size(), device_id_, nonce));
   } else {
+    if (hal_.transport->relayed()) {
+      hal_.transport->close();
+      drop_session("enroll over Wi-Fi before using the phone relay");
+      update_model();
+      return;
+    }
     // First contact: enroll the key. The server checks it hashes to device_id.
     auth.set("key", crypto::base64_encode(key_.data(), key_.size()));
   }
@@ -795,7 +807,7 @@ void App::h_welcome(const json::Value& m) {
   if (m["profile"].is_string()) set_agent_profile(m["profile"].as_string());
   profile_pending_.clear();  // the welcome says which profile answers
   // A freshly installed firmware has reached Hermes, so it can take the next update: keep it.
-  if (hal_.updater && hal_.updater->pending_verify()) {
+  if (hal_.updater && hal_.updater->pending_verify() && !hal_.transport->relayed()) {
     hal_.updater->confirm();
     log(LogLevel::Info, "new firmware " + profile_.firmware + " reached Hermes; keeping it");
   }
