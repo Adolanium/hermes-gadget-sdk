@@ -3498,6 +3498,16 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
   std::string rest = sp == std::string::npos ? std::string() : trim(std::string_view(line).substr(sp + 1));
 
   if (phone_generation) {
+    // A connection ticket identifies a phone, never the question it saw.
+    // Keep explicit replies and indirect menu/button answers local. An
+    // existing phone recording may still finish while a question waits.
+    const bool question = !prompt_id_.empty() || !choice_id_.empty();
+    const bool finishing_voice = mode_ == Mode::Listening && phone_recording_ == phone_generation &&
+                                 (cmd == "release" || (cmd == "talk" && hands_free_));
+    if (cmd == "yes" || cmd == "no" || cmd == "choose" ||
+        (question && !finishing_voice && cmd != "help" && cmd != "status" && cmd != "get" &&
+         cmd != "diag" && cmd != "phone"))
+      return "@error answer on the watch or USB";
     if (cmd == "forget-key" || cmd == "factory-reset") return "@error reset requires USB";
     if (cmd == "settings" || (cmd == "phone" && (rest == "pair" || rest == "pair close")))
       return "@error setup requires the watch or USB";

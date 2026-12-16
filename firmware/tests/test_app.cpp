@@ -10786,6 +10786,50 @@ TEST("choice: on a touchscreen a short list is large buttons, and a tap just und
   CHECK(reply && (*reply)["id"].as_string() == "two" && (*reply)["index"].as_int() == 1);
 }
 
+TEST("phone: pairing does not delegate approvals or answers to replacement choices") {
+  Rig r(scroll_profile());
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  const auto ticket = access.generation();
+  auto phone = [&](const char* cmd) { return r.app.console(cmd, false, ticket); };
+  r.bring_online(true);
+  r.server(R"({"type":"prompt","id":"approval","text":"Allow?"})");
+  CHECK(phone("yes").find("@error") == 0);
+  r.advance(2000);
+  for (auto cmd : {"yes", "no", "talk", "release", "cancel", "new-session", "reconnect", "say yes"})
+    CHECK(phone(cmd).find("@error") == 0);
+  CHECK(!r.fake.last("prompt.reply"));
+  CHECK(phone("status").find("approval") != std::string::npos);
+  CHECK_EQ(r.app.console("no", true), std::string("@ok no"));
+  const auto* answer = r.fake.last("prompt.reply");
+  CHECK(answer && (*answer)["id"].as_string() == "approval" && (*answer)["answer"].as_string() == "no");
+
+  r.server(R"({"type":"choice","id":"first","options":["a","b"]})");
+  const char* queued = "choose 1";
+  r.server(R"({"type":"choice","id":"second","options":["c","d"]})");
+  r.advance(2000);
+  for (auto cmd : {queued, "choose cancel", "talk", "cancel", "new-session"})
+    CHECK(phone(cmd).find("@error") == 0);
+  CHECK(!r.fake.last("choice.reply"));
+  CHECK_EQ(r.app.console("choose 2", true), std::string("@ok choose"));
+  const auto* choice = r.fake.last("choice.reply");
+  CHECK(choice && (*choice)["id"].as_string() == "second" && (*choice)["index"].as_int(-1) == 1);
+}
+
+TEST("phone: a question arriving during push-to-talk still allows the recording to end") {
+  Rig r;
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  r.bring_online(true);
+  CHECK_EQ(r.app.console("talk", false, access.generation()), std::string("@ok talk"));
+  r.advance(500);
+  r.server(R"({"type":"prompt","id":"later","text":"Allow?"})");
+  CHECK_EQ(r.app.console("release", false, access.generation()), std::string("@ok release"));
+  CHECK(!r.fake.mic_on);
+  CHECK(!r.fake.last("prompt.reply"));
+  CHECK(r.app.status_json().find("later") != std::string::npos);
+}
+
 TEST("choice: it is withdrawn, expires, ends with the connection and takes the console's answer") {
   Rig r(scroll_profile());
   r.bring_online(true);
