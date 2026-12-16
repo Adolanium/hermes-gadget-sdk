@@ -25,6 +25,9 @@ class _Ctx:
             source="builtin", **kw))
 
     def register_tool(self, **kw):
+        if kw["name"] != "gadget_devices":
+            properties = kw["schema"]["parameters"]["properties"]
+            assert "gadget" in properties and "device" not in properties, kw["name"]
         self.tools.append(kw["name"])
 
     def register_cli_command(self, **kw):
