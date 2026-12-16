@@ -8,6 +8,7 @@ import math
 import os
 import struct
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
@@ -25,6 +26,27 @@ needs_libopus = pytest.mark.skipif(
 @pytest.mark.skipif(not os.environ.get("HG_REQUIRE_LIBOPUS"), reason="libopus not required here")
 def test_libopus_present_when_required():
     assert opus.available(), "HG_REQUIRE_LIBOPUS is set but libopus did not load"
+
+
+@pytest.mark.parametrize("prefix", ["/opt/homebrew", "/usr/local"])
+def test_standalone_mac_finds_homebrew_opus(monkeypatch, prefix):
+    library = Mock()
+    path = prefix + "/lib/libopus.dylib"
+    tried = []
+
+    def load(name):
+        tried.append(name)
+        if name != path:
+            raise OSError(name)
+        return library
+
+    monkeypatch.setattr(opus, "_tried", False)
+    monkeypatch.setattr(opus, "_lib", None)
+    monkeypatch.setattr(opus.sys, "platform", "darwin")
+    monkeypatch.setattr(ctypes.util, "find_library", lambda name: None)
+    monkeypatch.setattr(ctypes, "CDLL", load)
+    assert opus._load() is library
+    assert tried.index("libopus.dylib") < tried.index(path)
 
 
 class Session:
