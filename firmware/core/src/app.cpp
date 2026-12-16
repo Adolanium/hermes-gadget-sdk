@@ -3469,7 +3469,7 @@ bool App::known_setting(std::string_view key) const {
   return false;
 }
 
-std::string App::console(std::string_view raw) {
+std::string App::console(std::string_view raw, bool usb) {
   std::string line = trim(raw);
   if (line.empty()) return {};
   size_t sp = line.find(' ');
@@ -3484,7 +3484,7 @@ std::string App::console(std::string_view raw) {
       for (const char* k : kTailnetKeys) keys += std::string(" ") + k;
     return "@help commands: status | diag [log] | log <tag | *> <level> | get <key> | set <key> <value> | say <text> | talk | release | "
            "cancel | new-session | camera [close] | settings [close] | wifi-setup [close] | wifi [list | add <ssid> [password] | join <ssid> | "
-           "forget <ssid>] | phone [pair [close] | forget] | perf [on | off | reset | budget <us> | bench [scroll | mascot | redraw | all]] | face [<expression> [seconds]] | yes | no | choose <n> | choose cancel | reconnect | forget-key | factory-reset   keys:" + keys;
+           "forget <ssid>] | phone [pair [close] | forget] | perf [on | off | reset | budget <us> | bench [scroll | mascot | redraw | all]] | face [<expression> [seconds]] | yes | no | choose <n> | choose cancel | reconnect | forget-key | factory-reset [local]   keys:" + keys;
   }
   if (cmd == "status") return "@status " + status_json();
   if (cmd == "phone") {
@@ -3676,24 +3676,45 @@ std::string App::console(std::string_view raw) {
     return "@ok reconnect";
   }
   if (cmd == "forget-key" || cmd == "factory-reset") {
+    const bool local = line == "factory-reset local";
+    if (cmd == "factory-reset" && !rest.empty() && !local) return "@error usage: factory-reset [local]";
+    // A Bluetooth board installs forget even on startup failure, but pair only after startup.
+    const bool unavailable = on_phone_forget && !on_phone_pair;
+    if (local && (!usb || !unavailable))
+      return "@error factory-reset local requires USB and unavailable Bluetooth";
     if (!hal_.storage) return "@error no storage";
-    if (cmd == "factory-reset" && on_phone_forget) {
+    if (cmd == "factory-reset" && on_phone_forget && !local) {
       close_phone_pairing();
-      if (!on_phone_forget()) return "@error factory-reset: bond removal unconfirmed; restart and retry over USB";
+      if (!on_phone_forget()) {
+        if (usb && unavailable)
+          return "@error factory-reset: bonds unconfirmed; use factory-reset local to erase only local settings";
+        return "@error factory-reset: bond removal unconfirmed; restart and retry over USB";
+      }
       on_phone_status(0, false);
     }
     if (cmd == "factory-reset" && !hal_.storage->erase_checked("wifi_undo"))
       return "@error could not clear Wi-Fi recovery settings";
-    hal_.storage->erase("device_key");
+    bool erased = true;
+    auto erase = [&](std::string_view key) {
+      if (!local) hal_.storage->erase(key);
+      else if (!hal_.storage->erase_checked(key)) erased = false;
+    };
+    erase("device_key");
     if (cmd == "factory-reset") {
-      for (const char* k : kSettingKeys) hal_.storage->erase(setting_storage_key(k));
-      hal_.storage->erase("profile");
-      for (const auto& k : profile_.extra_settings) hal_.storage->erase(k);
-      hal_.storage->erase("wifi_nets");
-      hal_.storage->erase("wifi_fast");  // where the last access point was (drivers/wifi_fast.hpp)
-      for (const char* k : kTailnetKeys) hal_.storage->erase(k);
-      if (on_tailnet_forget && !on_tailnet_forget())
+      for (const char* k : kSettingKeys) erase(setting_storage_key(k));
+      erase("profile");
+      for (const auto& k : profile_.extra_settings) erase(k);
+      erase("wifi_nets");
+      erase("wifi_fast");  // where the last access point was (drivers/wifi_fast.hpp)
+      for (const char* k : kTailnetKeys) erase(k);
+      if (on_tailnet_forget && !on_tailnet_forget()) {
+        if (local) return "@error factory-reset: tailnet erase not scheduled; Bluetooth bonds unconfirmed";
         return "@error " + cmd + ": the tailnet identity couldn't be scheduled for erasing; the rest is erased. Run it again";
+      }
+      if (local) {
+        if (!erased) return "@error factory-reset: local erase incomplete; Bluetooth bonds unconfirmed";
+        return "@error factory-reset: local settings erased; Bluetooth bonds unconfirmed; restart and retry over USB";
+      }
     }
     return "@ok " + cmd + " (restart the device to apply)";
   }

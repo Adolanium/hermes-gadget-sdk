@@ -376,7 +376,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       if (ev.generation && !hgp::PhoneLink::allows_command(ev.generation))
         ev.console->answer("@error phone disconnected");
       else
-        ev.console->answer(app.console(std::string_view(text ? text : "", ev.len)));
+        ev.console->answer(app.console(std::string_view(text ? text : "", ev.len), ev.generation == 0));
       break;
     case EventType::Touch:
       if (g_gestures && ev.len == sizeof(hgp::TouchSample)) {
@@ -404,9 +404,12 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       }
       break;
     case EventType::Phone:
-      if (!hgp::PhoneLink::allows_command(ev.generation)) break;
       if (ev.len == sizeof(hgp::PhoneSample)) {
         const auto* phone = reinterpret_cast<const hgp::PhoneSample*>(ev.data);
+        // A revoked connection can still report its own disconnect.
+        const bool disconnected = phone->kind == hgp::PhoneSample::Kind::Status && !phone->connected;
+        if (disconnected ? !hgp::PhoneLink::current_generation(ev.generation)
+                         : !hgp::PhoneLink::allows_command(ev.generation)) break;
         switch (phone->kind) {
           case hgp::PhoneSample::Kind::Passkey: app.on_phone_passkey(phone->passkey); break;
           case hgp::PhoneSample::Kind::Paired: app.on_phone_paired(true); break;

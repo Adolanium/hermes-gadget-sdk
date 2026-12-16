@@ -1016,6 +1016,7 @@ class PhoneLink {
   void close_pairing();
   bool forget();  // waits for the host to confirm the erase
   static bool allows_command(uint32_t generation);
+  static bool current_generation(uint32_t generation);
   void set_name(const std::string& name);
 };
 

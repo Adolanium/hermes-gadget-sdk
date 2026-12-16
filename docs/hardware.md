@@ -886,7 +886,7 @@ The microphones are quiet: speech averaged about 170 RMS at the default 24 dB ga
 
 The Bluetooth build keeps the touch interrupt active when the screen goes dark. The CPU can slow to 80 MHz but does not enter light sleep. The [light sleep report](hardware-validation.md#waveshare-amoled-206-light-sleep-report) and battery measurements apply to the earlier Wi-Fi build. The Bluetooth configuration is experimental.
 
-**Upgrading an existing watch requires one USB flash** including the new partition table. The 4 MB app slots replace the smaller slots in the old layout. An OTA update alone cannot change that layout. Back up the watch before flashing.
+**Upgrading an existing watch requires one USB flash** including the new partition table. The 4 MB app slots replace the smaller slots in the old layout. An OTA update alone cannot change that layout. Back up the watch before flashing. Select **Keep settings** in the browser installer to retain Wi-Fi and pairing. Writing a full image at `0x0` erases both.
 
 Two more hardware facts for anyone building on this board. The QMI8658 is mounted a quarter turn from the screen: its +x axis points to the screen's bottom, +y to its left and +z out of the back (checked by tilting the watch). The schematic's vibration motor is not fitted: there is a driver (an NPN from GPIO 18) and two pads, P1 (the AXP2101's ALDO3) and P2, for a motor.
 
