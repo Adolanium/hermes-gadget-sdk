@@ -5545,6 +5545,7 @@ TEST("phone: losing the TALK grant cancels capture even when the disconnect even
     r.bring_online(true);
     const auto first = access.generation();
     CHECK_EQ(r.app.console("talk", false, first), std::string("@ok talk"));
+    CHECK_EQ(r.app.console("say interrupted", false, first), std::string("@error recording in progress"));
     CHECK(r.fake.mic_on);
     r.advance(500);
     access.connection_changed();
@@ -10054,6 +10055,49 @@ TEST("recording buffer: set aside only when about 1 MB of PSRAM stays free after
   b.app.on_transport_closed("disconnected");
   CHECK(b.app.in_turn());
   CHECK(b.fake.mic_on);
+}
+
+TEST("phone: text cannot interrupt capture or replace an audio request awaiting upload") {
+  for (bool from_phone : {false, true}) {
+    Rig r(buffered_profile());
+    hg::PhoneAccess access;
+    r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+    r.bring_online(true);
+    auto phone = [&](const char* line) { return r.app.console(line, false, access.generation()); };
+    if (from_phone) CHECK_EQ(phone("talk"), std::string("@ok talk"));
+    else r.app.on_button(hg::Button::Talk, true);
+    const auto* start = r.fake.last("audio.start");
+    CHECK(start != nullptr);
+    if (!start) return;
+    const std::string id = (*start)["id"].as_string();
+    Speech sp;
+    r.fake.refuse_binary = true;
+    sp.talk(r, 8);
+    CHECK_EQ(phone("say during capture"), std::string("@error recording in progress"));
+    CHECK(r.fake.mic_on);
+    CHECK(!r.fake.last("text"));
+    if (from_phone) CHECK_EQ(phone("release"), std::string("@ok release"));
+    else r.app.on_button(hg::Button::Talk, false);
+    CHECK(!r.fake.mic_on);
+    CHECK(!r.fake.last("audio.end"));
+    CHECK_EQ(phone("say during upload"), std::string("@error recording in progress"));
+    r.app.submit_text("direct input");
+    CHECK(!r.fake.last("text"));
+    r.fake.refuse_binary = false;
+    if (from_phone) {
+      r.app.on_transport_closed("disconnected");
+      CHECK_EQ(phone("say before retry"), std::string("@error recording in progress"));
+      reconnect(r);
+      r.advance(20);  // the next app tick restarts the upload
+      const auto* retry = r.fake.last("audio.start");
+      CHECK(retry && (*retry)["resent"].as_int() == 1 && (*retry)["id"].as_string() == id);
+    }
+    r.advance(100);
+    const auto* end = r.fake.last("audio.end");
+    CHECK(end && (*end)["id"].as_string() == id);
+    CHECK_EQ(phone("say after upload"), std::string("@ok say"));
+    CHECK(r.fake.last("text") != nullptr);
+  }
 }
 
 TEST("recording buffer: an earlier turn's reply arriving during the upload leaves the new recording alone") {
