@@ -5700,10 +5700,10 @@ TEST("language: the dashboard's headings and states are translated") {
   CHECK_EQ(rows[0].label, std::string("Sesiones de Hermes"));
   CHECK_EQ(rows[1].value, std::string("ocupada"));
   CHECK(rows[2].value == "aprobar" && rows[2].tone == hg::DashRow::Tone::Waiting);
-  CHECK_EQ(rows[3].value, std::string("en reposo"));
+  CHECK_EQ(rows[3].value, std::string("libre"));
   CHECK_EQ(rows[4].label, std::string("Estado"));
   CHECK_EQ(rows[5].value, std::string("up"));  // a tile's value is the user's own text
-  CHECK_EQ(r.app.model().headline, std::string("Esperan: 1"));
+  CHECK_EQ(r.app.model().headline, std::string("Espera: 1"));
   CHECK_EQ(r.app.model().hint, std::string("CANCEL: cerrar"));
 }
 
