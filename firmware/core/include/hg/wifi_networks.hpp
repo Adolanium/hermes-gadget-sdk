@@ -17,6 +17,8 @@
 
 namespace hg {
 
+struct WifiCredentials;
+
 struct WifiNetwork {
   std::string ssid, password;
   bool tested = false;  // the device has joined it with this password
@@ -30,6 +32,11 @@ class WifiNetworks {
   static constexpr size_t kMax = 5;
 
   static WifiNetworks load(Storage& storage);
+  // A phone submission changes several NVS keys. Until the undo record is
+  // removed, all readers use the previous values, including after a restart.
+  static std::optional<std::string> read_setting(Storage& storage, std::string_view key);
+  static bool recover(Storage& storage);
+  bool save_setup(Storage& storage, const WifiCredentials& credentials);
   // Writes the list, then the mirror keys. False on any failed write or erase.
   bool save(Storage& storage);
   // True when load() changed what was stored (a first load, a mirror edit).
@@ -54,6 +61,7 @@ class WifiNetworks {
   void put_first(std::string_view ssid, std::string_view password, bool tested);
 
  private:
+  bool write_list(Storage& storage);
   std::vector<WifiNetwork> list_;
   bool dirty_ = false;
 };
