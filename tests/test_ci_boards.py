@@ -134,6 +134,12 @@ def test_a_line_in_a_boards_block_selects_the_boards_the_block_names(repo):
         {"pio": ["beta-env"], "idf": ["p4"]}
 
 
+def test_a_shared_board_symbol_selects_every_chip_revision(repo):
+    repo({"firmware/esp32/boards/p4-rev3/sdkconfig.defaults": "CONFIG_HG_BOARD_P4=y\n"})
+    selected = repo({"firmware/esp32/main/board.cpp": BOARD_CPP.replace('"beta"', '"b"')})
+    assert selected == {"pio": ["beta-env"], "idf": ["p4", "p4-rev3"]}
+
+
 def test_shared_code_selects_the_representative_boards(repo):
     assert repo({"firmware/core/src/app.cpp": "int app = 2;\n"}) == SHARED
     assert repo({"firmware/esp32/main/board.cpp": BOARD_CPP.replace("return 1;", "return 3;")}) == SHARED
