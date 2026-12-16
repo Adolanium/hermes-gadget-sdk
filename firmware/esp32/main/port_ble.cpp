@@ -18,6 +18,7 @@
 
 #include "hg/phone_access.hpp"
 #include "esp_random.h"
+#include "nvs.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "host/ble_hs.h"
@@ -116,7 +117,7 @@ void post(PhoneSample::Kind kind, uint32_t passkey = 0) {
 // A connection the console may be used from: encrypted with a paired phone's
 // passkey-authenticated keys.
 bool trusted(uint16_t conn) {
-  if (g_access.revoked() || conn != g_conn.load()) return false;
+  if (g_access.revoked() || conn == g_pairing_conn || conn != g_conn.load()) return false;
   ble_gap_conn_desc d;
   return ble_gap_conn_find(conn, &d) == 0 && d.sec_state.encrypted && d.sec_state.authenticated &&
          d.sec_state.bonded;
@@ -166,6 +167,34 @@ void on_drop(ble_npl_event*) {
   if (g_access.revoked() && conn != kNone) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
 }
 
+// NimBLE persists keys before ENC_CHANGE. Record the outstanding decision
+// before releasing a passkey so a reset or failed rollback cannot turn an
+// unapproved bond into a trusted reconnect. Only the host writes this flag.
+nvs_handle_t g_pair_store;
+
+void block_phones() {
+  g_erase.begin();
+  g_access.revoke();
+  ESP_LOGW(TAG, "unconfirmed pairing; clear bonds with phone forget over USB");
+}
+
+bool load_pairing() {
+  if (nvs_open("hg_phone", NVS_READWRITE, &g_pair_store) != ESP_OK) return false;
+  uint8_t pending = 0;
+  const auto rc = nvs_get_u8(g_pair_store, "pending", &pending);
+  if (rc != ESP_OK && rc != ESP_ERR_NVS_NOT_FOUND) return false;
+  if (pending) block_phones();
+  return true;
+}
+
+bool mark_pairing(bool pending) {
+  if (!g_erase.failed() && nvs_set_u8(g_pair_store, "pending", pending ? 1 : 0) == ESP_OK &&
+      nvs_commit(g_pair_store) == ESP_OK) return true;
+  g_erase.fail();
+  block_phones();
+  return false;
+}
+
 // Cover automatic eviction as well as the explicit peer deletions below.
 // ENOENT is how NimBLE signals the end of a successful delete-all loop.
 int checked_delete(int type, const union ble_store_key* key) {
@@ -192,7 +221,8 @@ void on_forget(ble_npl_event*) {
   if (g_pairing_conn == kNone && !g_erase.failed()) {
     if (ble_store_clear() == 0 &&
         ble_store_util_count(BLE_STORE_OBJ_TYPE_PEER_SEC, &peers) == 0 && peers == 0 &&
-        ble_store_util_count(BLE_STORE_OBJ_TYPE_OUR_SEC, &local) == 0 && local == 0)
+        ble_store_util_count(BLE_STORE_OBJ_TYPE_OUR_SEC, &local) == 0 && local == 0 &&
+        mark_pairing(false))
       g_erase.confirm();
     else
       g_erase.fail();
@@ -227,6 +257,7 @@ int on_gap(ble_gap_event* event, void*) {
       g_conn = kNone;
       if (g_pairing_conn == event->disconnect.conn.conn_handle) {
         g_pairing_conn = kNone;
+        block_phones();
         post(PhoneSample::Kind::Failed);
       }
       ESP_LOGI(TAG, "phone disconnected (%d)", event->disconnect.reason);
@@ -246,6 +277,10 @@ int on_gap(ble_gap_event* event, void*) {
         ble_gap_terminate(conn, BLE_ERR_AUTH_FAIL);
         return 0;
       }
+      if (g_access.revoked() || conn != g_conn.load() || g_pairing_conn != kNone || !mark_pairing(true)) {
+        ble_gap_terminate(conn, BLE_ERR_AUTH_FAIL);
+        return 0;
+      }
       ble_sm_io io = {};
       io.action = BLE_SM_IOACT_DISP;
       io.passkey = esp_random() % 1000000;
@@ -262,13 +297,17 @@ int on_gap(ble_gap_event* event, void*) {
       if (pairing_conn) g_pairing_conn = kNone;
       ble_gap_conn_desc d;
       if (ble_gap_conn_find(conn, &d) != 0) {
-        if (pairing_conn) post(PhoneSample::Kind::Failed);
+        if (pairing_conn) {
+          block_phones();
+          post(PhoneSample::Kind::Failed);
+        }
         return 0;
       }
       // Pairing that finishes after the window closed (CANCEL while the phone
       // still asked for the code) isn't kept either.
       const bool closed_too_soon = pairing_conn && !g_access.accepts_result(g_pairing_window);
-      if (event->enc_change.status == 0 && d.sec_state.authenticated && d.sec_state.bonded && !closed_too_soon) {
+      if (!g_access.revoked() && event->enc_change.status == 0 && d.sec_state.authenticated &&
+          d.sec_state.bonded && !closed_too_soon && (!pairing_conn || mark_pairing(false))) {
         if (pairing_conn) {
           ESP_LOGI(TAG, "phone paired");
           post(PhoneSample::Kind::Paired);
@@ -281,7 +320,12 @@ int on_gap(ble_gap_event* event, void*) {
       ESP_LOGW(TAG, "%s (%d); disconnecting",
                closed_too_soon ? "pairing finished after it closed" : "encryption without a paired phone's keys",
                event->enc_change.status);
-      if (event->enc_change.status == 0) delete_peer(&d.peer_id_addr);
+      // A failed security procedure did not persist keys. A successful
+      // but rejected one must roll back before we clear the pending flag.
+      if (event->enc_change.status == 0 && !delete_peer(&d.peer_id_addr))
+        block_phones();
+      else if (pairing_conn)
+        mark_pairing(false);
       if (pairing_conn) post(PhoneSample::Kind::Failed);
       ble_gap_terminate(conn, BLE_ERR_AUTH_FAIL);
       return 0;
@@ -371,6 +415,7 @@ void on_sync() {
 void on_reset(int reason) {
   g_access.connection_changed();
   g_conn = kNone;
+  if (g_pairing_conn != kNone) block_phones();
   g_pairing_conn = kNone;
   g_synced = false;
   ESP_LOGW(TAG, "Bluetooth host reset (%d)", reason);
@@ -388,6 +433,7 @@ bool PhoneLink::begin(const std::string& name) {
     std::lock_guard<std::mutex> lock(g_name_mutex);
     g_name = name;
   }
+  if (!load_pairing()) return false;
   g_erased = xSemaphoreCreateBinary();
   if (!g_erased) return false;
   g_lines = xQueueCreate(2, sizeof(Line));

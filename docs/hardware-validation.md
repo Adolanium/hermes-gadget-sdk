@@ -504,6 +504,8 @@ With no app yet, use a generic Bluetooth LE app such as nRF Connect or LightBlue
 6. **Reconnect:** after a restart, the paired phone reconnects and sends commands without pairing again.
 7. **Refusal:** a second phone that hasn't paired can't write commands, and can't pair while pairing is closed.
 8. **Forget:** Queue another command behind `phone forget` and check that it has no effect. Confirm the phone disconnects after the reply and advertising stops. Restart immediately after success and verify the old phone cannot reconnect. Repeat with `factory-reset`. A failed bond erase must return an error.
+   - Interrupt power after key storage but before pairing approval. Also cancel pairing and inject a peer deletion failure. After each restart, verify neither the rejected phone nor an existing phone can reconnect until USB `phone forget` succeeds and the owner pairs again.
+   - Inject a local erase error after the RAM index changes. Confirm a same-boot reset retry fails. Restart, repeat the full reset over USB and verify credentials are absent after another restart.
 9. **Coexistence:** with a phone connected, a voice turn and its spoken reply play without new dropouts, and an OTA update still installs.
 10. **Long run:** a phone connected for an hour of normal use, with no resets and stable free memory.
 
