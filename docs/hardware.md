@@ -884,7 +884,9 @@ On battery the percentage follows a discharge curve measured on the watch's own 
 
 The microphones are quiet: speech averaged about 170 RMS at the default 24 dB gain, under tap mode's usual 500 floor. This profile sets 30 dB and a floor of 200 (`codec.mic_gain_db`, `codec.vad_min_rms`), and tap mode's noise estimate still raises the threshold in a loud room.
 
-The CPU drops to 80 MHz when idle. While the screen is dark, on battery and idle, the chip also light-sleeps between Wi-Fi beacons, and once Hermes has been quiet for 10 s the radio wakes only every third beacon ([Wi-Fi power save](porting.md#battery-and-power)). The FT3168 reports a touch with one short INT pulse, and its report is gone about 20 ms later, so while dozing INT becomes a low-level wake source: a tap wakes the CPU, and the touch task reads the report right after. With `touch_wake` off, a doze leaves INT quiet, and only BOOT or PWR wakes the chip. Light sleep never runs while a USB host is connected (the console and JTAG would stop), so a doze shows only on battery. The [partial physical report](hardware-validation.md#waveshare-amoled-206-partial-physical-report) covers USB operation, and the [light sleep report](hardware-validation.md#waveshare-amoled-206-light-sleep-report) covers dozing on battery; the port stays experimental.
+The Bluetooth build keeps the touch interrupt active when the screen goes dark. The CPU can slow to 80 MHz but does not enter light sleep. The [light sleep report](hardware-validation.md#waveshare-amoled-206-light-sleep-report) and battery measurements apply to the earlier Wi-Fi build. The Bluetooth configuration is experimental.
+
+**Upgrading an existing watch requires one USB flash** including the new partition table. The 4 MB app slots replace the smaller slots in the old layout. An OTA update alone cannot change that layout. Back up the watch before flashing.
 
 Two more hardware facts for anyone building on this board. The QMI8658 is mounted a quarter turn from the screen: its +x axis points to the screen's bottom, +y to its left and +z out of the back (checked by tilting the watch). The schematic's vibration motor is not fitted: there is a driver (an NPN from GPIO 18) and two pads, P1 (the AXP2101's ALDO3) and P2, for a motor.
 
@@ -1620,7 +1622,7 @@ How long a reconnect takes has not been measured on hardware for this firmware.
 ## Known limits of the reference firmware
 
 - Push-to-talk or tap with energy VAD. There is no wake word; the protocol leaves room for one (`audio.start.mode`).
-- Wi-Fi setup works over USB or a temporary password-protected network. A Bluetooth link for a phone app exists, but no board enables it yet: each board turns it on after it passes the [Bluetooth checks](hardware-validation.md#bluetooth). There is no phone app in this repository.
+- Wi-Fi setup works over USB or a temporary password-protected network. A Bluetooth link for a phone app is enabled experimentally on the AMOLED-2.06. Check each board against the [Bluetooth checks](hardware-validation.md#bluetooth). There is no phone app in this repository.
 - Firmware updates are authorized with the device key, but images aren't signed: the bootloader runs whatever a trusted Hermes installs. Secure Boot isn't enabled.
 - Keyboard entry is ASCII. Replies use the shared font (ASCII, Latin-1 and the Russian alphabet); the plugin folds other characters to what it draws.
 
