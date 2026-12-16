@@ -3551,6 +3551,8 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     return "@error usage: phone [pair [close] | forget]";
   }
   if (cmd == "wifi-setup") {
+    // The setup portal can also replace the gateway address.
+    if (phone_generation) return "@error Wi-Fi setup requires the watch or USB";
     if (rest == "close") {
       close_wifi_setup();
       if (wifi_setup_closing && wifi_setup_closing())
@@ -3592,6 +3594,9 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     size_t ks = rest.find(' ');
     std::string key = rest.substr(0, ks);
     if (!known_setting(key)) return "@error unknown key";
+    if (phone_generation && cmd == "set" &&
+        (key == "server" || key == "token" || key == "tailnet" || key == "ts_key"))
+      return "@error gateway configuration requires USB";
     if (cmd == "get") {
       std::string v = setting(key);
       json::Value out = json::Value::object();

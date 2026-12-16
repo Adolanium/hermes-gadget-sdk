@@ -5522,6 +5522,29 @@ TEST("phone: delayed pairing outcomes survive disconnect but cannot close a newe
   CHECK(!access.accepts_result(0));
 }
 
+TEST("phone: a bonded console cannot redirect the gateway or start provisioning") {
+  auto profile = Rig::touch_profile();
+  profile.tailnet = true;
+  Rig r(profile);
+  r.fake.kv["server"] = "ws://original";
+  r.fake.kv["token"] = "saved";
+  r.fake.kv["device_key"] = "paired";
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  r.app.begin();
+  const auto before = r.fake.kv;
+  auto phone = [&](const char* line) { return r.app.console(line, false, access.generation()); };
+  for (auto line : {"set server ws://other", "set   server", "set token", "set token other",
+                    "set tailnet on", "set ts_key tskey-other"})
+    CHECK_EQ(phone(line), std::string("@error gateway configuration requires USB"));
+  CHECK_EQ(phone("wifi-setup"), std::string("@error Wi-Fi setup requires the watch or USB"));
+  CHECK_EQ(r.app.server_url(), std::string("ws://original"));
+  CHECK(r.fake.kv == before);
+  CHECK(phone("get token").find("saved") == std::string::npos);
+  CHECK_EQ(phone("set screen_timeout 60"), std::string("@ok screen_timeout"));
+  CHECK_EQ(r.app.console("set server ws://other", true), std::string("@ok server"));
+}
+
 TEST("phone: queued commands expire at forget and never survive connection reuse") {
   hg::PhoneAccess access;
   const auto ticket = access.generation();

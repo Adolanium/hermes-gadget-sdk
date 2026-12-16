@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <initializer_list>
 #include <mutex>
 
 #include "hg/phone_access.hpp"
@@ -190,26 +191,36 @@ void on_drop(ble_npl_event*) {
 // before releasing a passkey so a reset or failed rollback cannot turn an
 // unapproved bond into a trusted reconnect. Only the host writes this flag.
 nvs_handle_t g_pair_store;
+bool g_pair_store_open = false;  // available even if Bluetooth startup later fails
 
 void block_phones() {
   g_erase.begin();
   g_access.revoke();
-  ESP_LOGW(TAG, "unconfirmed pairing; clear bonds with phone forget over USB");
+  ESP_LOGW(TAG, "unconfirmed phone state; clear bonds with phone forget over USB");
 }
 
 bool load_pairing() {
   if (nvs_open("hg_phone", NVS_READWRITE, &g_pair_store) != ESP_OK) return false;
-  uint8_t pending = 0;
-  const auto rc = nvs_get_u8(g_pair_store, "pending", &pending);
-  if (rc != ESP_OK && rc != ESP_ERR_NVS_NOT_FOUND) return false;
-  if (pending) block_phones();
+  g_pair_store_open = true;
+  for (const char* key : {"pending", "forget"}) {
+    uint8_t pending = 0;
+    const auto rc = nvs_get_u8(g_pair_store, key, &pending);
+    if (rc != ESP_OK && rc != ESP_ERR_NVS_NOT_FOUND) return false;
+    if (pending) block_phones();
+  }
   return true;
 }
 
-bool mark_pairing(bool pending) {
-  if (!g_erase.failed() && nvs_set_u8(g_pair_store, "pending", pending ? 1 : 0) == ESP_OK &&
+bool mark_pending(const char* key, bool pending) {
+  if (nvs_set_u8(g_pair_store, key, pending ? 1 : 0) == ESP_OK &&
       nvs_commit(g_pair_store) == ESP_OK) return true;
   g_erase.fail();
+  block_phones();
+  return false;
+}
+
+bool mark_pairing(bool pending) {
+  if (!g_erase.failed()) return mark_pending("pending", pending);
   block_phones();
   return false;
 }
@@ -241,7 +252,7 @@ void on_forget(ble_npl_event*) {
     if (ble_store_clear() == 0 &&
         ble_store_util_count(BLE_STORE_OBJ_TYPE_PEER_SEC, &peers) == 0 && peers == 0 &&
         ble_store_util_count(BLE_STORE_OBJ_TYPE_OUR_SEC, &local) == 0 && local == 0 &&
-        mark_pairing(false))
+        mark_pairing(false) && mark_pending("forget", false))
       g_erase.confirm();
     else
       g_erase.fail();
@@ -563,6 +574,9 @@ bool PhoneLink::current_generation(uint32_t generation) { return g_access.curren
 bool PhoneLink::allows_command(uint32_t generation) { return g_access.allows(generation); }
 
 bool PhoneLink::forget() {
+  // Commit before revoking live access. A concurrent pairing outcome can
+  // clear its own marker, never this one. Only a verified erase clears both.
+  if (g_pair_store_open) mark_pending("forget", true);
   ble_relay_revoke();
   g_access.revoke();
   g_trusted = false;
