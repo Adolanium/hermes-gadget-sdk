@@ -89,6 +89,18 @@ bool LinkPolicy::should_switch(LinkPath active, const LinkInputs& in, uint32_t n
   return want != LinkPath::None && want != active;
 }
 
+bool LinkPolicy::begin_switch(LinkPath active, const LinkInputs& in, uint32_t now_ms) {
+  if (!should_switch(active, in, now_ms)) return false;
+  if (mode_ == LinkMode::Auto && active == LinkPath::Phone &&
+      wifi_good_ && now_ms - wifi_good_since_ >= kSwitchMs) {
+    // Closing the phone disarms the probe before the app reconnects. Retire the
+    // old failure now. A fresh Wi-Fi loss or timeout starts its own interval.
+    wifi_bad_ = false;
+    wifi_good_ = false;
+  }
+  return true;
+}
+
 bool ws_host_port(std::string_view url, std::string& host, uint16_t& port) {
   uint16_t fallback = 0;
   if (url.substr(0, 5) == "ws://") {

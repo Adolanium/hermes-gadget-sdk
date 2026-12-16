@@ -24,6 +24,12 @@ void LinkTransport::close() {
   ended(true);
 }
 
+void LinkTransport::close_for_reconnect() {
+  if (!live_) return;
+  ended(false);
+  target().close_for_reconnect();
+}
+
 void LinkTransport::on_open() {
   if (!live_) return;
   opened_ = true;
@@ -35,9 +41,8 @@ void LinkTransport::on_closed() {
 }
 
 bool LinkTransport::switch_if_wanted() {
-  if (!live_ || !policy_.should_switch(active_, inputs_(), clock_())) return false;
-  target().close();
-  ended(false);
+  if (!live_ || !policy_.begin_switch(active_, inputs_(), clock_())) return false;
+  close_for_reconnect();
   return true;
 }
 

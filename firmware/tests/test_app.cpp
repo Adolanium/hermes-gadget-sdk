@@ -70,6 +70,11 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
     return true;
   }
   void close() override { ++closes; }
+  int restarts = 0;
+  void close_for_reconnect() override {
+    ++restarts;
+    close();
+  }
 
   // Storage
   std::map<std::string, std::string> kv;
@@ -1192,6 +1197,13 @@ TEST("app: traffic_at counts every frame from Hermes but its heartbeat ping") {
   r.advance(1000);
   r.app.on_transport_text("{not json");  // dropped, but not a ping either
   CHECK_EQ(r.app.traffic_at(), r.fake.clock);
+}
+
+TEST("app: console reconnect requests an intentional transport restart") {
+  Rig r;
+  r.bring_online(true);
+  CHECK_EQ(r.app.console("reconnect"), std::string("@ok reconnect"));
+  CHECK_EQ(r.fake.restarts, 1);
 }
 
 TEST("app: console reconfigures the server and reconnects") {

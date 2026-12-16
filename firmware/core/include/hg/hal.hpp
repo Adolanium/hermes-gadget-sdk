@@ -127,6 +127,8 @@ class Transport {
   virtual bool send_text(std::string_view text) = 0;
   virtual bool send_binary(const uint8_t* data, size_t len) = 0;
   virtual void close() = 0;
+  // A deliberate restart says nothing about the health of the underlying link.
+  virtual void close_for_reconnect() { close(); }
 };
 
 // Small persistent key/value store (NVS on ESP32).

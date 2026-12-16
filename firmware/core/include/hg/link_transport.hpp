@@ -20,6 +20,7 @@ class LinkTransport final : public Transport {
   bool send_text(std::string_view text) override { return live_ && target().send_text(text); }
   bool send_binary(const uint8_t* data, size_t len) override { return live_ && target().send_binary(data, len); }
   void close() override;
+  void close_for_reconnect() override;
 
   // From the port: the active transport's session opened, or ended.
   void on_open();

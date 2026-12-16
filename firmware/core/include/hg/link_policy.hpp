@@ -42,6 +42,8 @@ class LinkPolicy {
   bool available(const LinkInputs& in, uint32_t now_ms) const { return next(in, now_ms) != LinkPath::None; }
   // Whether to end the live session on `active` so the next connect uses next().
   bool should_switch(LinkPath active, const LinkInputs& in, uint32_t now_ms) const;
+  // Commit the decision just before closing the old session.
+  bool begin_switch(LinkPath active, const LinkInputs& in, uint32_t now_ms);
 
  private:
   bool wifi_fallen(uint32_t now_ms) const;

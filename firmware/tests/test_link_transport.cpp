@@ -110,3 +110,59 @@ TEST("link transport: a disappearing phone never starts a Wi-Fi session in phone
   r.link.connect("ws://h:1/g", "p");
   CHECK_EQ(r.phone.connects, 1);
 }
+
+namespace {
+void open_phone(Rig& r) {
+  r.policy.session_failed(hg::LinkPath::Wifi, 0);
+  r.now = 10000;
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(r.link.active() == hg::LinkPath::Phone);
+  r.link.on_open();
+}
+}  // namespace
+
+TEST("link transport: stopping the probe after a recovery switch still tries Wi-Fi") {
+  Rig r;
+  open_phone(r);
+  r.policy.wifi_probe(true, r.now);
+  r.now += 10000;
+  CHECK(r.link.switch_if_wanted());
+  r.policy.wifi_probe(false, r.now);  // the port disarms in the same loop
+  r.now += 1000;  // the app's delayed reconnect
+  r.link.connect("ws://h:1/g", "p");
+  CHECK_EQ(r.wifi.connects, 1);
+  CHECK(!r.link.switch_if_wanted());  // give the new connection a chance to open
+  r.link.close();  // the recovered path itself times out
+  r.now += 10000;
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(r.link.active() == hg::LinkPath::Phone);
+}
+
+TEST("link transport: a busy pause still needs a fresh recovery interval") {
+  Rig r;
+  open_phone(r);
+  r.policy.wifi_probe(true, r.now);
+  r.inputs.busy = true;
+  r.now += 10000;
+  CHECK(!r.link.switch_if_wanted());
+  r.policy.wifi_probe(false, r.now);
+  r.inputs.busy = false;
+  r.policy.wifi_probe(true, r.now);
+  r.now += 9999;
+  CHECK(!r.link.switch_if_wanted());
+  ++r.now;
+  CHECK(r.link.switch_if_wanted());
+}
+
+TEST("link transport: manual reconnect keeps the phone but a peer failure tries Wi-Fi") {
+  Rig r;
+  open_phone(r);
+  r.link.close_for_reconnect();
+  r.link.on_closed();  // a late close event
+  r.link.connect("ws://h:1/g", "p");
+  CHECK_EQ(r.phone.connects, 2);
+  r.link.on_open();
+  r.link.on_closed();
+  r.link.connect("ws://h:1/g", "p");
+  CHECK_EQ(r.wifi.connects, 1);
+}

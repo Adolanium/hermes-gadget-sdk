@@ -497,7 +497,7 @@ void App::on_tunnel(bool up, std::string_view detail) {
 // `tailnet` or `ts_key` changed: a session that went the wrong way starts again.
 void App::tailnet_reconfigured() {
   if (transport_active_) {
-    hal_.transport->close();
+    hal_.transport->close_for_reconnect();
     drop_session("reconfigured");
   }
   backoff_ = 0;
@@ -3590,7 +3590,7 @@ std::string App::console(std::string_view raw) {
       // Reconnect with the new endpoint or credentials.
       fatal_.clear();
       if (phase_ != Phase::Boot && phase_ != Phase::NoNetwork) {
-        hal_.transport->close();
+        hal_.transport->close_for_reconnect();
         drop_session("reconfigured");
       }
       backoff_ = 0;
@@ -3640,7 +3640,7 @@ std::string App::console(std::string_view raw) {
   }
   if (cmd == "reconnect") {
     if (phase_ != Phase::Boot && phase_ != Phase::NoNetwork) {
-      hal_.transport->close();
+      hal_.transport->close_for_reconnect();
       drop_session("manual reconnect");
     }
     backoff_ = 0;
