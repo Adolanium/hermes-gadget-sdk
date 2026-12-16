@@ -131,7 +131,8 @@ class App {
  public:
   App(Hal& hal, DeviceProfile profile);
 
-  void begin();
+  // A recovery boot without entropy may reuse a valid key but must not generate one.
+  void begin(bool entropy_ready = true);
   void tick();
 
   // --- events from the port -------------------------------------------------
