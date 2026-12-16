@@ -25,6 +25,7 @@ constexpr UBaseType_t kTxReserved = 4;      // closed and pong frames always fit
 constexpr UBaseType_t kTxBulkReserve = 12;  // media is refused first
 constexpr uint32_t kStallTimeoutMs = 5000;  // no credits back from the phone
 constexpr uint32_t kStarvedTimeoutMs = 5000;  // no Bluetooth buffer, or the channel stays busy
+constexpr uint32_t kKeepAwakeMs = 5000;        // GATT notify while a channel is open: L2CAP data doesn't wake an iPhone app
 constexpr uint32_t kTickMs = 1000;            // RelayLink::tick, for the session's pings
 constexpr uint32_t kRetryMs = 10;             // waiting for a Bluetooth buffer
 BleRelayTransport* g_self = nullptr;
@@ -287,6 +288,10 @@ void BleRelayTransport::on_tick(ble_npl_event*) {
   ble_npl_callout_reset(&g_tick, ble_npl_time_ms_to_ticks32(kTickMs));
   if (self->stalled_ && now_ms() - self->stalled_since_ms_ >= kStallTimeoutMs) {
     if (ble_l2cap_chan* chan = self->chan_.load()) self->drop_channel(chan, "no credits from the phone for 5 s");
+  }
+  if (self->chan_.load() && now_ms() - self->nudged_ms_ >= kKeepAwakeMs) {
+    self->nudged_ms_ = now_ms();
+    self->phone_->nudge_relay();
   }
   ble_l2cap_chan* finished = nullptr;
   {

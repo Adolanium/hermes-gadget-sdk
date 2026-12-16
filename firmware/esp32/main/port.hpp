@@ -1067,6 +1067,8 @@ class PhoneLink {
   bool ready() const;
   // Sets the relay characteristic's "relay wanted" flag and notifies the phone.
   void set_relay_wanted(bool wanted);
+  // Notifies the relay characteristic again, unchanged: keeps the phone app awake.
+  void nudge_relay();
 };
 
 // Hermes through the phone (port_ble_relay.cpp): an L2CAP channel to the phone
@@ -1134,6 +1136,7 @@ class BleRelayTransport final : public hg::Transport {
   size_t at_ = 0;
   bool stalled_ = false;  // an SDU waits for credits; TX_UNSTALLED resumes
   uint32_t stalled_since_ms_ = 0;
+  uint32_t nudged_ms_ = 0;  // host task: last keep-awake notify
   bool starved_ = false;  // waiting for a Bluetooth buffer or the channel to free up
   uint32_t starved_since_ms_ = 0;
   uint8_t* rx_ = nullptr;  // kSdu bytes, made in begin()
