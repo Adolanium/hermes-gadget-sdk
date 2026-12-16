@@ -4775,25 +4775,27 @@ TEST("Wi-Fi setup: the tailnet fields are optional and the auth key is checked")
   CHECK_EQ(std::string(kept.server), std::string("ws://100.71.189.23:8765/gadget"));  // untouched on failure
 }
 
-TEST("Wi-Fi setup: each failed write blocks success and resubmitting completes a partial save") {
+TEST("Wi-Fi setup: each failed write restores old settings before a retry") {
   hg::DeviceProfile profile = Rig::touch_profile();
   profile.tailnet = true;
   hg::WifiCredentials c{"New", "example pass", "ws://new:8765/gadget", true, true,
                         "tskey-auth-kTEST123-abcdefghijklmnop"};
-  for (const std::string key : {"wifi_nets", "wifi_ssid", "wifi_pass", "server", "ts_key", "tailnet"}) {
+  for (const std::string key : {"wifi_undo", "wifi_nets", "wifi_ssid", "wifi_pass", "server", "ts_key", "tailnet"}) {
     Rig r(profile);
     r.fake.kv = {{"wifi_ssid", "Old"}, {"wifi_pass", "previous"}, {"server", "ws://old:8765/gadget"}};
     r.app.begin();
+    const auto before = r.fake.kv;
+    int changes = 0;
+    r.app.on_setting_changed = [&](std::string_view) { ++changes; };
     r.fake.fail_key = key;
     CHECK(!r.app.save_wifi_setup(c));
-    CHECK(!r.fake.kv.count("tailnet"));
-    if (key == "server") {
-      CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("New"));
-      CHECK_EQ(r.fake.kv["server"], std::string("ws://old:8765/gadget"));
-    }
+    CHECK(r.fake.kv == before);
+    CHECK_EQ(changes, 0);
+    CHECK_EQ(r.app.server_url(), std::string("ws://old:8765/gadget"));
+    r.fake.fail_key.clear();
+    CHECK_EQ(r.app.console("wifi join Old"), std::string("@ok wifi join"));
     CHECK(r.app.console("diag").find(c.password) == std::string::npos);
     CHECK(r.app.status_json().find(c.ts_key) == std::string::npos);
-    r.fake.fail_key.clear();
     CHECK(r.app.save_wifi_setup(c));
     CHECK_EQ(r.fake.kv["wifi_ssid"], std::string(c.ssid));
     CHECK_EQ(r.fake.kv["wifi_pass"], std::string(c.password));
@@ -4801,6 +4803,47 @@ TEST("Wi-Fi setup: each failed write blocks success and resubmitting completes a
     CHECK_EQ(r.fake.kv["ts_key"], std::string(c.ts_key));
     CHECK_EQ(r.fake.kv["tailnet"], std::string("on"));
   }
+}
+
+TEST("Wi-Fi setup: a reboot during rollback keeps the entire previous configuration") {
+  auto profile = Rig::touch_profile();
+  profile.tailnet = true;
+  Rig r(profile);
+  r.fake.kv = {{"wifi_undo", R"({"wifi_nets":null,"wifi_ssid":"Old","wifi_pass":"previous","server":"ws://old","ts_key":null,"tailnet":"on"})"},
+               {"wifi_ssid", "New"}, {"wifi_pass", "replacement"}, {"server", "ws://new"}, {"tailnet", "off"}};
+  r.fake.fail_key = "wifi_ssid";  // even restoring the first network is blocked
+  r.app.begin();
+  CHECK_EQ(r.app.server_url(), std::string("ws://old"));
+  CHECK(r.app.console("wifi list").find("Old") != std::string::npos);
+  CHECK(r.app.console("wifi list").find("New") == std::string::npos);
+  CHECK(r.app.console("get tailnet").find("on") != std::string::npos);
+  CHECK(r.app.console("set server ws://other").find("@error") == 0);
+  CHECK(r.fake.kv.count("wifi_undo"));
+  r.fake.fail_key.clear();
+  hg::App reboot(r.hal, profile);
+  reboot.begin();
+  CHECK(!r.fake.kv.count("wifi_undo"));
+  CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("Old"));
+  CHECK_EQ(r.fake.kv["wifi_pass"], std::string("previous"));
+  CHECK_EQ(r.fake.kv["server"], std::string("ws://old"));
+  CHECK_EQ(r.fake.kv["tailnet"], std::string("on"));
+}
+
+TEST("Wi-Fi forget: a failed password erase still tells the port to leave the removed network") {
+  Rig r;
+  r.app.begin();
+  CHECK_EQ(r.app.console("wifi add Old previous"), std::string("@ok wifi add"));
+  bool notified = false;
+  r.app.on_setting_changed = [&](std::string_view key) { notified = key == "wifi_nets"; };
+  r.fake.fail_key = "wifi_pass";
+  CHECK(r.app.console("wifi forget Old").find("@error") == 0);
+  CHECK(notified);
+  CHECK(r.app.console("wifi list").find("Old") == std::string::npos);
+  CHECK(r.fake.kv.count("wifi_pass"));
+  CHECK(r.app.console("set wifi_pass").find("@error") == 0);
+  r.fake.fail_key.clear();
+  CHECK_EQ(r.app.console("set wifi_pass"), std::string("@ok wifi_pass"));
+  CHECK(!r.fake.kv.count("wifi_pass"));
 }
 
 TEST("Wi-Fi setup: an open network must clear the old password") {

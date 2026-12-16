@@ -140,6 +140,9 @@ void Wifi::join(const std::string& ssid, const std::string& password) {
   retry_.connected();  // nothing pending until this join is under way
   hold_while_attempting();
   esp_wifi_disconnect();
+  link_up_ = false;
+  ssid_.clear();
+  password_.clear();
   if (ssid.empty() || ssid.size() > 32 || password.size() > 64) {
     events::post(EventType::NetDown, "Wi-Fi not configured", 20);
     return;
@@ -153,6 +156,7 @@ void Wifi::join(const std::string& ssid, const std::string& password) {
 }
 
 void Wifi::reconfigure() {
+  save_failed_ = false;  // this join uses saved settings, not the rejected trial
   joining_ = false;
   candidate_ = {};
   networks_ = hg::WifiNetworks::load(*storage_);
@@ -171,7 +175,7 @@ void Wifi::networks_changed() {
   if (networks_.dirty()) networks_.save(*storage_);
   forget_unsaved_ap();
   // On the device's network, the device has moved it first (connected()).
-  const bool on_first = link_up_ && !networks_.empty() && networks_.all()[0].ssid == ssid_ &&
+  const bool on_first = !save_failed_ && link_up_ && !networks_.empty() && networks_.all()[0].ssid == ssid_ &&
                         networks_.all()[0].password == password_;
   if (on_first) pick_.reset(networks_.size());
   else reconfigure();
@@ -195,7 +199,11 @@ void Wifi::disconnected() {
 }
 
 bool Wifi::connected(hg::App& app) {
-  if (save_failed_) return false;
+  if (save_failed_ || !configured_ || (joining_ && wait_disconnect_)) return false;
+  // An IP event from the rejected trial can arrive after a saved join starts.
+  wifi_ap_record_t ap = {};
+  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
+      std::strncmp(reinterpret_cast<const char*>(ap.ssid), ssid_.c_str(), sizeof(ap.ssid)) != 0) return false;
   retry_.connected();
   pick_.connected();
   hold_while_attempting();
@@ -206,10 +214,6 @@ bool Wifi::connected(hg::App& app) {
     pick_.reset(networks_.size());
   }
   if (!joining_) return true;
-  if (wait_disconnect_) return false;
-  wifi_ap_record_t ap = {};
-  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
-      std::strncmp(reinterpret_cast<const char*>(ap.ssid), candidate_.ssid, sizeof(ap.ssid)) != 0) return false;
   const bool saved = app.save_wifi_setup(candidate_);
   candidate_ = {};
   joining_ = false;
@@ -217,6 +221,7 @@ bool Wifi::connected(hg::App& app) {
     // Do not use a previous Hermes endpoint on the trial network. Keep the portal
     // available for another submission and reload storage when the owner closes it.
     save_failed_ = true;
+    link_up_ = false;
     configured_ = false;
     esp_wifi_disconnect();
     std::lock_guard<std::mutex> lock(setup_mutex_);

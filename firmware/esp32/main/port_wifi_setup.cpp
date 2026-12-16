@@ -108,6 +108,7 @@ std::string Wifi::start_setup() {
       ap_name_ = name;
       ap_password_ = random_hex(8);
       nonce_ = random_hex(16);
+      setup_attempt_ = 0;
       setup_state_ = "ready";
       accepting_setup_ = true;
     }
@@ -204,15 +205,15 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
     auto result = hg::json::Value::object();
     {
       std::lock_guard<std::mutex> lock(self->setup_mutex_);
-      result.set("nonce", self->nonce_).set("state", self->setup_state_);
+      result.set("nonce", self->nonce_).set("state", self->setup_state_).set("attempt", self->setup_attempt_);
     }
-    result.set("ssid", self->storage_->get("wifi_ssid").value_or(CONFIG_HG_DEFAULT_WIFI_SSID));
-    result.set("server", self->storage_->get("server").value_or(CONFIG_HG_DEFAULT_SERVER_URL));
+    result.set("ssid", hg::WifiNetworks::read_setting(*self->storage_, "wifi_ssid").value_or(CONFIG_HG_DEFAULT_WIFI_SSID));
+    result.set("server", hg::WifiNetworks::read_setting(*self->storage_, "server").value_or(CONFIG_HG_DEFAULT_SERVER_URL));
     if (TailnetLink::supported()) {
       // Whether the board can reach Hermes over a tailnet, as the settings stand; never the key.
       auto tailnet = hg::json::Value::object();
-      tailnet.set("on", self->storage_->get("tailnet").value_or("off") == "on")
-          .set("key", !self->storage_->get("ts_key").value_or("").empty());
+      tailnet.set("on", hg::WifiNetworks::read_setting(*self->storage_, "tailnet").value_or("off") == "on")
+          .set("key", !hg::WifiNetworks::read_setting(*self->storage_, "ts_key").value_or("").empty());
       result.set("tailnet", tailnet);
     }
     httpd_resp_set_type(req, "application/json");
@@ -232,6 +233,7 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
     if (size <= 0) return error_response(req, "408 Request Timeout", "Request timed out. Try again.");
     received += static_cast<size_t>(size);
   }
+  unsigned attempt;
   hg::WifiCredentials credentials;
   std::string error;
   {
@@ -242,9 +244,13 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
       return error_response(req, "503 Service Unavailable", "Device busy. Try again.");
     self->accepting_setup_ = false;
     self->setup_state_ = "joining";
+    // A failed join or save lets a different phone submit before the first polls again.
+    attempt = ++self->setup_attempt_;
   }
+  auto result = hg::json::Value::object();
+  result.set("state", "joining").set("attempt", attempt);
   httpd_resp_set_type(req, "application/json");
-  return httpd_resp_sendstr(req, "{\"state\":\"joining\"}");
+  return httpd_resp_sendstr(req, result.dump().c_str());
 }
 
 }  // namespace hgp

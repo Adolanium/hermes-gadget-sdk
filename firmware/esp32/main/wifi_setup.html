@@ -45,26 +45,44 @@ const server = document.querySelector('#server');
 const tailnet = document.querySelector('#tailnet');
 const tnOn = document.querySelector('#tn_on');
 const tsKey = document.querySelector('#ts_key');
-let nonce = '', waiting = false, hasTailnet = false;
-async function readState(initial = false) {
+let nonce = '', hasTailnet = false, generation = 0;
+async function readState(current, attempt = 0) {
+  if (current !== generation) return;
+  let waiting = !!nonce;
   try {
     const response = await fetch('/api/setup', {cache:'no-store'});
     if (!response.ok) throw new Error();
     const data = await response.json();
-    nonce = data.nonce;
-    if (initial) {
+    if (current !== generation) return;
+    if (!nonce) {
+      nonce = data.nonce;
       ssid.value = data.ssid; server.value = data.server;
       if (data.tailnet) {
         hasTailnet = true; tailnet.hidden = false; tnOn.checked = data.tailnet.on;
         if (data.tailnet.key) document.querySelector('#ts_hint').textContent = 'A key is saved. Leave this empty to keep it.';
       }
     }
+    if (nonce !== data.nonce) {
+      button.disabled = true;
+      status.textContent = 'This setup session ended. Reload the page to check the current settings.';
+      return;
+    }
+    if (attempt && data.attempt !== attempt) {
+      button.disabled = true;
+      status.textContent = 'Another setup attempt replaced yours. Reload the page to check the current settings.';
+      return;
+    }
+    if (!attempt && data.state === 'connected') {
+      button.disabled = true;
+      status.textContent = 'Setup has already finished on this gadget. Reload the page to check the saved settings.';
+      return;
+    }
     if (data.state === 'connected') {
       waiting = false; button.disabled = true;
       status.textContent = 'Wi-Fi connected and settings saved. Reconnect your phone to your usual network. The gadget will now contact Hermes.';
     } else if (data.state === 'save_failed') {
       waiting = false; button.disabled = false;
-      status.textContent = 'Wi-Fi worked, but some settings could not be saved. Check all fields, re-enter any password and new tailnet key, and try again. If this continues, use USB setup.';
+      status.textContent = 'Settings were not saved. Try again or check storage over USB.';
     } else if (data.state === 'failed') {
       waiting = false; button.disabled = false;
       status.textContent = 'Could not connect. Previous settings were kept. Check the network name and password, then try again.';
@@ -72,24 +90,30 @@ async function readState(initial = false) {
       waiting = true; button.disabled = true;
       status.textContent = 'Checking Wi-Fi. This can take 30 seconds. If your phone disconnects, rejoin the gadget network.';
     } else {
-      button.disabled = false; status.textContent = 'Ready to connect.';
+      waiting = false; button.disabled = false; status.textContent = 'Ready to connect.';
     }
   } catch {
+    if (current !== generation) return;
     status.textContent = 'Cannot reach the gadget. Check its screen and rejoin its temporary Wi-Fi network. Reload this page after reconnecting.';
   }
-  if (waiting) setTimeout(() => readState(), 1500);
+  if (waiting) setTimeout(() => readState(current, attempt), 1500);
 }
 form.addEventListener('submit', async event => {
-  event.preventDefault(); button.disabled = true;
+  event.preventDefault();
+  if (button.disabled) return;
+  const current = ++generation;
+  button.disabled = true;
   try {
     const response = await fetch('/api/setup', {method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify(Object.assign({ssid:ssid.value,password:password.value,server:server.value,nonce},
         hasTailnet ? {tailnet:tnOn.checked,ts_key:tsKey.value} : {}))});
     const data = await response.json();
     if (!response.ok) { status.textContent = data.error; button.disabled = false; return; }
-    password.value = ''; tsKey.value = ''; waiting = true; await readState();
+    password.value = ''; tsKey.value = '';
+    if (!Number.isInteger(data.attempt) || data.attempt <= 0) throw new Error();
+    await readState(current, data.attempt);
   } catch { status.textContent = 'Connection interrupted. Rejoin the gadget network and reload this page.'; button.disabled = false; }
 });
-readState(true);
+readState(generation);
 </script>
 </html>

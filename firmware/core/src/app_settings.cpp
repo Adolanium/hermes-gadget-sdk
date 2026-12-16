@@ -707,13 +707,17 @@ bool App::save_wifi_setup(const WifiCredentials& credentials) {
   if (!hal_.storage) return false;
   WifiNetworks networks = WifiNetworks::load(*hal_.storage);
   networks.put_first(credentials.ssid, credentials.password, true);
-  if (!networks.save(*hal_.storage)) return false;
-  if (console(std::string("set server ") + credentials.server) != "@ok server") return false;
-  if (!credentials.tailnet_given) return true;
-  // The key first: enabling the node uses whatever key is saved.
-  if (credentials.ts_key[0] && console(std::string("set ts_key ") + credentials.ts_key) != "@ok ts_key")
-    return false;
-  return console(credentials.tailnet_on ? "set tailnet on" : "set tailnet off") == "@ok tailnet";
+  if (credentials.tailnet_given && credentials.ts_key[0] && !valid_tailnet_key(credentials.ts_key)) return false;
+  if (!networks.save_setup(*hal_.storage, credentials)) return false;
+  load_settings();
+  fatal_.clear();
+  tailnet_reconfigured();  // reconnect once, with the committed endpoint and tailnet settings
+  if (on_setting_changed) {
+    on_setting_changed("server");
+    if (credentials.tailnet_given) on_setting_changed("tailnet");
+  }
+  update_model();
+  return true;
 }
 
 void App::close_wifi_setup() {
@@ -763,8 +767,12 @@ std::string App::wifi_command(std::string_view line) {
   } else {
     return kUsage;
   }
-  if (!networks.save(*hal_.storage)) return "@error could not save the network list";
-  if (on_setting_changed) on_setting_changed("wifi_nets");
+  const bool saved = networks.save(*hal_.storage);
+  // The list and SSID can already be gone when erasing the old password fails.
+  if ((saved || sub == "forget") && on_setting_changed) on_setting_changed("wifi_nets");
+  if (!saved && sub == "forget" && networks.empty() && !hal_.storage->get("wifi_ssid") &&
+      hal_.storage->get("wifi_pass")) return "@error network removed; run set wifi_pass to clear the old password";
+  if (!saved) return "@error could not save the network list";
   return "@ok wifi " + sub;
 }
 
