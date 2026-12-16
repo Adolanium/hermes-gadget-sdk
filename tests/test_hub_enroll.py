@@ -90,3 +90,37 @@ def test_approval_over_the_connection_confirms_the_record(devserver, loop_thread
     loop_thread.run(session.set_paired(True))
     assert device_id not in hub.store.pending()
     assert hub.store.devices()[device_id]["pending"] is False
+
+
+@pytest.mark.parametrize("revoke", [False, True])
+def test_live_approval_with_a_stalled_greeting(devserver, loop_thread, monkeypatch, revoke):
+    import asyncio
+
+    hub, brain, url = devserver(require_pairing=True)
+    device_id, _ = _enroll(url, "pending")
+    messages = []
+
+    class Recorder:
+        remote_address = ("127.0.0.1", 1)
+
+        async def send(self, frame):
+            messages.append(json.loads(frame))
+
+    async def approve():
+        started = asyncio.Event()
+
+        async def stalled(session):
+            started.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(brain, "agent_name", stalled)
+        session = hubmod.DeviceSession(hub, Recorder(), {"device_id": device_id})
+        pending = asyncio.create_task(session.set_paired(True))
+        await asyncio.wait_for(started.wait(), 1)
+        if revoke:
+            await session.set_paired(False)
+        await asyncio.wait_for(pending, 1)
+
+    loop_thread.run(approve())
+    assert [m["type"] for m in messages] == ["unpaired" if revoke else "paired"]
+    assert "name" not in messages[0]

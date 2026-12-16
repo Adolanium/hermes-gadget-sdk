@@ -174,6 +174,51 @@ def test_old_firmware_gets_no_roster_and_an_untouched_source(hermes_home, gadget
     assert event.source.profile is None
 
 
+def test_a_paired_device_is_welcomed_with_the_default_profiles_own_name(hermes_home, gadget):
+    """welcome.name carries the default profile's display name, to an approved device only (#362)."""
+    import os
+    from hermes_gadget_plugin import protocol
+
+    key = os.urandom(32)
+    with _RawDevice(gadget.url, key, {}) as device:
+        assert "name" not in device.welcome  # no display name: the device keeps "Hermes"
+    (hermes_home / "profile.yaml").write_text("display_name: Fu\u0308chur\n", encoding="utf-8")
+    with _RawDevice(gadget.url, key, {}) as device:
+        assert device.welcome["paired"] is False and "name" not in device.welcome
+    gadget.authorized.add(protocol.device_id_for_key(key))
+    caps = {"display": {"charset": "latin1-cyrillic"}}
+    with _RawDevice(gadget.url, key, caps) as device:
+        assert device.welcome["paired"] is True and device.welcome["name"] == "Füchur"
+    (hermes_home / "profile.yaml").write_text("display_name: Čech Ёж\n", encoding="utf-8")
+    with _RawDevice(gadget.url, key, caps) as device:
+        assert device.welcome["name"] == "Cech Ёж"
+    with _RawDevice(gadget.url, key, {}) as device:
+        assert device.welcome["name"].startswith("Cech") and device.welcome["name"].isascii()
+
+
+def test_slow_greeting_does_not_hold_up_welcome(gadget, monkeypatch):
+    import os
+    import threading
+    from hermes_gadget_plugin import protocol
+
+    started, release = threading.Event(), threading.Event()
+
+    def stalled(profile, charset):
+        started.set()
+        release.wait(3)
+        return "Too late"
+
+    key = os.urandom(32)
+    gadget.authorized.add(protocol.device_id_for_key(key))
+    monkeypatch.setattr(gadget.adapter, "_read_agent_name", stalled)
+    try:
+        with _RawDevice(gadget.url, key, {}) as device:
+            assert started.is_set() and device.welcome["paired"]
+            assert "name" not in device.welcome
+    finally:
+        release.set()
+
+
 def _dashboard_labels(device, seconds):
     """The session labels of each dashboard the device gets within ``seconds``."""
     import time
@@ -684,6 +729,35 @@ def test_a_routed_device_gets_the_face_of_the_profile_its_route_names(routing_ri
     (home / "profiles" / "ops" / "gateway.parked").touch()
     runner._profile_adapters = {}
     assert asyncio.run(adapter.face(session)) is None  # Hermes refuses the route: no profile's face
+
+
+def test_the_greeting_names_the_default_profile_or_the_one_a_route_sends_the_device_to(routing_rig):
+    """display_name, else the Desktop Bots title; an id is no name. A switching device's other profiles
+    are named by the roster, so its name stays the default profile's (#362)."""
+    import asyncio
+
+    from gateway.config import Platform
+    from gateway.pairing import PairingStore
+    from gateway.run import _profile_runtime_scope
+
+    runner, adapter, home = routing_rig
+    adapter.set_authorization_check(runner._make_adapter_auth_check(Platform("gadget")))
+    adapter._owner_check = lambda *a, **kw: True
+
+    session = _session("ops")
+    session.charset = "ascii"
+    assert asyncio.run(adapter.agent_name(session)) is None
+    (home / "profile.yaml").write_text("ui_meta:\n  hermes-bots:\n    title: Fuchur Bot\n")
+    assert asyncio.run(adapter.agent_name(session)) == "Fuchur Bot"
+    (home / "profile.yaml").write_text("display_name: Fuchur\nui_meta:\n  hermes-bots:\n    title: Fuchur Bot\n")
+    assert asyncio.run(adapter.agent_name(session)) == "Fuchur"  # on ops, still the default profile's
+    (home / "profiles" / "ops" / "profile.yaml").write_text("display_name: Operations Desk\n")
+    runner.config.profile_routes = _ops_route(DEVICE)
+    assert asyncio.run(adapter.agent_name(session)) is None  # routed to ops, which hasn't approved the device
+    ops = runner.pairing_stores["ops"] = PairingStore(profile="ops")
+    with _profile_runtime_scope(home / "profiles" / "ops"):
+        ops.approve_code("gadget", ops.generate_code("gadget", DEVICE, "Kitchen"))
+    assert asyncio.run(adapter.agent_name(session)) == "Operations Desk"
 
 
 @pytest.mark.parametrize("ops", ["served", "parked"])
