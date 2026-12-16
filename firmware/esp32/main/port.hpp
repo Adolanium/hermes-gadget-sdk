@@ -91,6 +91,7 @@ struct PhoneSample {
   enum class Kind : uint8_t { Passkey, Paired, Failed, Status };
   Kind kind;
   uint32_t passkey;  // Passkey: the code to show
+  uint32_t window;   // Passkey and outcome belong to this pairing window
   uint8_t paired;    // Status: phones paired
   bool connected;    // Status: one is connected now
 };
@@ -1078,6 +1079,7 @@ class PhoneLink {
   bool forget();  // waits for the host to confirm the erase
   static bool allows_command(uint32_t generation);
   static bool current_generation(uint32_t generation);
+  static bool current_pairing(uint32_t window);
   void set_name(const std::string& name);
   // A bonded phone is connected over an encrypted, authenticated link.
   bool ready() const;
