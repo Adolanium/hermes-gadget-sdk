@@ -1,0 +1,140 @@
+# Waveshare ESP32-S3-Touch-LCD-1.83. Wiring and driver settings follow Hermes main/board.cpp and the ESP32 ports.
+devices:
+  - name: pmic_axp2101
+    type: custom
+    chip: axp2101
+    init_skip: true
+    config:
+      addr: 0x34
+      scl_speed_hz: 400000
+      aldo1_mv: 3300.0
+      has_pwr_key: true
+      battery_curve: ''
+      battery_charge_curve: ''
+    peripherals:
+      - i2c_master
+  - name: power_audio_axp
+    type: power_ctrl
+    sub_type: custom
+    peripherals:
+      - i2c_master
+  - name: display_lcd
+    type: display_lcd
+    chip: st7789
+    sub_type: spi
+    config:
+      x_max: 240
+      y_max: 284
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+      invert_color: true
+      need_reset: true
+      io_spi_config:
+        cs_gpio_num: 5
+        dc_gpio_num: 4
+        spi_mode: 0
+        pclk_hz: 24000000
+        trans_queue_depth: 4
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      lcd_panel_config:
+        reset_gpio_num: 38
+        bits_per_pixel: 16
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        flags:
+          reset_active_high: false
+    peripherals:
+      - spi_name: spi_display
+  - name: lcd_backlight
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 100
+    peripherals:
+      - ledc_name: ledc_backlight
+  # Release reset before the BMGR I2C address probe.
+  - name: touch_reset
+    type: custom
+    chip: cst816
+    config:
+      hold_ms: 10
+      settle_ms: 50
+      irq_periph: ''
+    peripherals:
+      - gpio_touch_reset
+  - name: lcd_touch
+    type: lcd_touch
+    chip: cst816
+    sub_type: i2c
+    depends_on: touch_reset
+    config:
+      io_i2c_config:
+        scl_speed_hz: 400000
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        control_phase_bytes: 1
+        transaction_timeout_ms: 20
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 240
+        y_max: 284
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr:
+          - 0x2A
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    config:
+      adc_enabled: false
+      dac_enabled: true
+      sys_cfg:
+        no_mclk: false
+    peripherals:
+      - pa_name: gpio_pa_control
+        active_level: 1
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+    power_ctrl_device: power_audio_axp
+  - name: audio_adc
+    type: audio_codec
+    chip: es7210
+    config:
+      adc_enabled: true
+      dac_enabled: false
+      sys_cfg:
+        no_mclk: true
+      adc_cfg:
+        label:
+          - FL
+          - FR
+          - NA
+          - NA
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x80
+        frequency: 100000
+    power_ctrl_device: power_audio_axp
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      enable_power_save: false
+      disable_pull: false
+    peripherals:
+      - gpio_name: gpio_boot_button

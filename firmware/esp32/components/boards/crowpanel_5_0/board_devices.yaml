@@ -1,0 +1,76 @@
+devices:
+  - name: display_lcd
+    type: display_lcd
+    sub_type: rgb
+    chip: ili6122
+    config:
+      frame_format: RGB565_LE
+      bits_per_pixel: 16
+      need_reset: true
+      rgb_panel_config:
+        clk_src: LCD_CLK_SRC_PLL160M
+        data_width: 16
+        in_color_format: LCD_COLOR_FMT_RGB565
+        out_color_format: LCD_COLOR_FMT_RGB565
+        num_fbs: 1
+        bounce_buffer_size_px: 16000
+        hsync_gpio_num: 39
+        vsync_gpio_num: 41
+        de_gpio_num: 40
+        pclk_gpio_num: 0
+        disp_gpio_num: -1
+        data_gpio_nums: [8, 3, 46, 9, 1, 5, 6, 7, 15, 16, 4, 45, 48, 47, 21, 14]
+        timings:
+          pclk_hz: 15000000
+          h_res: 800
+          v_res: 480
+          hsync_pulse_width: 4
+          hsync_back_porch: 43
+          hsync_front_porch: 8
+          vsync_pulse_width: 4
+          vsync_back_porch: 12
+          vsync_front_porch: 8
+          flags:
+            hsync_idle_low: false
+            vsync_idle_low: false
+            de_idle_high: false
+            pclk_active_neg: true
+            pclk_idle_high: false
+        flags:
+          fb_in_psram: true
+
+  - name: lcd_brightness
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 80
+    peripherals:
+      - ledc_name: ledc_backlight
+
+  - name: lcd_touch
+    type: lcd_touch
+    sub_type: i2c
+    chip: gt911
+    dependencies:
+      espressif/esp_lcd_touch_gt911: "^1"
+      espressif/esp_lcd_touch_tt21100: "^1"
+    config:
+      io_i2c_config:
+        control_phase_bytes: 1
+        lcd_cmd_bits: 16
+        lcd_param_bits: 0
+        scl_speed_hz: 100000
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 800
+        y_max: 480
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr: [0xba, 0x28, 0x48]

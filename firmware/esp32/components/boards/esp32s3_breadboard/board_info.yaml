@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+board: esp32s3_breadboard
+chip: esp32s3
+version: 1.0.0
+description: Hermes ESP32-S3 breadboard
+manufacturer: Hermes Gadget

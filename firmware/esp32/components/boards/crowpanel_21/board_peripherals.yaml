@@ -1,0 +1,34 @@
+peripherals:
+  - name: i2c_master
+    type: i2c
+    role: master
+    config:
+      port: 0
+      pins:
+        sda: 38
+        scl: 39
+      enable_internal_pullup: true
+      glitch_count: 7
+  - name: ledc_backlight
+    type: ledc
+    config:
+      gpio_num: 6
+      speed_mode: LEDC_LOW_SPEED_MODE
+      channel: LEDC_CHANNEL_1
+      timer_sel: LEDC_TIMER_1
+      freq_hz: 5000
+      duty_resolution: LEDC_TIMER_10_BIT
+      duty: 0
+      output_invert: false
+  - name: gpio_encoder_a
+    type: gpio
+    config:
+      pin: 42
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+  - name: gpio_encoder_b
+    type: gpio
+    config:
+      pin: 4
+      mode: GPIO_MODE_INPUT
+      pull_up: true

@@ -1,0 +1,5 @@
+board: m5stack_stopwatch
+chip: esp32s3
+version: 1.0.0
+description: M5Stack StopWatch (C152)
+manufacturer: M5Stack

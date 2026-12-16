@@ -30,12 +30,10 @@ pytest                                # Python tests; Hermes ones skip without a
 
 [docs/porting.md](docs/porting.md) walks through it. A complete board PR has:
 
-- [ ] `firmware/esp32/main/board.cpp`: the board's pins and parts, and its name in `HG_BOARD_NAME`
-- [ ] `firmware/esp32/main/Kconfig.projbuild`: a choice for it
-- [ ] `firmware/esp32/boards/<board>/sdkconfig.defaults`: target, flash size, PSRAM mode and the board choice. The build checks that every line took effect.
-- [ ] `firmware/esp32/boards/<board>/board.json`: the name and one-line description the browser installer shows
-- [ ] `firmware/esp32/platformio.ini`: an environment for it, which also puts it in the next release
-- [ ] Confirm CI builds the environment; it finds boards in `platformio.ini`, and a PR that adds one builds it
+- [ ] A Board Manager 0.7.6 package under `firmware/esp32/components/boards/` or an auto-amend under `firmware/esp32/components/board_overlays/` for a managed board. [Package schema](firmware/esp32/components/boards/README.md)
+- [ ] `firmware/esp32/boards/<profile>/bmgr.env` names the package with `BMGR_BOARD`. The profile's `sdkconfig.defaults` supplies the target, existing OTA identity in `CONFIG_HG_BOARD_NAME`, and application settings.
+- [ ] `firmware/esp32/boards/<board>/board.json` supplies the name and one-line description the browser installer shows.
+- [ ] Build the profile with `python3 tools/build_board.py <board>` from `firmware/esp32` using ESP-IDF 6.1. CI discovers the profile from `boards/` and checks configuration, OTA size and image identity.
 - [ ] `docs/hardware.md`: a section with the pins and a first-flash checklist
 - [ ] `docs/supported-hardware.md`: the board's controls, audio, and setup link
 - [ ] `docs/hardware-validation.md`: capabilities, exact revision, and experimental or verified status

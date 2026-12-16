@@ -34,10 +34,9 @@ The Python jobs in `.github/workflows/ci.yml` run under `xvfb-run` so the deskto
 A pull request runs only the CI jobs its files can affect. The **Changed areas** job compares the pull request with its base:
 
 - A change under `firmware/` runs the host core tests and builds the boards the diff can affect. `firmware/esp32/tools/ci_boards.py` picks them:
-  - a file under `boards/<board>/` selects that board;
-  - a changed line inside `#if CONFIG_HG_BOARD_...`, or a line in `Kconfig.projbuild` or an environment in `platformio.ini` that names a board, selects the boards named;
-  - any other change to `firmware/core/`, `firmware/drivers/` or `firmware/esp32/main/` is shared code. It selects six boards: `esp32s3-breadboard`, `esp32s3-touch-amoled-175`, `esp32s3-lcd-154`, `esp32-2432s028-cyd`, `crowpanel-p4-101` and `esp-mosaico`;
-  - a change to the build itself (`sdkconfig.defaults`, the partition table, `components/`, `tools/`, `idf_component.yml`) selects every board.
+  - A file under `boards/<profile>/` selects that profile.
+  - A file under `components/boards/<package>/` or `components/board_overlays/<package>/` selects each profile whose `bmgr.env` names the package.
+  - Shared changes to `firmware/core/`, `firmware/drivers/`, `firmware/esp32/main/`, other components, the base defaults, partition tables or build tooling select every profile.
 - The `full-ci` label on a pull request builds every board. Add it, then re-run the **Pick firmware boards** job.
 - Any change outside `site/` runs the Python tests, because they build the simulator from `firmware/` and check the commands in the docs.
 - A change under `site/`, `docs/`, `plugin/dashboard/` or a root Markdown file runs the installer site's tests and build.
@@ -51,7 +50,7 @@ CI runs the adapter and gateway suites in `.github/workflows/hermes.yml`: agains
 
 The Raspberry Pi package installs its runtime dependencies from `linux/requirements.txt`, a lock with hashes compiled from `linux/requirements.in` (the `[audio,gpio]` extras). Change the extras in `pyproject.toml` and `requirements.in` together, then regenerate the lock as the file's header says; Dependabot proposes updates to it weekly.
 
-The Linux jobs run on `ubuntu-24.04` rather than `ubuntu-latest`, so a new runner image arrives as a deliberate change instead of a surprise. Every action is pinned to a commit, with the release tag in a comment, and PlatformIO and its `espressif32` platform (in `firmware/esp32/platformio.ini`) to a version, so a job runs the same code until a change says otherwise. Every job has a timeout. Dependabot proposes the workflows' actions (updating the pinned commits), the installer's npm packages and the Python dependencies weekly, a week after each release.
+The Linux jobs use `ubuntu-24.04`. Firmware jobs use the `espressif/idf:v6.1.1` container and the app manifest pins Board Manager to 0.7.6. Each action is pinned to a commit, with the release tag in a comment. Every job has a timeout. Dependabot proposes the workflows' actions, the installer's npm packages and the Python dependencies weekly, a week after each release.
 
 A pull request also needs a line in `CHANGELOG.md` under `## Unreleased`, checked by the `Changelog entry` job. Label the PR `no-changelog` when nothing user-facing changed (internal refactors, test-only fixes, dependency bumps).
 
@@ -89,7 +88,7 @@ Run `npm test` for the Node tests. After building, run `npx playwright install c
 
 The site build checks relative links and Markdown section anchors in root Markdown files and `docs/*.md`, including Markdown images and quoted HTML `href`/`src` attributes. Fenced examples, external URLs, and URLs starting with `/` are not checked. Every top-level guide in `docs/` must be registered once in `site/scripts/docs.mjs`; that registration publishes the page in navigation and search. Failures name the source file and missing target or registration.
 
-CI discovers firmware profiles from `firmware/esp32/platformio.ini` using the release packager's environment reader. Adding a profile includes it in the firmware build/package matrix without maintaining a second list. Firmware tooling tests also check installer metadata and verify that every file under `LICENSES/` reaches the release license archive.
+CI and release packaging discover profiles from `firmware/esp32/boards/`. The installer can use a published ID that differs from the directory name. Rebuild a profile by its directory name and package it by either name. Firmware tooling tests cover installer metadata and verify that every file under `LICENSES/` reaches the release license archive.
 
 ## Working on the plugin against a live Hermes
 
@@ -168,14 +167,28 @@ A message a language leaves out shows in English, so a new message in `i18n.hpp`
 
 ### Build checks
 
-Two checks stop a firmware build that would run with settings nobody asked for. Both run in every PlatformIO build, locally and in CI:
+Activate ESP-IDF 6.1 and use the `BMGR_BOARD` name from your profile's
+`bmgr.env`.
 
-- **`tools/check_config.py`**, from `CMakeLists.txt` after the configuration is generated (so `idf.py` builds run it too). It fails when a line of `sdkconfig.defaults` or the board's defaults didn't reach the generated sdkconfig. That happens when a symbol is misspelled, belongs to another chip, or has an unmet dependency, and when an sdkconfig from an older checkout outlives a change to the defaults. In the last case, delete `sdkconfig.<board>` (PlatformIO) or the build directory, then build again. A board file that picks another option of a choice the base file sets says so with `# CONFIG_<base option> is not set`.
-- **`tools/check_size.py`**, after linking (`tools/pio_checks.py`). It fails when the app leaves less than 10% of its smallest app partition free. For `idf.py` builds, run it by hand: `python tools/check_size.py --app build/hermes_gadget.bin --partitions build/partition_table/partition-table.bin`.
+```bash
+cd firmware/esp32
+idf.py bmgr -b esp_mosaico
+idf.py build
+```
+
+For CI, multiple isolated board builds or release validation, run
+`python3 tools/build_board.py <profile>` from `firmware/esp32` with no root
+`sdkconfig`. The helper uses the profile directory name and writes each build
+and its resolved `dependencies.lock` under `build/<profile>/`. Generate and build
+boards concurrently in separate checkouts. [Build and flash](porting.md#build-a-profile)
+
+- **`tools/check_config.py`** runs from CMake for both workflows. It checks the effective defaults in order (base, generated BMGR board, then the profile if present). Unrecognized or unmet settings fail the build. If `sdkconfig` predates a defaults change, move it aside and rebuild, or give the helper a fresh `--build-dir`. A defaults file that changes a Kconfig choice can explicitly unset the previous option with `# CONFIG_<base option> is not set`.
+- **`tools/check_size.py`** runs after linking in the build helper. It requires at least 10% free in the smallest OTA slot. To check a native build, run `python3 tools/check_size.py --app build/hermes_gadget.bin --partitions build/partition_table/partition-table.bin`.
+- The build script and packager check the app's `HGBOARD` tag against the profile and its ELF SHA-256 against the matching ELF. The tag lets the gateway reject a firmware image built for a different board.
 
 ### Releases
 
-`tools/package_release.py` turns PlatformIO builds into release files. For each board:
+`tools/package_release.py` reads ESP-IDF's `flasher_args.json` and linked outputs. It creates two firmware files per board.
 
 - **`hermes-gadget-<board>-<version>.bin`:** bootloader, partition table, OTA data and app in one image, from address 0. It is byte for byte what `esptool merge_bin` makes from the same build. Flashed at `0x0`, it also erases the device's settings.
 - **`hermes-gadget-<board>-<version>-app.bin`:** the app alone, for `hermes gadget update`.
@@ -186,11 +199,11 @@ To publish a release:
 
 1. Set the new version in all four files that carry it: `PROJECT_VER` in `firmware/esp32/CMakeLists.txt`, `pyproject.toml`, `python/hermes_gadget/__init__.py` and `plugin/plugin.yaml`, and move the `## Unreleased` entries in `CHANGELOG.md` under a `## <version>` heading. `python tools/check_versions.py --tag v<version>` says whether they agree and the section exists.
 2. Merge, wait for CI and the Hermes run to pass on `main`, then tag that commit: `git tag v0.2.0 && git push origin v0.2.0`.
-3. The **Release** workflow refuses a commit without successful CI and Hermes runs, checks the four files and the changelog against the tag, builds every board in `platformio.ini`, and publishes the files as a GitHub release. Its notes open with the changelog section and include the command that installs the plugin from the same commit (`hermes plugins install … --ref <commit>`).
+3. The **Release** workflow requires successful CI and Hermes runs, checks the four files and the changelog against the tag, builds every Board Manager profile, and publishes the files as a GitHub release. Its notes open with the changelog section and include the command that installs the plugin from the same commit (`hermes plugins install … --ref <commit>`).
 
-To package local builds: `pio run && python tools/package_release.py --all --out dist`.
+To package a local build, run `python3 tools/package_release.py --board <profile> --out dist` from `firmware/esp32`. Use `--all` after building every profile into `build/<profile>/`, or `--build-dir` to select one custom build directory.
 
-Each package also includes `hermes-gadget-<version>-licenses.zip`. It contains `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `LICENSES/`, and license/notice files from the installed managed components and ESP-IDF source. Packaging finds ESP-IDF through `IDF_PATH`, or the PlatformIO framework directory under `PLATFORMIO_CORE_DIR`/`~/.platformio`. Keep the matching dependency sources installed when packaging release binaries. The archive has a checksum in the manifest and `SHA256SUMS`; the site copies it and links it from the installer. When adding a driver, update [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) and [NOTICE](../NOTICE) in the same PR.
+Each package includes `hermes-gadget-<version>-licenses.zip`. It contains `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, `LICENSES/` and notices from the installed managed components and ESP-IDF source. Keep the matching dependency sources and `IDF_PATH` available while packaging. CI uses `tools/stage_idf_build.py` to collect the build's flash inputs and notices for release packaging. The archive has a checksum in the manifest and `SHA256SUMS` and appears in the browser installer. When adding a driver, update the project's [third-party notices](../THIRD_PARTY_NOTICES.md) and [NOTICE](../NOTICE) in the same PR.
 
 Conventions:
 

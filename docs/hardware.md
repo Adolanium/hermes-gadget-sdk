@@ -1,12 +1,12 @@
 # Hardware
 
-The firmware is an ESP-IDF application (`firmware/esp32`) built on the portable core. The reference board uses common modules you can wire on a breadboard. Other boards need a configuration and, where necessary, drivers; see [porting.md](porting.md).
+The ESP32 firmware uses ESP-IDF 6.1 and ESP Board Manager 0.7.6. Board packages describe devices, buses and wiring for all 37 profiles. The breadboard profile uses common modules you can wire yourself. See [Porting](porting.md) to add a board.
 
 Start with [Supported hardware](supported-hardware.md) for a board comparison, then check [capabilities and verification](hardware-validation.md). The release builds are experimental until a physical report is recorded for the exact model and revision.
 
 ## Requirements
 
-- **Chip:** the release profiles target ESP32-S3. Other ESP32 variants need their own configuration and validation. On a board without PSRAM, either the whole-panel framebuffer (width × height × 2 bytes) fits in internal RAM next to Wi-Fi and audio buffers, or the board holds a band of rows and lets the UI render in bands (see `Display::framebuffer_rows()` and the CYD below).
+- **Chip.** Profiles cover ESP32, ESP32-C3, ESP32-S3, ESP32-P4 and ESP32-S31. On a board without PSRAM, either the whole-panel framebuffer (width × height × 2 bytes) fits in internal RAM next to Wi-Fi and audio buffers, or the board holds a band of rows and lets the UI render in bands (see `Display::framebuffer_rows()` and the CYD below).
 - **Display:** an SPI ST7789 panel (240×320, 240×240 or 240×135). Other controllers need a different `esp_lcd` panel driver.
 - **Microphone:** an I2S MEMS microphone (INMP441, ICS-43434, SPH0645 style).
 - **Speaker (optional):** an I2S class-D amplifier (MAX98357A) and a 4–8 Ω speaker.
@@ -14,13 +14,11 @@ Start with [Supported hardware](supported-hardware.md) for a board comparison, t
 
 ## Back up the factory firmware
 
-Most board sections below give an `esptool.py ... read_flash` line that saves the board's factory firmware before its first flash. PlatformIO's own esptool is not on the shell path, so with PlatformIO as the only install, run the line through it with the same arguments:
+Activate ESP-IDF 6.1 to use the bundled esptool, or install esptool separately. Most board sections below give the chip, offset and flash size for a factory backup. esptool 5 accepts the older `esptool.py` and `read_flash` spellings in those examples.
 
 ```bash
-pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32s3 read_flash 0 0x1000000 my-board-factory.bin
+esptool --chip esp32s3 read-flash 0 0x1000000 my-board-factory.bin
 ```
-
-Or install esptool with `pip install esptool` and run the lines as written. esptool 5 warns that `esptool.py` and `read_flash` are older names, and runs them. The Cardputer ADV line is written for esptool 5 (`esptool ... read-flash`); through PlatformIO's esptool 4, write it as `pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32s3 --port /dev/ttyACM0 read_flash 0 ALL original-cardputer-adv.bin`.
 
 The default speed is slow: on an ES3C28P's USB port a 16 MB read took 24 minutes. Adding `-b 921600` before `read_flash` made it about seven times faster.
 
@@ -85,12 +83,12 @@ While the screen is dark, on battery and idle, the chip dozes: the CPU drops to 
 
 Wiring follows the [Waveshare schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.54/ESP32-S3-LCD-1.54-Schematic.pdf). For physical verification, compare the displayed voltage with a meter, test with and without a battery, check the charging signal, and test shutdown separately with USB and battery power. Record the board revision in the [hardware checklist](hardware-validation.md).
 
-**Build and flash it** with PlatformIO (`pio run -e esp32s3-lcd-154 -t upload -t monitor`) or with `idf.py`:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare-esp32s3-lcd-154/sdkconfig.defaults" build
-idf.py -p /dev/cu.usbmodem101 flash monitor
+idf.py bmgr -b waveshare_esp32s3_lcd_154
+idf.py -p /dev/cu.usbmodem101 build flash monitor
 ```
 
 The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it, exactly like the AMOLED board.
@@ -98,7 +96,7 @@ The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial conso
 ### First flash: what to check
 
 1. **Boot log:** `ST7789 240x240 ready`, `codecs: speaker ready, microphones ready`, and in `hermes-gadget diag` an `i2c` list with `0x18` (ES8311) and `0x40` (ES7210). `0x6b` (QMI8658) answers too.
-2. **Screen:** the mascot is centred, upright and not mirrored, and the colours are right (amber accents, not blue). If the image is mirrored, flip `mirror_x`; a one-pixel stripe at an edge means the gap is off. The panel is written for SPI mode 0; Waveshare's own demo uses mode 3, so a blank or garbled screen is a candidate for changing `io_cfg.spi_mode` in `port_display.cpp`.
+2. **Screen:** the mascot is centred, upright and not mirrored, and the colours are right (amber accents, not blue). If the image is mirrored, flip `mirror_x`; a one-pixel stripe at an edge means the gap is off. The panel is written for SPI mode 0; Waveshare's own demo uses mode 3, so a blank or garbled screen is a candidate for changing `io_spi_config.spi_mode` in the board package.
 3. **Microphone:** say something while holding BOOT; the waves move with your voice and Hermes's transcript is right. The ES7210 is configured here the same way as the AMOLED board (I2S standard mode, MIC1 + MIC2). If the capture is silent or wrong, Waveshare's factory demo drives the ADC in I2S TDM mode (4 slots, `bclk_div` 8) instead, which is the first thing to try.
 4. **Speaker:** replies are clear and loud enough (`set volume 80`); no hiss between replies.
 5. **Buttons:** BOOT holds to talk, PLUS cancels, and holding PLUS for 2 s starts a new conversation.
@@ -130,14 +128,15 @@ The AXP2101 reports battery voltage, charging and external power. There is no me
 
 The glass is 240×284. To preview that layout, run `hermes-gadget sim --board sim-240x284`. A stripe along an edge means `lcd.gap_x` or `lcd.gap_y` is wrong; both are 0 until a unit says otherwise.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e waveshare-touch-lcd-183 -t upload -t monitor
+idf.py bmgr -b waveshare_esp32_s3_touch_lcd_1_83
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-Or with `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare-esp32-s3-touch-lcd-1.83/sdkconfig.defaults" build`. The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
+The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
 
 ### First flash: what to check
 
@@ -170,10 +169,11 @@ Hold the screen or BOOT to talk, tap to answer yes, and swipe down to cancel. RE
 
 ```bash
 cd firmware/esp32
-pio run -e esp32s3-touch-lcd-185c-v2 -t upload -t monitor
+idf.py bmgr -b waveshare_esp32_s3_touch_lcd_1_85c_v2
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare-esp32-s3-touch-lcd-1.85c-v2/sdkconfig.defaults"` with a separate build directory and sdkconfig. The USB-C port handles flashing and the serial console (115200 baud). The `sim-360x360-round` simulator board has the same screen.
+The USB-C port handles flashing and the serial console (115200 baud). The `sim-360x360-round` simulator board has the same screen.
 
 ### First flash: what to check
 
@@ -211,10 +211,11 @@ Hold the screen or BOOT to talk, tap to answer yes, and swipe down to cancel. Th
 
 ```bash
 cd firmware/esp32
-pio run -e esp32-s3-touch-lcd-146 -t upload -t monitor
+idf.py bmgr -b esp32_s3_touch_lcd_146
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32-s3-touch-lcd-146/sdkconfig.defaults"` with a separate build directory and sdkconfig. The USB-C port handles flashing and the serial console at 115200 baud. There is no simulator profile at 412×412.
+The USB-C port handles flashing and the serial console at 115200 baud. There is no simulator profile at 412×412.
 
 ### First flash: what to check
 
@@ -264,13 +265,7 @@ UART, and microSD CS/detect remain unsupported.
 
 ### Factory data
 
-Seeed writes per-device data (the device's identity and keys for SenseCraft) to
-an `nvsfactory` partition at 0x9000, 200 KB long. Nothing can restore it once
-it is erased. This profile uses its own partition table,
-`partitions-sensecap-watcher.csv`, which keeps that partition and puts the
-firmware after it. `pio run -e sensecap-watcher -t upload` and the browser installer never write
-there. **Don't write the release's full image with esptool at 0x0, and don't
-run `erase_flash`**: both erase it.
+Seeed writes per-device data (the device's identity and keys for SenseCraft) to an `nvsfactory` partition at 0x9000, 200 KB long. Nothing can restore it once it is erased. This profile uses its own partition table, `partitions-sensecap-watcher.csv`, which keeps that partition and puts the firmware after it. `idf.py flash` and the browser installer never write there. **Don't write the release's full image with esptool at 0x0, and don't run `erase_flash`**: both erase it.
 
 Back it up before the first flash anyway:
 
@@ -287,7 +282,8 @@ Build without touching a connected device:
 
 ```bash
 cd firmware/esp32
-pio run -e sensecap-watcher
+idf.py bmgr -b sensecap_watcher
+idf.py build
 ```
 
 For simulator coverage use `hermes-gadget sim --board sim-412x412-round`.
@@ -308,14 +304,15 @@ The glass is a JD9853. The first image drives it with the existing ST7789 SPI pa
 | Touch | AXS5106L | I2C SDA 42, SCL 41, address 0x63, RST 47, INT 48 |
 | Button (to GND) | | TALK = BOOT (0). Swipe down cancels |
 
-**Build and flash** it with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e esp32-s3-touch-lcd-147 -t upload -t monitor
+idf.py bmgr -b esp32_s3_touch_lcd_147
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-Or with `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32-s3-touch-lcd-147/sdkconfig.defaults" build`. The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it. A 320×172 simulator profile is `sim-320x172-nospeaker`.
+The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it. A 320×172 simulator profile is `sim-320x172-nospeaker`.
 
 ### First flash: what to check
 
@@ -349,10 +346,11 @@ Hold the screen to talk, release to send, swipe down to cancel. The IMU, RTC, TF
 
 ```bash
 cd firmware/esp32
-pio run -e esp32s3-knob-touch-lcd-18 -t upload -t monitor
+idf.py bmgr -b esp32s3_knob_touch_lcd_1_8
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32s3-knob-touch-lcd-1.8/sdkconfig.defaults"` with a separate build directory and sdkconfig. The USB-C port handles flashing and the serial console (115200 baud); flipping the cable flashes the other MCU. The `sim-360x360-knob` simulator board has the same screen and audio capabilities.
+The USB-C port handles flashing and the serial console (115200 baud); flipping the cable flashes the other MCU. The `sim-360x360-knob` simulator board has the same screen and audio capabilities.
 
 References: [Waveshare wiki](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8) and its [ESP-IDF and Arduino demo](https://files.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8/ESP32-S3-Knob-Touch-LCD-1.8-Demo.zip), the source of the pins above and the SH8601 initialization table. The table's source is listed in [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md).
 
@@ -380,10 +378,11 @@ Hold the screen or BOOT to talk, swipe down to cancel, and hold the title for on
 
 ```bash
 cd firmware/esp32
-pio run -e esp32-s3-box -t upload -t monitor
+idf.py bmgr -b esp32_s3_box
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-The USB-C port handles flashing and the serial console. For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32-s3-box/sdkconfig.defaults"` with a separate build directory and sdkconfig. Phone setup, pairing and OTA use the same flows as the other ESP32 boards.
+The USB-C port handles flashing and the serial console. Phone setup, pairing and OTA use the same flows as the other ESP32 boards.
 
 Back up the factory image before the first flash:
 
@@ -414,10 +413,11 @@ Hold the screen to talk, swipe down to cancel, and hold the title for one second
 
 ```bash
 cd firmware/esp32
-pio run -e esp32-s3-korvo-2 -t upload -t monitor
+idf.py bmgr -b esp32_s3_korvo_2_3
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-The USB port handles flashing and the serial console. For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32-s3-korvo-2/sdkconfig.defaults"` with a separate build directory and sdkconfig. Phone setup, pairing and OTA use the same flows as the other ESP32 boards.
+The USB port handles flashing and the serial console. Phone setup, pairing and OTA use the same flows as the other ESP32 boards.
 
 Back up the factory image before the first flash:
 
@@ -454,10 +454,11 @@ esptool.py --chip esp32s3 read_flash 0 0x1000000 lcdwiki-es3c28p-factory.bin
 
 ```bash
 cd firmware/esp32
-pio run -e lcdwiki-es3c28p -t upload -t monitor
+idf.py bmgr -b lcdwiki_es3c28p
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-The USB-C port handles flashing and the serial console. Hold BOOT, press and release RESET, then release BOOT to force download mode. For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/lcdwiki-es3c28p/sdkconfig.defaults"` with a separate build directory and sdkconfig. Phone setup, pairing and OTA use the same flows as the other ESP32 boards.
+The USB-C port handles flashing and the serial console. Hold BOOT, press and release RESET, then release BOOT to force download mode. Phone setup, pairing and OTA use the same flows as the other ESP32 boards.
 
 On a good boot the panel logs `ili9341 240x320 ready`. Run the [hardware checklist](hardware-validation.md) first for orientation and colors, then touch alignment at the four corners, the speaker (no sound means check the amplifier enable on GPIO 1), the microphone, the battery reading and Wi-Fi setup. The board reports the battery as a voltage only: with a single-cell 3.7 V Li-ion battery fitted, `set battery_estimate liion` turns on a rough percentage ([battery indicator](using-gadget.md#device-settings-and-hardware-checks)). No measured curve is claimed.
 
@@ -481,10 +482,11 @@ Hold the screen or BOOT to talk, swipe down to cancel, and hold the title for on
 
 ```bash
 cd firmware/esp32
-pio run -e esp32-s3-box-3 -t upload -t monitor
+idf.py bmgr -b esp32_s3_box_3
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-The USB-C port handles flashing and the serial console. For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32-s3-box-3/sdkconfig.defaults"` with a separate build directory and sdkconfig. Phone setup, pairing and OTA use the same flows as the other ESP32 boards.
+The USB-C port handles flashing and the serial console. Phone setup, pairing and OTA use the same flows as the other ESP32 boards.
 
 Run the [hardware checklist](hardware-validation.md) for the exact panel revision. Check touch alignment in all corners, display colors, audio interruption, the physical mute button, USB recovery and Wi-Fi setup. The settings menu provides local mic, speaker, display and input checks. No battery readings are advertised.
 
@@ -501,15 +503,14 @@ Board option `esp-sparkbot` targets the ESP-SparkBot with the ESP32-S3-N16R8 mod
 | BOOT / TALK | GPIO 0, active low |
 | USB console | USB Serial/JTAG; UART0 GPIO 43/44 are shared with the LCD |
 
-The 16 MB flash and octal PSRAM settings are in `boards/esp-sparkbot/sdkconfig.defaults`. Back up the full flash before first programming. With esptool, read the full 16 MB with `esptool --chip esp32s3 --port <port> --baud 460800 read-flash 0 0x1000000 sparkbot-original.bin`, and confirm the file is exactly 16,777,216 bytes. Through PlatformIO esptool 4, use `pio pkg exec -p tool-esptoolpy -- esptool.py --chip esp32s3 --port <port> --baud 460800 read_flash 0 0x1000000 sparkbot-original.bin`. Use the `esp-sparkbot` build profile so the image advertises the correct flash size.
+The 16 MB flash and octal PSRAM settings are in the ESP-SparkBot Board Manager package. Back up the full flash before first programming. With esptool, read the full 16 MB with `esptool --chip esp32s3 --port <port> --baud 460800 read-flash 0 0x1000000 sparkbot-original.bin`, and confirm the file is exactly 16,777,216 bytes. Use the `esp-sparkbot` build profile so the image advertises the correct flash size.
 
 From `firmware/esp32`, in an ESP-IDF shell with the version used by [CI](development.md#test-suites), build and flash with:
 
 ```bash
-idf.py -B build/esp-sparkbot -D SDKCONFIG=build/esp-sparkbot/sdkconfig -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;boards/esp-sparkbot/sdkconfig.defaults' set-target esp32s3
-idf.py -B build/esp-sparkbot build
-python tools/check_size.py --app build/esp-sparkbot/hermes_gadget.bin --partitions build/esp-sparkbot/partition_table/partition-table.bin
-idf.py -B build/esp-sparkbot -p <port> flash monitor
+cd firmware/esp32
+idf.py bmgr -b esp_sparkbot
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 First-flash checks:
@@ -544,10 +545,11 @@ The power adapter enables the audio supplies (ALDO1 at 1.8 V and ALDO2 at 3.3 V)
 
 ```bash
 cd firmware/esp32
-pio run -e m5stack-cores3 -t upload -t monitor
+idf.py bmgr -b m5stack_cores3
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stack-cores3/sdkconfig.defaults"` with a separate build directory and sdkconfig. Use the USB-C data port for flashing and the console. To enter download mode, hold RESET for about three seconds until the green indicator lights. Phone Wi-Fi setup, pairing and OTA use the standard ESP32 flows.
+Use the USB-C data port for flashing and the console. To enter download mode, hold RESET for about three seconds until the green indicator lights. Phone Wi-Fi setup, pairing and OTA use the standard ESP32 flows.
 
 ### Camera (GC0308)
 
@@ -627,14 +629,15 @@ The CO5300 bring-up is the short table from Waveshare's board support package, w
 
 The product has a lithium-battery header. Neither the board support package nor the pin list that names GPIO 17 and GPIO 18 names a battery-sense pin, so this profile does not report voltage or a percentage. Do not add a divider ratio without a schematic.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e waveshare-touch-amoled-132 -t upload -t monitor
+idf.py bmgr -b waveshare_esp32_s3_touch_amoled_1_32
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-Or with `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare-esp32-s3-touch-amoled-1.32/sdkconfig.defaults" build`. The USB-C port is the module's USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
+The USB-C port is the module's USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
 
 ### First flash: what to check
 
@@ -677,14 +680,15 @@ The CO5300 bring-up follows the factory component: the short table, a 120 ms wai
 
 GPIO 4 reports a voltage. It does not report a percentage until `set battery_estimate liion`. The divider ratio comes from the vendor example (`calibrated millivolts * 2`). It is not a measured curve. `status` shows `battery_mv` and `charging`.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e waveshare-touch-amoled-143c -t upload -t monitor
+idf.py bmgr -b waveshare_esp32_s3_touch_amoled_1_43c
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-Or with `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare-esp32-s3-touch-amoled-1.43c/sdkconfig.defaults" build`. The USB-C port is the module's USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
+The USB-C port is the module's USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
 
 ### First flash: what to check
 
@@ -717,10 +721,11 @@ Build and flash over the board's USB-C data port:
 
 ```bash
 cd firmware/esp32
-pio run -e esp32s3-touch-amoled-175c -t upload -t monitor
+idf.py bmgr -b esp32s3_touch_amoled_175c
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32s3-touch-amoled-175c/sdkconfig.defaults"` with a separate build directory and sdkconfig. The release workflow packages a distinct image and board identity, which prevents installing another model's OTA image.
+The release workflow packages a distinct image and board identity, which prevents installing another model's OTA image.
 
 Before relying on the port, run the [physical checklist](hardware-validation.md). Check screen orientation and edges, touch alignment, microphone level, a spoken reply, Wi-Fi setup and USB recovery. Test charging, shutdown and wake separately on USB and battery. A [physical report for SKU 33691](hardware-validation.md#waveshare-amoled-175c-physical-report) is recorded. It ran on a working branch rather than a build of `main`, so the port stays experimental.
 
@@ -740,14 +745,15 @@ Unlike the SPI panels above, this one puts the ST7789 on an **8-bit i80 parallel
 | Battery | | GPIO 4 ADC through a 1:2 divider; no fuel gauge, so no percentage |
 | Buttons (to GND) | | TALK = BOOT (0), CANCEL = Button2 (14) |
 
-**Build and flash** it with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e tdisplay-s3 -t upload -t monitor
+idf.py bmgr -b tdisplay_s3
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-Or with `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/tdisplay-s3/sdkconfig.defaults" build`. The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
+The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
 
 ### First flash: what to check
 
@@ -799,11 +805,12 @@ Select **Power off** twice to request shutdown through the AXP2101. Use PWR to t
 
 The driver follows [X-Powers' AXP2101 register documentation](https://files.waveshare.com/wiki/common/X-power-AXP2101_SWcharge_V1.0.pdf). It reads status, enabled measurements and gauge estimates. It does not change charging current, battery protection or gauge calibration. Its one supply change is ALDO1, the microphones' rail: set to 3.3 V and enabled at boot, because the AXP2101 boots with it off (see NOTICE). Battery estimates depend on the fitted cell. Physical power tests remain outstanding in the [verification table](hardware-validation.md).
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e esp32s3-touch-amoled-175 -t upload -t monitor
+idf.py bmgr -b esp32s3_touch_amoled_175
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 The USB-C port is the S3's own USB. It shows up as a "USB JTAG/serial debug unit" (a COM port on Windows), and both flashing and the serial console use it.
@@ -841,11 +848,12 @@ The display and touch controllers are held in reset by the TCA9554, not by direc
 
 **Controls.** Hold the screen to talk, tap to answer "yes", swipe down to cancel; hold BOOT to talk as well. PWR is CANCEL: a press cancels, and holding it for two seconds starts a new conversation.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e esp32s3-touch-amoled-18 -t upload -t monitor
+idf.py bmgr -b esp32s3_touch_amoled_18
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 The USB-C port is the S3's own USB Serial/JTAG, used for both flashing and the serial console.
@@ -856,7 +864,7 @@ A smoke test on a V2 board confirmed the boot, the display and the I2C devices, 
 
 1. **Boot log:** `CO5300 368x448 ready`, `expander resets 0x07 ready`, `codecs: speaker ready, microphones ready (es8311 analog)` and `touch ready, key off, encoder off`. The `hg.diag` lines should read `parts: display co5300, microphone es8311, speaker es8311, touch yes, key no, imu none`. In the `diag` report, `i2c` should include `0x15` (CST820), `0x18` (ES8311), `0x20` (TCA9554) and `0x34` (AXP2101). There is no ES7210 on this board.
 2. **Screen:** the mascot is upright and not mirrored, and the colours are right (amber accents, not blue); a stripe at one edge means the column offset is off. If the image is shifted or the panel stays dark, the vendor init table is the first thing to revisit.
-3. **Touch:** holding the screen shows the listening waves and a swipe *down* cancels. If the coordinates are mirrored, flip `touch.mirror_x`/`mirror_y` in `board.cpp`.
+3. **Touch:** holding the screen shows the listening waves and a swipe *down* cancels. If the coordinates are mirrored, flip `mirror_x` or `mirror_y` in `lcd_touch`.
 4. **Microphone:** say something; the waves move with your voice and Hermes's transcript is right. The ES8311 analog input path is the part most likely to need its gain adjusted.
 5. **Speaker:** replies are clear and loud enough (`set volume 80`); no hiss between replies.
 
@@ -890,11 +898,12 @@ Two more hardware facts for anyone building on this board. The QMI8658 is mounte
 
 **Controls.** Hold the screen to talk, tap to answer "yes", swipe down to cancel; hold BOOT to talk as well. A short press of PWR is read from the AXP2101; holding PWR for 6 s turns the watch off in hardware.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e esp32s3-touch-amoled-206 -t upload -t monitor
+idf.py bmgr -b esp32s3_touch_amoled_206
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 The USB-C port is the S3's own USB Serial/JTAG, used for both flashing and the serial console. If the port does not appear, hold BOOT while plugging in USB to enter download mode.
@@ -931,11 +940,12 @@ No AXP2101 output is switched for audio, as in Waveshare's BSP, which does not c
 
 **Controls.** Hold the screen or BOOT to talk, tap to answer "yes", swipe down to cancel. A short press on PWR turns the screen off and on. KEY3 (GPIO18) is not wired as a gadget control in this profile.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e esp32s3-touch-amoled-216 -t upload -t monitor
+idf.py bmgr -b esp32s3_touch_amoled_216
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 The USB-C port is the S3's own USB Serial/JTAG, used for both flashing and the serial console. If the port does not appear, hold BOOT while plugging in USB to enter download mode. If the board shows nothing and writes no log after flashing, unplug USB and plug it in again, with the battery disconnected if one is fitted, since it keeps the board powered: one unit without a battery stayed in download mode after a full image was written with `esptool`, until it was power-cycled ([partial report](hardware-validation.md#waveshare-amoled-216-partial-physical-report)).
@@ -969,11 +979,12 @@ esptool.py --chip esp32s3 read_flash 0x9000 16384 nvsfactory.bin
 
 The battery level and charging state aren't reported yet: the divider ratio on GPIO 2 hasn't been measured, and the charge signal's polarity isn't confirmed.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e aipi-lite -t upload -t monitor
+idf.py bmgr -b aipi_lite
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 The profile expects the USB-C port to be the S3's own USB Serial/JTAG, used for flashing and the serial console. That is inferred from the pin map and not yet confirmed on a board.
@@ -981,7 +992,7 @@ The profile expects the USB-C port to be the S3's own USB Serial/JTAG, used for 
 ### First flash: what to check
 
 1. **Boot log:** `battery latch enabled; no battery voltage reading` and `codecs: speaker ready, microphones ready (es8311 analog)`. The `hg.diag` parts line should read `display st7789, microphone es8311, speaker es8311`.
-2. **Screen:** the mascot is upright and not mirrored, and the colors are right (amber accents, not blue). Swapped red and blue means `lcd.bgr` in `board.cpp` is wrong.
+2. **Screen:** the mascot is upright and not mirrored, and the colors are right (amber accents, not blue). Swapped red and blue means the LCD panel's `rgb_ele_order` is wrong.
 3. **Microphone:** hold BOOT and speak; the waves move with your voice and Hermes's transcript is right.
 4. **Speaker:** replies are clear and loud enough (`set volume 80`).
 5. **Power:** unplug USB with the battery in, and the device stays on. **Power off** in settings turns it off.
@@ -1003,11 +1014,12 @@ Board option `m5stack-sticks3`, for M5Stack's StickS3: an ESP32-S3-PICO-1-N8R8 (
 
 The LCD rail and the amplifier are switched over I2C, not from ESP32 pins: `StickS3Board` (`port_sticks3.cpp`, `drivers/sticks3.cpp`) turns the rail on before the panel starts and the amplifier on only while audio plays. It is also the board's `Power`: battery millivolts, a percent estimated from the voltage curve (it reads high while charging), USB presence, charging, and **Power off** in settings through the PM1's shutdown command. The BMI270 (`drivers/bmi270.cpp`) needs Bosch's configuration image loaded after every reset, which takes about 8 KB of I2C writes at boot; it then gives face-down sleep (`set face_down_sleep on`). The IR transceiver isn't used yet.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e m5stack-sticks3 -t upload -t monitor
+idf.py bmgr -b m5stack_sticks3
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 If the board doesn't enter download mode, connect USB and hold the power button (the side key that isn't KEY2) until the internal green LED flashes.
@@ -1017,7 +1029,7 @@ The StickS3 has two side keys. KEY2 is an ESP32 input and does nothing while the
 ### First flash: what to check
 
 1. **Boot log:** `codecs: speaker ready, microphones ready (es8311 analog)`. The `hg.diag` parts line should read `display st7789, microphone es8311, speaker es8311`. `M5PM1 initialization failed` means the power manager didn't answer on I2C, and the screen stays dark.
-2. **Screen:** the mascot is upright and not mirrored, with no stripe of noise along an edge. A one-pixel stripe means `lcd.gap_y` should be 52; an upside-down picture means `lcd.mirror_x`/`mirror_y` in `board.cpp` need flipping.
+2. **Screen:** the mascot is upright and not mirrored, with no stripe of noise along an edge. A one-pixel stripe means the panel's `y_gap` should be 52; an upside-down picture means `mirror_x` or `mirror_y` in `display_lcd` need flipping.
 3. **Microphone:** hold KEY1 and speak; the waves move with your voice and Hermes's transcript is right.
 4. **Speaker:** replies are clear and loud enough (`set volume 80`). Silence with a working microphone points at the M5PM1 amplifier enable; distorted audio, at the codec clock (`codec.dac_mclk`).
 5. **Console:** `hermes-gadget diag` answers over the USB-C port, with `imu bmi270`. `status` shows `power` with `battery_mv` and `charging`.
@@ -1058,11 +1070,12 @@ The microphone is quiet: speech measures 300–800 RMS per block at the usual 24
 
 **A tone on USB power.** With USB connected and the cell nearly full, recordings carry a 10.4 kHz tone in bursts of 0.1–1 s, about as loud as speech (roughly 30% of the time once the charger tops the cell up every few seconds). On battery there is none, and none while the cell charges at full current. It is there on a laptop port and on a charger, with the charger disabled through the power manager too, and with the display still. In one test it did not change what Whisper made of speech: of six clean recordings with the tone mixed in at one and four times its level, four gave the same text word for word and two differed within Whisper's usual variation. The tone does count as speech for a detector that measures the whole band.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e m5stack-stopwatch -t upload -t monitor
+idf.py bmgr -b m5stack_stopwatch
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 The USB-C port is the ESP32-S3's own USB Serial/JTAG, so flashing and the serial console (115200) both use it. If the board doesn't enter download mode, connect USB and hold the red key until the green LED blinks.
@@ -1109,11 +1122,12 @@ While the screen is dark, on battery and idle, the chip dozes: the CPU drops to 
 
 Upstream also writes `0xBB 0x38` (VCOM) to the panel; this profile keeps the ST7789 default.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e spotpear-muma -t upload -t monitor
+idf.py bmgr -b spotpear_esp32_s3_1_54_muma
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 The USB-C port is the S3's own USB Serial/JTAG, used for flashing and the serial console.
@@ -1151,15 +1165,16 @@ Writing that file back at `0x0` restores the original firmware.
 | Status LED | | GPIO 48 |
 | Keys | | BOOT GPIO 0 (TALK) |
 
-After Espressif's default GC9A01 bring-up, the firmware writes this panel's gate timing (`0x62`, `0x63`) and supply levels (`0xC3`, `0xC4`), as the factory firmware does (`panel_spotpear128.hpp`).
+After Espressif's default GC9A01 bring-up, the firmware writes this panel's gate timing (`0x62`, `0x63`) and supply levels (`0xC3`, `0xC4`), as the factory firmware does (`board_runtime.c` in the Spotpear 1.28-BOX package).
 
 The battery reading assumes the divider halves the cell voltage. At that ratio, the factory firmware's charge table, read at the same attenuation, puts a full cell near 4.0 V, but nobody has measured it on a board yet. **Power off** in settings lowers GPIO 3; on USB power the board stays on.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e spotpear-box128 -t upload -t monitor
+idf.py bmgr -b spotpear_esp32_s3_1_28_box
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 The USB-C port is the S3's own USB Serial/JTAG, used for flashing and the serial console. To preview the round layout without the board, run `hermes-gadget sim --board sim-240x240-round`.
@@ -1167,7 +1182,7 @@ The USB-C port is the S3's own USB Serial/JTAG, used for flashing and the serial
 ### First flash: what to check
 
 1. **Boot log:** `battery latch enabled; calibrated voltage available` and `codecs: speaker ready, microphones ready (es8311 analog)`. The `hg.diag` parts line should read `display gc9a01, microphone es8311, speaker es8311`, with touch ready.
-2. **Screen:** the mascot is upright, not mirrored, and centred in the circle, and the colors are right (amber accents, not blue). Swapped red and blue means `lcd.bgr` is wrong; a negative-looking image means `lcd.invert` is; a mirrored picture means `lcd.mirror_x` is. Faint or washed-out colors point at the register changes in `panel_spotpear128.hpp`.
+2. **Screen:** the mascot is upright, not mirrored, and centred in the circle, and the colors are right (amber accents, not blue). Swapped red and blue means `lcd.bgr` is wrong; a negative-looking image means `lcd.invert` is; a mirrored picture means `lcd.mirror_x` is. Faint or washed-out colors point at the register changes in `board_runtime.c` in the Spotpear 1.28-BOX package.
 3. **Brightness:** the settings menu's brightness steps dim the screen, and 100 percent is the brightest. Reversed steps mean `lcd.backlight_invert` is wrong.
 4. **Touch:** holding the screen records, a swipe down cancels, and taps land where you touch. A swipe that reads backwards means the touch needs `touch.mirror_x` or `touch.mirror_y`.
 5. **Microphone:** hold BOOT and speak; the waves move with your voice and Hermes's transcript is right.
@@ -1203,11 +1218,12 @@ Writing that file back at `0x0` restores the original firmware.
 
 All I2C parts share one bus. GPIO 43 and 44 are UART0's pins, so the serial console is the S3's USB Serial/JTAG on the USB-C port. Hold the screen or BOOT to talk, and swipe down to cancel. The firmware doesn't read the battery or the head pads yet, and doesn't use the MIC3 loopback for echo cancellation.
 
-**Build and flash it** with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e esp-vocat -t upload -t monitor
+idf.py bmgr -b esp_vocat_1_2
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 ### First flash: what to check
@@ -1236,14 +1252,15 @@ Unlike the SPI and i80 panels above, the ST7701 takes its initialization command
 | Touch | CST826 @ 0x15 | I2C SDA 38, SCL 39; read with the CST816 report format (`TouchController::Cst816`) |
 | Rotary encoder | | A 42, B 4; button through the expander |
 
-**Build and flash** it with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e crowpanel-21 -t upload -t monitor
+idf.py bmgr -b crowpanel_21
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-Or with `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/crowpanel-21/sdkconfig.defaults" build`. The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
+The USB-C port is the S3's own USB Serial/JTAG, so flashing and the serial console (115200 baud) both use it.
 
 ### First flash: what to check
 
@@ -1253,7 +1270,7 @@ This port is written from Elecrow's published factory example ([CrowPanel reposi
 2. **Screen:** the mascot is centred inside the circle and not mirrored; colours are right (amber accents, not blue). A red/blue swap means the RGB565 channel order needs flipping.
 3. **Brightness:** cycle 10 → 100 in settings; brightness must rise with the number. The backlight PWM is active-high — do not set `backlight_invert`.
 4. **Touch:** hold the screen and the listening waves appear; a swipe down cancels; hold the title bar one second for settings.
-5. **Knob:** each detent moves one settings item or scrolls a long reply, and the first detent wakes a dark screen; pressing the knob cancels. If the direction is reversed, swap the encoder's A and B pins in `board.cpp`.
+5. **Knob:** each detent moves one settings item or scrolls a long reply, and the first detent wakes a dark screen; pressing the knob cancels. If the direction is reversed, swap the encoder's A and B GPIOs in its BMGR peripheral definitions.
 6. **Text:** `say hello` over the console, or a paired Hermes, should render on the display.
 
 Panel timings (12 MHz PCLK, 10/4/20 porches) and the ST7701 init table follow the factory `RotaryScreen_2_1` Arduino example at commit `faf8ecf`; see [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md). Display bring-up, the brightness scale, Wi-Fi, pairing and the serial console are smoke-checked on real hardware; touch coordinates and encoder direction are not yet physically verified — see the [hardware validation table](hardware-validation.md).
@@ -1270,21 +1287,22 @@ Unlike the CrowPanel 2.1-inch, the ILI6122 needs **no command bring-up**: it is 
 | Backlight | PWM | GPIO 2, active-high |
 | Touch | GT911 @ 0x5D/0x14 | I2C SDA 19, SCL 20; INT not wired, so the driver polls (`TouchController::Box3` managed GT911) |
 
-**Build and flash** it with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e crowpanel-5 -t upload -t monitor
+idf.py bmgr -b crowpanel_5_0
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-Or with `idf.py -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/crowpanel-5.0/sdkconfig.defaults" build`. The USB-C port reaches the S3's UART0 through a USB-UART bridge, so flashing and the serial console (115200 baud) both use it. The S3's own USB pins, GPIO 19 and 20, carry the touch I2C instead. On the v3.0 hardware revision the board also carries a PCA9557 GPIO expander (@ 0x18) that gates touch timing; this port polls touch and does not drive that expander.
+The USB-C port reaches the S3's UART0 through a USB-UART bridge, so flashing and the serial console (115200 baud) both use it. The S3's own USB pins, GPIO 19 and 20, carry the touch I2C instead. On the v3.0 hardware revision the board also carries a PCA9557 GPIO expander (@ 0x18) that gates touch timing; this port polls touch and does not drive that expander.
 
 ### First flash: what to check
 
 This port is written from Elecrow's published factory example ([CrowPanel 5.0 repository](https://github.com/Elecrow-RD/CrowPanel-5.0-HMI-ESP32-Display-800x480) at commit `fd959ac`). On the first flash:
 
 1. **Boot log:** `ILI6122 800x480 RGB panel initialized at 15000000 Hz` and `touch ready`; `parts: display ili6122-rgb, ... touch yes`.
-2. **Screen:** the mascot renders and colours are correct (amber accents, not blue). A red/blue swap means `b.lcd.rgb.swap_red_blue` in this board's `board.cpp` entry needs flipping.
+2. **Screen:** the mascot renders and colours are correct (amber accents, not blue). The board package maps the ST7701 red and blue signal groups in `data_gpio_nums`.
 3. **Brightness:** cycle 10 → 100 in settings; brightness must rise with the number. The backlight is active-high — do not set `backlight_invert`.
 4. **Touch:** hold the screen and the listening waves appear; a swipe down cancels; hold the title bar one second for settings.
 5. **Text:** `say hello` over the console, or a paired Hermes, should render on the display.
@@ -1293,7 +1311,7 @@ Panel timings (15 MHz PCLK, 8/4/43 and 8/4/12 porches, `pclk_active_neg`) and th
 
 ## Elecrow CrowPanel Advanced 10.1-inch ESP32-P4
 
-Use board profile `crowpanel-p4-101` for the Elecrow CrowPanel Advanced 10.1-inch ESP32-P4, V1.1. Elecrow identifies this panel as 1024×600; the profile is for that resolution and is based on the V1.1 documentation and schematic. The profile is experimental and builds with ESP-IDF 6.1.1 via `idf.py` and the dedicated CI job; this project has no ESP-IDF PlatformIO environment for P4. The PlatformIO Arduino framework listing is a different build path. The optional camera is not implemented.
+Use board profile `crowpanel-p4-101` for the Elecrow CrowPanel Advanced 10.1-inch ESP32-P4, V1.1. Elecrow identifies this panel as 1024×600; the profile is for that resolution and is based on the V1.1 documentation and schematic. The experimental profile uses the same ESP-IDF 6.1 and Board Manager build as the other boards. The optional camera is not implemented.
 
 | Part | Interface and profile wiring |
 |---|---|
@@ -1306,26 +1324,20 @@ Use board profile `crowpanel-p4-101` for the Elecrow CrowPanel Advanced 10.1-inc
 
 GPIO 45 and 46 are on the P4 VDD_IO_5 domain. Firmware acquires internal LDO4 at 3.3 V before creating I2C0; the DSI driver separately configures LDO3 for the DSI PHY. Touch and display initialization depend on these rails. Hardware facts are referenced from the pinned [Elecrow V1.1 repository commit](https://github.com/Elecrow-RD/CrowPanel-Advanced-10.1inch-ESP32-P4-HMI-AI-Display-1024x600-IPS-Touch-Screen/tree/6c7c851f3105349dc24b12ad058655ba6afa98ee), including the [board config.h](https://github.com/Elecrow-RD/CrowPanel-Advanced-10.1inch-ESP32-P4-HMI-AI-Display-1024x600-IPS-Touch-Screen/blob/6c7c851f3105349dc24b12ad058655ba6afa98ee/example/V1.1/idf-code/7_9_10.1_P4_HMI_AI/7inch_9inch_10inch_P4_HMI_AI/main/boards/elecrow-p4-board/config.h) and the [V1.1 schematic files](https://github.com/Elecrow-RD/CrowPanel-Advanced-10.1inch-ESP32-P4-HMI-AI-Display-1024x600-IPS-Touch-Screen/tree/6c7c851f3105349dc24b12ad058655ba6afa98ee/Eagle_SCH%26PCB). The upstream repository has no license; only hardware facts are used here, and no Elecrow source code is copied.
 
-**Audio.** The profile uses the existing Gadget audio interface: the upstream I2S microphone driver is configured for PDM on I2S0, and a P4-specific I2S1 speaker adapter handles the amplifier and stereo framing. No local microphone loopback or raw-audio diagnostic path is added.
+**Audio.** The profile uses the existing Gadget audio interface: the upstream I2S microphone driver is configured for PDM on I2S0, and the raw I²S speaker port uses the declared stereo framing and controls the amplifier. No local microphone loopback or raw-audio diagnostic path is added.
 
 **Battery limitations.** The STC8 voltage and percentage are uncalibrated estimates. The adapter exposes only the existing Gadget `PowerStatus` fields: `battery_mv`, `battery_percent`, and `charging`; a reported STC8 error leaves `charging` unknown. These readings do not quantify current or calibrated state of charge, and `external_power` remains unknown. Validate charging with a meter rather than inferring current from percentage or an LED.
 
-**Build with ESP-IDF 6.1.1** (the P4 Wi-Fi and EK79007 dependencies are pinned in `main/idf_component.yml`):
+**Build and package using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-idf.py -B build/crowpanel-p4-101 \
-  -D IDF_TARGET=esp32p4 \
-  -D SDKCONFIG=build/crowpanel-p4-101/sdkconfig \
-  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/crowpanel-p4-101/sdkconfig.defaults" \
-  build
+idf.py bmgr -b crowpanel_p4_101
+idf.py build
 ```
 
-Releases include a merged image and an OTA app for this profile, and every CI run keeps them in its `firmware-crowpanel-p4-101` artifact. To package a local build the same way:
-
 ```bash
-python tools/stage_idf_build.py crowpanel-p4-101 build/crowpanel-p4-101
-python tools/package_release.py --board crowpanel-p4-101 --out dist
+python3 tools/package_release.py --board crowpanel-p4-101 --build-dir build --out dist
 ```
 
 For physical results and explicit untested items, see the [CrowPanel P4 validation record](hardware-validation.md#crowpanel-advanced-p4-partial-physical-test-record). Resolution reference: [Elecrow product page](https://www.elecrow.com/crowpanel-advanced-10-1inch-esp32-p4-hmi-ai-display-1024x600-ips-touch-screen-wifi-6.html).
@@ -1334,7 +1346,7 @@ For physical results and explicit untested items, see the [CrowPanel P4 validati
 
 Board option `esp32-2432s028-cyd`, for the ESP32-2432S028 "Cheap Yellow Display" revision with **two USB ports** (micro-USB and USB-C) and an **ST7789** panel. The original CYD, with only a micro-USB port, has an ILI9341 panel; this profile does not drive it. The two-USB board is a **classic ESP32-WROOM-32** with 4 MB flash and **no PSRAM**, a 2.8" 240×320 ST7789 panel driven in landscape, the BOOT key, and an SC8002B amplifier fed by the chip's own DAC on GPIO26. The board ships with **no microphone**, and this profile does not use its resistive touchscreen, but if you fit a **PDM MEMS microphone** on the 4-pin header (IO22 carries the PDM clock, IO27 the data, SELECT tied to ground) the profile drives it: the ESP32's PDM-to-PCM converter on I2S0 turns its bitstream into the 16 kHz PCM the app records, and the amplifier lets the beeps and later replies be heard. Without a microphone it works as a text gadget: Hermes replies, cards and prompts appear on the screen and typed messages go out through the USB console. Only a two-wire PDM part fits this header — an I²S microphone such as the INMP441 or ICS-43434 needs three signal lines and does not. On boot the speaker header plays three short beeps through that DAC (`port_dac.cpp`), which shows the amplifier and a connected speaker work; replies are not routed there yet. It is the only classic-ESP32 profile, so the RGB, i80-parallel, DSI and codec drivers are compiled out; the panel uses the same SPI `SpiDisplay` path as the S3 boards, with ESP-IDF's built-in ST7789 driver.
 
-Without PSRAM the full 320×240 framebuffer (150 KB) does not fit: about 137 KB of internal DRAM is free at boot, and Wi-Fi and the app need their share too. The port therefore holds a **band of 120 rows** (75 KB) instead, reserved in an early constructor before the heap fragments (`port_display.cpp`), and flushes through a four-row bounce buffer. The UI detects the band through `Display::framebuffer_rows()` and draws each band once per 120-row window, moving the window with `set_frame_origin()`, so the screen looks the same; a flush that times out asks the UI to repaint the whole screen, and keeps asking until a repaint reaches the panel, because the band keeps no rows to resend. For the same reason the board doesn't offer images: Hermes shows its unsupported-image notice instead, and an `image.start` sent anyway is refused. If Wi-Fi cannot start for lack of heap, lower `kCydFrameRows` in `port_display.cpp`.
+Without PSRAM the full 320×240 framebuffer (150 KB) does not fit: about 137 KB of internal DRAM is free at boot, and Wi-Fi and the app need their share too. The port therefore holds a **band of 120 rows** (75 KB) instead, reserved before starting Wi-Fi and the app's worker tasks (`port_bmgr.cpp`), and flushes through a four-row bounce buffer. The UI detects the band through `Display::framebuffer_rows()` and draws each band once per 120-row window, moving the window with `set_frame_origin()`, so the screen looks the same; a flush that times out asks the UI to repaint the whole screen, and keeps asking until a repaint reaches the panel, because the band keeps no rows to resend. For the same reason the board doesn't offer images: Hermes shows its unsupported-image notice instead, and an `image.start` sent anyway is refused. If Wi-Fi cannot start for lack of heap, lower `CONFIG_HG_DISPLAY_FRAME_ROWS` in `firmware/esp32/boards/esp32-2432s028-cyd/sdkconfig.defaults`.
 
 | Part | Chip | Connection |
 |---|---|---|
@@ -1346,23 +1358,24 @@ Without PSRAM the full 320×240 framebuffer (150 KB) does not fit: about 137 KB 
 
 The board also carries a resistive XPT2046 touchscreen on its own pins (CLK 25, MOSI 32, MISO 39, CS 33, IRQ 36), a microSD slot on VSPI (SS 5, SCK 18, MISO 19, MOSI 23), an RGB LED on GPIO 4, 16 and 17 and a light sensor on GPIO 34; this profile does not use them. The amplifier plays the three boot beeps only, and the microphone header is wired for a PDM part but the stock board has none fitted, so a recording without one captures silence. Probe your own board before assuming it: the CYD ships in several revisions whose backlight pin, panel controller and colour order differ.
 
-**Build and flash** it with PlatformIO:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e esp32-2432s028-cyd -t upload -t monitor
+idf.py bmgr -b esp32_2432s028_cyd
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
-Or with `idf.py set-target esp32` followed by `idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32-2432s028-cyd/sdkconfig.defaults" build`. The micro-USB port reaches UART0 through a USB-UART bridge (usually CH340), so flashing and the serial console (115200 baud) both use it.
+The micro-USB port reaches UART0 through a USB-UART bridge (usually CH340), so flashing and the serial console (115200 baud) both use it.
 
 ### First flash: what to check
 
 The pin map comes from the community [ESP32-Cheap-Yellow-Display](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/tree/0564a140c76de76ef34a8b7115044e7c6c852695) reference (`PINS.md`, and `DisplayConfig/CYD2USB/User_Setup.h` for the two-USB revision's ST7789). The contributor ran an earlier build of this port on a Guition ESP32-2432S028: its display (in monochrome), the DAC speaker, and Wi-Fi and pairing set with `menuconfig` worked. Touch was off and no microphone was fitted. The merged profile draws in colour through the banded framebuffer and has not run on a board yet, so the colour order, inversion and mirroring are the contributor's settings and still unchecked. On the first flash:
 
 1. **Boot log:** `st7789 320x240 ready` and the `parts:` line naming the display, the microphone (`pdm` once a PDM mic is fitted, `none` without one) and no touch.
-2. **Sound:** about a second into boot the speaker header plays three short beeps, and the log shows `three beeps on GPIO26 (DAC channel 1)`. Silence points at the amplifier wiring or the speaker, not the panel; a log line about GPIO26 not being a DAC output means `b.speaker_dac` in `board.cpp` is wrong.
+2. **Sound:** at startup the speaker header plays three short beeps. The log records the DAC GPIO and beep count. Silence points at the amplifier wiring or the speaker, not the panel; a log line about GPIO26 not being a DAC output means the `dac_speaker` device or DAC peripheral is wrong.
 3. **Memory:** no `the reserved 120-row band does not fit` error, and `diag` reports a plausible free heap. The band is reserved before Wi-Fi starts, so a Wi-Fi failure to allocate is the signal to lower `kCydFrameRows`.
-4. **Screen:** the mascot renders in landscape and colours are right (amber accents, not blue). A red/blue swap means `b.lcd.bgr` in this board's `board.cpp` entry needs flipping; an inverted picture means `b.lcd.invert` does.
+4. **Screen:** the mascot renders in landscape and colours are right (amber accents, not blue). A red/blue swap means the LCD panel's `rgb_ele_order` needs flipping; an inverted picture means `display_lcd.invert_color` needs flipping.
 5. **Brightness:** cycle 10 → 100 in settings; brightness must rise with the number. The backlight is active-high — do not set `backlight_invert`.
 6. **Orientation:** the picture should not be mirrored or upside down; adjust `b.lcd.swap_xy`, `mirror_x` and `mirror_y` if it is.
 7. **Button and microphone:** holding BOOT records a voice turn. With a PDM mic on the header the log shows `microphone ready (pdm)` and speaking into it shows in the level meter; `microphone did not start: not enough internal RAM for its buffers` means the I2S0 DMA did not fit beside the framebuffer band, so lower `kCydFrameRows`. Without a microphone the recording is silent and replies are text only.
@@ -1387,15 +1400,13 @@ Board option `ws-p4-touch-lcd-3.4c`, for Waveshare's ESP32-P4-WIFI6-Touch-LCD-3.
 
 The microSD slot is FAT32 only; the firmware never formats a card. With `set sd_log on`, the device log is copied to `hermes.log` on the card (rotating past 512 KB to `hermes.log.1`), including when the card is inserted after boot. The slot is SDMMC slot 0; slot 1 carries the C6 companion's SDIO link and stays with it.
 
-Build with `idf.py` (no PlatformIO env):
+**Build using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ws-p4-touch-lcd-3.4c/sdkconfig.defaults" \
-    set-target esp32p4 build
+idf.py bmgr -b ws_p4_touch_lcd_3_4c
+idf.py build
 ```
-
-Releases don't include this board yet, so the browser installer doesn't list it. CI builds the profile on every change.
 
 Experimental. The owner confirmed the display, C6-hosted Wi-Fi, pairing, reconnect after restart, factory reset and a one-hour run; touch coordinates, the microphone, the speaker, network recovery and OTA are not verified. See the [partial physical report](hardware-validation.md#waveshare-p4-touch-lcd-34c-partial-physical-report).
 
@@ -1419,18 +1430,12 @@ Board option `ws-p4-touch-lcd-7b`, for Waveshare's ESP32-P4-WIFI6-Touch-LCD-7B (
 
 On camera-equipped 7B units, the firmware exposes `camera.capture`. It captures an OV5647 still, reduces it to 640×512 RGB565 for the existing generic action result, and returns `format`, `width`, `height`, and `image_b64` in the existing action result; see [Device actions](protocol.md#device-actions). The plugin saves it as a timestamped PNG under `~/.hermes/gadgetpix/` and returns the file's path, not the image. This reuses the current action/result message types; no new protocol messages are added. SKU 32510 is the standard version without the bundled camera; an OV5647 module is required. The camera connector and SCCB wiring follow Waveshare's [camera preview example](https://github.com/waveshareteam/ESP32-P4-WIFI6-Touch-LCD-7B/tree/9fcd49a8c927a00f5583c22d568b3448addbe51c/examples/arduino/examples/06_Camera_Preview) at commit `9fcd49a8c927a00f5583c22d568b3448addbe51c`; no vendor source code is copied. Two device captures were completed on the attached camera module. In the integrated development test, the plugin saved the latest result as a valid 640×512 PNG; its image content and quality were not visually reviewed, and broader physical validation remains incomplete. See [hardware validation](hardware-validation.md#waveshare-p4-7b-camera-and-online-smoke-test).
 
-Build with ESP-IDF 6.1.1 (the toolchain of CI's `idf.py` job) and the board defaults:
+**Build and flash using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-idf.py -B build/ws-p4-touch-lcd-7b \
-    -D SDKCONFIG=build/ws-p4-touch-lcd-7b/sdkconfig \
-    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ws-p4-touch-lcd-7b/sdkconfig.defaults" \
-    set-target esp32p4 build
-idf.py -B build/ws-p4-touch-lcd-7b \
-    -D SDKCONFIG=build/ws-p4-touch-lcd-7b/sdkconfig \
-    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ws-p4-touch-lcd-7b/sdkconfig.defaults" \
-    -p <PORT> flash monitor
+idf.py bmgr -b ws_p4_touch_lcd_7b
+idf.py -p /dev/ttyACM0 build flash monitor
 ```
 
 This is an experimental profile. Touch input/coordinates, actual microphone capture, audible speaker output, Wi-Fi loss/recovery, OTA and the full physical checklist remain unverified.
@@ -1454,26 +1459,23 @@ The battery percentage, charging state and software power-off are not implemente
 
 **Controls.** Hold the screen or the Function key to talk, tap to answer "yes", swipe down to cancel.
 
-**USB.** The USB-C port is the ESP32-S31's USB 2.0 high-speed OTG port. Stock ESP32-S31 silicon flashes through it only in ROM download mode, and this firmware has no USB stack, so the port shows no serial console and no log once the firmware runs. The serial console is on UART0, the RX and TX pads on the back of the BaseBoard (3.3 V levels). USB Serial/JTAG is on the left expansion connector. Set up Wi-Fi from a phone through the board's setup network ([Wi-Fi setup](setup-board.md#set-up-wi-fi-with-your-phone)); later updates arrive over the air.
+**USB.** The board package's `usb_hs_console` exposes TinyUSB CDC on the USB-C port for logs, the `gadget>` serial console and automatic entry into download mode. The UART0 RX and TX pads on the back of the BaseBoard (3.3 V levels) and USB Serial/JTAG on the left expansion connector remain available. Set up Wi-Fi from the console or from a phone. [Wi-Fi setup](setup-board.md#set-up-wi-fi-with-your-phone)
 
-**Build and flash it** with ESP-IDF 6.1.1 or later, the first release with the ESP32-S31 as a supported target. PlatformIO has no ESP32-S31 platform. To enter download mode, hold BOOT while the board is off, then press POWER (or plug in USB):
+**Build and flash using ESP-IDF 6.1.** For manual download mode, hold BOOT while the board is off, then press POWER or connect USB.
 
 ```bash
 cd firmware/esp32
-idf.py -B build/esp-mosaico \
-    -D SDKCONFIG=build/esp-mosaico/sdkconfig \
-    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp-mosaico/sdkconfig.defaults" \
-    set-target esp32s31 build
-idf.py -B build/esp-mosaico -p <PORT> flash
+idf.py bmgr -b esp_mosaico
+idf.py -p /dev/ttyACM0 build flash
 ```
 
-Then power-cycle the board with POWER. The board uses `partitions-16mb.csv`, with 4 MB app slots instead of 1.9 MB: on this RISC-V chip the image left only 9% of a 1.9 MB slot free. Settings, otadata and the core dump keep the usual offsets. Releases don't include this board yet, so the browser installer doesn't list it. CI builds the profile on every change that can affect it.
+Then power-cycle the board with POWER. The profile uses `partitions-16mb.csv` with 4 MB OTA app slots. Settings, OTA data and the core dump keep the usual offsets.
 
 This port is **experimental**. One owner has run it and reports that the screen, touch, the microphone, the speaker and the button work ([first physical report](hardware-validation.md#espressif-esp-mosaico-first-physical-report)); the board revision, the boot log and most of the checklist are not recorded yet. It stays experimental until a full [physical verification report](hardware-validation.md) is recorded.
 
 ### First flash: what to check
 
-1. **Boot log** (UART0): `CO5300 480x480 ready`, `codecs: speaker ready, microphones ready (es8311 analog)`, and `touch ready`. No line says `soft start of the GPIO 60 rail failed`. In the `diag` report, `i2c` should include `0x19` (ES8311), `0x55` (BQ27220), `0x5a` (CST9220) and `0x69` (BMI270).
+1. **Boot log** (USB-C CDC or UART0): `CO5300 480x480 ready`, `codecs: speaker ready, microphones ready (es8311 analog)`, and `touch ready`. No line says `soft start of the GPIO 60 rail failed`. In the `diag` report, `i2c` should include `0x19` (ES8311), `0x55` (BQ27220), `0x5a` (CST9220) and `0x69` (BMI270).
 2. **Screen:** the mascot is upright and not mirrored, and text is white on dark slate bars. If the picture is turned or mirrored, report which way: the BSP's orientation (MADCTL 0x00) is used, not the Waveshare 2.16's.
 3. **Touch:** holding the screen shows the listening waves, a tap lands where the finger is, and a swipe *down* cancels.
 4. **Microphone:** say something. The waves move with your voice and the transcript is right. Report whether the level is too low or clips.
@@ -1486,27 +1488,17 @@ The pins, the supply sequence and the CO5300 start-up table (the same as this pr
 
 **No toolchain needed:** the [browser installer](https://adolanium.github.io/hermes-gadget-sdk/) flashes each release's prebuilt firmware from Chrome or Edge, then sets up Wi-Fi and pairing. The release files are also on the [releases page](https://github.com/Adolanium/hermes-gadget-sdk/releases), for `esptool.py write_flash 0x0 hermes-gadget-<board>-<version>.bin`, which also erases the board's settings.
 
-To build it yourself, with ESP-IDF 5.3 or later installed (`. $IDF_PATH/export.sh`):
+Activate ESP-IDF 6.1 (`. "$IDF_PATH/export.sh"`), then build and flash the profile for your board. This example uses the S3 breadboard and Windows port COM5.
 
 ```bash
 cd firmware/esp32
-idf.py set-target esp32s3
-idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32s3-breadboard/sdkconfig.defaults" build
-idf.py -p COM5 flash monitor
+idf.py bmgr -b esp32s3_breadboard
+idf.py -p COM5 build flash monitor
 ```
 
-Or with PlatformIO, which downloads ESP-IDF itself:
-
-```bash
-cd firmware/esp32
-pio run -e esp32s3-breadboard -t upload -t monitor
-```
-
-The firmware is written for ESP-IDF 5.3 and later. It builds with ESP-IDF 6.1 through PlatformIO:
-
-- ESP32-S3 breadboard: app image 1.13 MB in a 1.94 MB app slot, 14% of static RAM;
-- ESP32-S3-Touch-AMOLED-1.75: 1.12 MB, otherwise the same;
-- classic ESP32 with custom pins.
+Select the board again after changing its YAML or overlay. When switching
+boards, move the previous `sdkconfig` aside and run `idf.py fullclean` before
+selecting the new board. [Source build and porting](porting.md#build-a-profile)
 
 The flash holds two app slots (`partitions.csv`), so later firmware can arrive over the air, and a 56 KB `coredump` partition in the space before them for the [last crash](troubleshooting.md#read-a-core-dump). A board flashed with an earlier release gets the new partition table with its next USB flash. NVS stays where it was, so its settings and device key survive.
 
@@ -1516,7 +1508,7 @@ Once a board runs this firmware, new firmware can reach it over Wi-Fi. On the He
 
 ```bash
 hermes gadget update "Kitchen" --latest     # the newest release's firmware for Kitchen's board
-hermes gadget update "Kitchen" firmware/esp32/.pio/build/esp32s3-touch-amoled-175/firmware.bin
+hermes gadget update "Kitchen" firmware/esp32/build/hermes_gadget.bin
 ```
 
 - `--latest` reads the newest [release](https://github.com/Adolanium/hermes-gadget-sdk/releases)'s manifest, picks the image for the device's board, and checks its size and SHA-256 against the manifest before using it. A device that already runs that version or a newer one, including a source build such as `0.4.0-12-gabc1234`, is left alone, and a device whose version can't be read is refused; `--force` installs the release anyway. `hermes gadget devices` shows the version each device runs.
@@ -1528,11 +1520,11 @@ hermes gadget update "Kitchen" firmware/esp32/.pio/build/esp32s3-touch-amoled-17
 
 On Windows, keep the project on a short path such as `C:\src\hermes-gadget-sdk`. ESP-IDF's linker-script step can exceed the Windows command-line length limit when the build directory is deeply nested.
 
-`idf.py menuconfig` → **Hermes Gadget** sets the board, default Wi-Fi, server URL and device name. All of them can also be changed at run time over serial.
+Select the board with `idf.py bmgr -b <bmgr_board>`. After generating it, `idf.py menuconfig` → **Hermes Gadget** sets application defaults such as the Wi-Fi network, server URL and device name. Those settings can also be changed over serial.
 
 ## Serial console
 
-Open the console at 115200 baud (`idf.py monitor`, `pio device monitor`, or `hermes-gadget console --port COM5`). It shares its command set with the simulator:
+Open the console at 115200 baud (`idf.py -p COM5 monitor` or `hermes-gadget console --port COM5`). It shares its command set with the simulator:
 
 ```
 gadget> set wifi_ssid MyWifi
@@ -1649,7 +1641,8 @@ The BMI270, SD slot, RGB LED and IR are left unused.
 
 ```bash
 cd firmware/esp32
-pio run -e cardputer-adv -j 1
+idf.py bmgr -b m5stack_cardputer_adv
+idf.py build
 ```
 
 Before the first install, read and keep a complete 8 MB flash backup with
@@ -1659,7 +1652,7 @@ For recovery hold G0 while connecting USB with the power switch OFF, as in
 
 ```bash
 esptool --chip esp32s3 --port /dev/ttyACM0 read-flash 0 ALL original-cardputer-adv.bin
-pio run -e cardputer-adv -t upload --upload-port /dev/ttyACM0
+idf.py -p /dev/ttyACM0 flash monitor
 ```
 
 The initial install replaces the previous bootloader and partition table,
@@ -1872,27 +1865,20 @@ Board option `ai-passport`, for the [FoloToy AI Passport](https://ai-passport.fo
 | Battery | 500 mAh | CW2017 reports millivolts and state of charge |
 | Console | USB Serial/JTAG | GPIO 18 and 19, the USB-C port |
 
-Without PSRAM the full 240×320 framebuffer (150 KB) does not fit, so the port holds a **band of 60 rows** (28 KB), reserved in an early constructor before the heap fragments (`port_display.cpp`), and flushes through a four-row bounce buffer. The UI draws each band once per 60-row window as it does on the CYD, which means this board shows no images either. The board also has no Cancel key: **holding ok for 800 ms is Cancel** (`AdcButtonConfig::cancel_long_press`, `port_buttons.cpp`), sent the way the touch boards send a swipe-down — CANCEL pressed and released while the key is still held, then the key, so the recording is dropped rather than sent. A tap on ok that would send an open recording or answer a question is withheld until the key is released, so the hold can discard the recording or answer "no" instead ([porting](porting.md#inputs) has the calls).
+Without PSRAM the full 240×320 framebuffer (150 KB) does not fit, so the port holds a **band of 60 rows** (28 KB), reserved before starting Wi-Fi and the app's worker tasks (`port_bmgr.cpp`), and flushes through a four-row bounce buffer. The UI draws each band once per 60-row window as it does on the CYD, which means this board shows no images either. The board also has no Cancel key: **holding ok for 800 ms is Cancel** (`adc_buttons.cancel_long_press_ms`, `port_buttons.cpp`), sent the way the touch boards send a swipe-down — CANCEL pressed and released while the key is still held, then the key, so the recording is dropped rather than sent. A tap on ok that would send an open recording or answer a question is withheld until the key is released, so the hold can discard the recording or answer "no" instead ([porting](porting.md#inputs) has the calls).
 
-That gesture rules out hold-to-talk: a spoken sentence lasts longer than the 800 ms cancel press, so releasing the key would cancel the recording instead of sending it. The profile therefore sets `talk_mode_default = "tap"` (`board.cpp`), and the device starts in tap mode: **one tap records, a second tap sends, and holding ok still cancels**. Switching it to `talk_mode hold` over the console makes replies possible only for utterances shorter than 0.8 s.
+That gesture rules out hold-to-talk: a spoken sentence lasts longer than the 800 ms cancel press, so releasing the key would cancel the recording instead of sending it. The profile therefore sets `CONFIG_HG_TALK_MODE_TAP=y`, and the device starts in tap mode: **one tap records, a second tap sends, and holding ok still cancels**. Switching it to `talk_mode hold` over the console makes replies possible only for utterances shorter than 0.8 s.
 
 One consequence of three keys sharing one ADC pin: the core cannot see two of them at once, so the **Talk+Cancel chord that opens the settings menu never assembles**. Settings stay reachable over the USB console (`settings`), and Wi-Fi setup starts on its own when the device has no network.
 
 The console must stay on USB Serial/JTAG: the UART0 TX pin is the panel's backlight (GPIO 21), so a UART console would fight the LEDC channel.
 
-**Build it** with PlatformIO; nothing is written to the board yet:
+**Build it using ESP-IDF 6.1.**
 
 ```bash
 cd firmware/esp32
-pio run -e ai-passport
-```
-
-or with ESP-IDF 6.x directly:
-
-```bash
-cd firmware/esp32
-idf.py set-target esp32c3
-idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ai-passport/sdkconfig.defaults" build
+idf.py bmgr -b ai_passport
+idf.py build
 ```
 
 **Back up the factory firmware before the first write**, so the recovery image is the original: the USB-Serial/JTAG peripheral needs no button.
@@ -1901,16 +1887,13 @@ idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ai-passport/sdkconfig.de
 esptool.py --chip esp32c3 read_flash 0x0 0x800000 ai-passport-factory.bin
 ```
 
-**Flash it.** A first install writes a merged image over the whole chip: package one from the PlatformIO build above, then write it at `0x0`, and the device reboots into Hermes Gadget with its Wi-Fi setup hotspot up and the pairing prompt on screen. The packager names the file after the firmware version and prints the name; `0.6.0` below stands for it.
+**Flash it.** For a first install, use the packaged image with the browser installer or flash the build directly. Direct flashing uses the offsets from ESP-IDF.
 
 ```bash
-python tools/package_release.py --board ai-passport --out dist
-esptool.py --chip esp32c3 write_flash 0x0 dist/hermes-gadget-ai-passport-0.6.0.bin
+idf.py -p /dev/ttyACM0 flash monitor
 ```
 
-`package_release.py` reads the PlatformIO build (`.pio/build/ai-passport`), so it has nothing to package after an `idf.py` build alone. There, `idf.py -p <PORT> flash` after the build writes the bootloader, the partition table and the app, with no merged image.
-
-A merged image at `0x0` also writes over the NVS partition, so the device comes back with a new identity, no Wi-Fi and no pairing; it is the right first install and the wrong way to update. To update a device that already runs Hermes Gadget, write the app partition only and keep the identity: `pio run -e ai-passport -t upload`, or `idf.py flash` after the build above.
+To update an existing Hermes installation, use OTA or `idf.py -p /dev/ttyACM0 app-flash` when the existing partition table matches. Writing a full merged image at `0x0` clears NVS and requires Wi-Fi setup and pairing again.
 
 ### First flash: what to check
 

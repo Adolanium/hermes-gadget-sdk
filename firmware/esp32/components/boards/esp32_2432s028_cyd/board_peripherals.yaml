@@ -1,0 +1,56 @@
+peripherals:
+  - name: spi_display
+    type: spi
+    role: master
+    config:
+      spi_bus_config:
+        spi_port: SPI2_HOST
+        mosi_io_num: 13
+        miso_io_num: 12
+        sclk_io_num: 14
+        max_transfer_sz: 2560
+
+  - name: ledc_backlight
+    type: ledc
+    config:
+      gpio_num: 21
+      speed_mode: LEDC_LOW_SPEED_MODE
+      channel: LEDC_CHANNEL_0
+      timer_sel: LEDC_TIMER_0
+      freq_hz: 5000
+      duty_resolution: LEDC_TIMER_10_BIT
+      duty: 0
+      output_invert: false
+  - name: gpio_boot_button
+    type: gpio
+    config:
+      pin: 0
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+  - name: i2s_audio_in
+    type: i2s
+    role: master
+    format: pdm-in
+    config:
+      port: 0
+      sample_rate_hz: 16000
+      data_bit_width: 16
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_PDM_SLOT_LEFT
+      data_fmt: I2S_PDM_DATA_FMT_PCM
+      pins:
+        clk: 22
+        din: 27
+
+  # ESP32 DAC channel 1 is GPIO26.
+  - name: dac_beeper
+    type: dac
+    role: cosine
+    init_skip: true
+    config:
+      channel: 1
+      freq_hz: 1000
+      clk_src: DAC_COSINE_CLK_SRC_DEFAULT
+      atten: DAC_COSINE_ATTEN_DB_6
+      phase: DAC_COSINE_PHASE_0
+      offset: 0

@@ -2,8 +2,13 @@
 
 ## Unreleased
 
-- Experimental PlatformIO tailnet builds (`CONFIG_HG_TAILNET=y` in `sdkconfig`) pass `--min-free 5` to `tools/check_size.py`, unblocking `pio run` and `-t upload` on boards like the AMOLED-1.75C (~7% slot free) while shipped non-tailnet builds keep the 10% floor. (#329) [Tailnet](docs/hardware-validation.md#tailnet)
+- Experimental tailnet builds through `tools/build_board.py` (`CONFIG_HG_TAILNET=y` in `sdkconfig`) pass `--min-free 5` to `tools/check_size.py`, unblocking ESP-IDF builds on boards like the AMOLED-1.75C (~7% slot free) while shipped non-tailnet builds keep the 10% floor. (#329) [Tailnet](docs/hardware-validation.md#tailnet)
 - A `/new` typed within 15 s of holding CANCEL is no longer answered by the hold's automatic yes. The hold arms that yes for Hermes's "Confirm /new", but on a busy session Hermes runs the hold's `/new` without asking, so the yes stayed armed and answered a typed `/new` instead: the conversation was reset with no question on the screen. A message typed after the hold now ends that window.
+
+### Firmware
+
+- Migrate all 37 ESP32 firmware profiles to ESP Board Manager 0.7.6 and ESP-IDF 6.1. The board packages describe panels, audio, controls and power. Source builds apply the matching Hermes profile after `idf.py bmgr -b <bmgr_board>`, preserving its application settings and OTA identity. CI and release packaging use the same profiles. [Build and hardware checks](docs/porting.md#use-esp-board-manager)
+- ESP-Mosaico's USB-C port exposes the TinyUSB CDC console for logs, `gadget>` commands and automatic entry into download mode. [ESP-Mosaico setup](docs/hardware.md#esp-mosaico)
 
 ## 0.7.0
 

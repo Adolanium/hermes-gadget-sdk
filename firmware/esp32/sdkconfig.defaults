@@ -1,5 +1,5 @@
-# Defaults for every board. Board-specific overrides live in boards/<name>/sdkconfig.defaults
-# and are stacked with:  idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/<name>/sdkconfig.defaults" build
+# Shared Hermes settings. The generated Board Manager defaults and the selected
+# boards/<profile>/sdkconfig.defaults are loaded after this file.
 
 # Two 1.9 MB app slots for over-the-air updates (partitions.csv). A new firmware
 # boots on probation: it must reach Hermes within 5 minutes or the bootloader
@@ -7,7 +7,6 @@
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
-CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 
 # The core runs on the main task.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=20480
@@ -45,4 +44,3 @@ CONFIG_LWIP_DHCP_RESTORE_LAST_IP=y
 
 # Keep logs readable on the serial console that also carries the gadget console.
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
-CONFIG_ESP_CONSOLE_UART_DEFAULT=y

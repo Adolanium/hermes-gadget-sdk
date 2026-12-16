@@ -1,0 +1,4 @@
+# Application overlay for the esp_boards definition.
+apply:
+  - board_delta.yaml
+  - setup_device.c

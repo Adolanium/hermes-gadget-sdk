@@ -1,0 +1,6 @@
+# Wiring follows the matching Hermes board.cpp profile.
+board: esp32s3_touch_amoled_175c
+chip: esp32s3
+version: 1.0.0
+description: Waveshare ESP32-S3-Touch-AMOLED-1.75C
+manufacturer: Waveshare

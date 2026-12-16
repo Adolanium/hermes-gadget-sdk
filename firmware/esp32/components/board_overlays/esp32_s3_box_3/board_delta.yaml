@@ -1,0 +1,76 @@
+# Hermes detects ST7789/TT21100 or ILI9342C/GT911 and uses a 40 MHz SPI write clock.
+peripherals:
+  - name: i2s_audio_out
+    format: std-out
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      mclk_multiple: 256
+      data_bit_width: 16
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_STD_SLOT_BOTH
+      ws_width: 16
+      ws_pol: false
+      bit_shift: true
+      left_align: true
+  - name: i2s_audio_in
+    format: std-in
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      mclk_multiple: 256
+      data_bit_width: 16
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_STD_SLOT_BOTH
+      ws_width: 16
+      ws_pol: false
+      bit_shift: true
+      left_align: true
+  - name: spi_display
+    config:
+      spi_bus_config:
+        max_transfer_sz: 12800
+  - name: ledc_backlight
+    config:
+      freq_hz: 5000
+      duty_resolution: LEDC_TIMER_10_BIT
+  - name: gpio_backlight_control
+    init_skip: true
+  - name: gpio_mute
+    init_skip: true
+  - name: gpio_sd_power
+    init_skip: true
+devices:
+  - name: display_lcd
+    config:
+      io_spi_config:
+        pclk_hz: 40000000
+        trans_queue_depth: 4
+        flags:
+          sio_mode: false
+    chip: auto
+  - name: lcd_brightness
+    config:
+      default_percent: 100
+    depends_on: display_lcd
+  - name: lcd_touch
+    depends_on: display_lcd
+  - name: audio_dac
+    peripherals:
+      - i2c_name: i2c_master
+        frequency: 100000
+  - name: audio_adc
+    peripherals:
+      - i2c_name: i2c_master
+        frequency: 100000
+    config:
+      adc_cfg:
+        label:
+          - FL
+          - FR
+          - NA
+          - NA
+  - name: fs_sdcard
+    init_skip: true
+  - name: sdcard_power
+    init_skip: true

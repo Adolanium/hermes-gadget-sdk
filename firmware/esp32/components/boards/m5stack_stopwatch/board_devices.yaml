@@ -1,0 +1,168 @@
+# The two audio devices use the same physical ES8311. The application owns a shared duplex codec session.
+# M5IOE1 supplies and resets the panel and touch; the red key is on M5PM1.
+# Touch INT is wired but the existing port polls the controller.
+devices:
+  - name: m5_stopwatch
+    type: custom
+    chip: m5pm1_m5ioe1
+    config:
+      pm1_addr: 110
+      ioe1_addr: 79
+      touch_addr: 21
+      pm1_hz: 100000
+      ioe1_hz: 100000
+      audio_enable_bit: 2
+      touch_reset_bit: 3
+      lcd_reset_bit: 4
+      lcd_enable_bit: 7
+      motor_bit: 8
+      amp_enable_bit: 9
+      charge_status_bit: 2
+      charge_active_low: true
+      supply_settle_ms: 20
+      reset_pulse_ms: 10
+      reset_settle_ms: 120
+      touch_int_gpio: 13
+      lcd_te_gpio: 38
+      battery_curve: 4138:100,4076:95,4018:90,3910:80,3814:70,3724:60,3652:50,3610:40,3574:30,3518:20,3476:15,3436:10,3366:5,3208:2,3072:0
+      battery_charge_curve: 4162:99,4148:98,4100:94,4057:90,4020:86,3978:82,3942:78,3902:74,3868:70,3836:66,3806:62,3774:58,3748:54,3728:50,3712:46,3698:42,3686:38,3672:34,3658:30,3641:26,3620:22,3589:18,3554:14,3528:10,3493:6,3432:4,3328:2,3146:0
+    peripherals:
+      - name: i2c_master
+  - name: display_lcd
+    type: display_lcd
+    sub_type: spi
+    chip: co5300
+    config:
+      x_max: 466
+      y_max: 466
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+      invert_color: false
+      need_reset: false
+      frame_format: RGB565_BE
+      io_spi_config:
+        cs_gpio_num: 39
+        dc_gpio_num: -1
+        spi_mode: 0
+        pclk_hz: 40000000
+        trans_queue_depth: 10
+        lcd_cmd_bits: 32
+        lcd_param_bits: 8
+        flags:
+          quad_mode: true
+      lcd_panel_config:
+        reset_gpio_num: -1
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        data_endian: LCD_RGB_DATA_ENDIAN_BIG
+        bits_per_pixel: 16
+        flags:
+          reset_active_high: false
+    peripherals:
+      - spi_name: spi_display
+    depends_on: m5_stopwatch
+  - name: lcd_touch
+    type: lcd_touch
+    sub_type: i2c
+    chip: cst820
+    config:
+      io_i2c_config:
+        scl_speed_hz: 400000
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        control_phase_bytes: 1
+        flags:
+          disable_control_phase: true
+        transaction_timeout_ms: 20
+      touch_config:
+        x_max: 466
+        y_max: 466
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr: 0x2a
+    depends_on: m5_stopwatch
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    config:
+      adc_enabled: false
+      dac_enabled: true
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+      dac_cfg:
+        ref_enable: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+    depends_on: m5_stopwatch
+  - name: audio_adc
+    type: audio_codec
+    chip: es8311
+    config:
+      adc_enabled: true
+      dac_enabled: false
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+      dac_cfg:
+        ref_enable: false
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+    depends_on: m5_stopwatch
+  - name: btn_talk
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      disable_pull: false
+      enable_power_save: false
+    peripherals:
+      - gpio_name: gpio_btn_talk
+  - name: btn_cancel
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      disable_pull: false
+      enable_power_save: false
+    peripherals:
+      - gpio_name: gpio_btn_cancel
+  - name: imu
+    type: custom
+    chip: bmi270
+    init_skip: true
+    config:
+      addr: 0x68
+      scl_speed_hz: 400000
+      x_from: 1
+      y_from: 0
+      z_from: 2
+      x_sign: 1
+      y_sign: -1
+      z_sign: 1
+    peripherals:
+      - name: i2c_master
+  - name: rtc
+    type: custom
+    chip: rx8130
+    init_skip: true
+    config:
+      addr: 0x32
+      scl_speed_hz: 400000
+    peripherals:
+      - name: i2c_master

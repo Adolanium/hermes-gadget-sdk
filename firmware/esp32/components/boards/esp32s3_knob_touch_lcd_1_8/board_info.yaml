@@ -1,0 +1,5 @@
+board: esp32s3_knob_touch_lcd_1_8
+chip: esp32s3
+version: 1.0.0
+description: Waveshare ESP32-S3-Knob-Touch-LCD-1.8
+manufacturer: Waveshare

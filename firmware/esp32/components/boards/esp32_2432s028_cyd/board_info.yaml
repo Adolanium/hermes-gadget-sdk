@@ -1,0 +1,5 @@
+board: esp32_2432s028_cyd
+chip: esp32
+version: 1.0.0
+description: "ESP32-2432S028 CYD two-USB revision with ST7789"
+manufacturer: "Guition"

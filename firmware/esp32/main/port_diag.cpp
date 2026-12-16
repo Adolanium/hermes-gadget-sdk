@@ -2,6 +2,7 @@
 // restart, a boot summary, the last crash's core dump, and the port's half of the
 // console's `diag` report.
 #include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
+#include "port_bmgr.hpp"
 
 #include <algorithm>
 #include <cstdarg>
@@ -318,6 +319,7 @@ void report(hg::json::Value& r) {
       .set("rtc", g_parts.rtc);
   r.set("wifi", wifi()).set("parts", parts).set("i2c", i2c_scan());
   r.set("stacks", stacks(r));
+#if HG_HAS_CUSTOM_IMU
   if (g_parts.motion) {
     int16_t x = 0, y = 0, z = 0;
     g_parts.motion->latest(x, y, z);
@@ -325,6 +327,7 @@ void report(hg::json::Value& r) {
     motion.set("x", x).set("y", y).set("z", z);
     r.set("motion", motion);
   }
+#endif
   if (g_parts.time) r.set("time", g_parts.time->diag());
 }
 

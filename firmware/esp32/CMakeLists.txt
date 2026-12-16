@@ -1,53 +1,93 @@
-# ESP-IDF application for Hermes Gadget devices (ESP-IDF 5.3+; built with 6.1).
-#   idf.py set-target esp32s3
-#   idf.py menuconfig      # "Hermes Gadget" menu: board, pins, Wi-Fi, server
-#   idf.py build flash monitor
+# ESP-IDF 6.1 application. Generate the board with idf.py bmgr before building.
 cmake_minimum_required(VERSION 3.16)
 
-# The portable device core is shared with the desktop simulator.
 set(EXTRA_COMPONENT_DIRS "${CMAKE_CURRENT_LIST_DIR}/../core")
+set(hg_generated_defaults "${CMAKE_CURRENT_LIST_DIR}/components/gen_bmgr_codes/board_manager.defaults")
 
-# ESP32-P4 boards bring Wi-Fi through the ESP32-C6 companion via
-# esp_wifi_remote, whose Kconfig does `orsource ./idf_v$ESP_IDF_VERSION/...`.
-# If ESP_IDF_VERSION is unset the slave-target choice never parses and the
-# build dies with `#error "Unknown Slave Target"`. idf.py/export.sh do not
-# always export it, so derive major.minor from IDF_PATH/version.txt before
-# Kconfig runs. The regex below accepts the leading `v` in tags such as v6.1.0.
-if(NOT DEFINED ENV{ESP_IDF_VERSION} AND DEFINED ENV{IDF_PATH})
-    set(_hg_idf_ver "")
-    foreach(_hg_vf "$ENV{IDF_PATH}/version.txt")
-        if(EXISTS "${_hg_vf}")
-            file(READ "${_hg_vf}" _hg_vtxt)
-            string(REGEX MATCH "v([0-9]+\\.[0-9]+)" _hg_m "${_hg_vtxt}")
-            if(_hg_m)
-                set(_hg_idf_ver "${CMAKE_MATCH_1}")
-            endif()
+if(NOT SDKCONFIG_DEFAULTS AND NOT "$ENV{HG_SDKCONFIG_DEFAULTS_UNSET}" STREQUAL "1")
+    set(SDKCONFIG_DEFAULTS "$ENV{SDKCONFIG_DEFAULTS}")
+endif()
+set(hg_auto_defaults OFF)
+if(NOT SDKCONFIG_DEFAULTS)
+    set(SDKCONFIG_DEFAULTS sdkconfig.defaults)
+    set(hg_auto_defaults ON)
+endif()
+list(REMOVE_ITEM SDKCONFIG_DEFAULTS "${hg_generated_defaults}")
+list(REMOVE_ITEM SDKCONFIG_DEFAULTS "components/gen_bmgr_codes/board_manager.defaults")
+
+set(ENV{HG_BMGR_BOOTSTRAP} 0)
+if(HG_BMGR_BOOTSTRAP)
+    set(ENV{HG_BMGR_BOOTSTRAP} 1)
+    # Resolve registry components for the generator before a board is selected.
+    list(APPEND EXCLUDE_COMPONENTS gen_bmgr_codes)
+elseif(EXISTS "${hg_generated_defaults}")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hg_generated_defaults}")
+    if(NOT IDF_TARGET AND "$ENV{IDF_TARGET}" STREQUAL "")
+        file(STRINGS "${hg_generated_defaults}" hg_target_line REGEX "^CONFIG_IDF_TARGET=" LIMIT_COUNT 1)
+        if(hg_target_line MATCHES "^CONFIG_IDF_TARGET=\"([^\"]+)\"$")
+            set(IDF_TARGET "${CMAKE_MATCH_1}")
         endif()
-    endforeach()
-    if(_hg_idf_ver)
-        set(ENV{ESP_IDF_VERSION} "${_hg_idf_ver}")
     endif()
+    # The first input contains app defaults; later inputs contain profile overrides.
+    if(NOT SDKCONFIG_DEFAULTS)
+        set(SDKCONFIG_DEFAULTS sdkconfig.defaults)
+    endif()
+    list(INSERT SDKCONFIG_DEFAULTS 1 "${hg_generated_defaults}")
+    if(hg_auto_defaults)
+        file(STRINGS "${hg_generated_defaults}" hg_board_line REGEX "^CONFIG_ESP_BOARD_NAME=" LIMIT_COUNT 1)
+        if(hg_board_line MATCHES "^CONFIG_ESP_BOARD_NAME=\"([^\"]+)\"$")
+            set(hg_board_name "${CMAKE_MATCH_1}")
+            file(GLOB hg_profile_selections CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/boards/*/bmgr.env")
+            set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${hg_profile_selections})
+            foreach(hg_selection IN LISTS hg_profile_selections)
+                file(STRINGS "${hg_selection}" hg_profile_board REGEX "^BMGR_BOARD=" LIMIT_COUNT 1)
+                if(hg_profile_board STREQUAL "BMGR_BOARD=${hg_board_name}")
+                    get_filename_component(hg_profile_dir "${hg_selection}" DIRECTORY)
+                    set(hg_profile_defaults "${hg_profile_dir}/sdkconfig.defaults")
+                    list(APPEND SDKCONFIG_DEFAULTS "${hg_profile_defaults}")
+                    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${hg_profile_defaults}")
+                    break()
+                endif()
+            endforeach()
+        endif()
+    endif()
+else()
+    message(FATAL_ERROR "Board configuration is missing. Run idf.py bmgr -b <board> to select a board.")
 endif()
 
-# The firmware version: reported to Hermes and written into the image, where
-# `hermes gadget update` reads it. Override with -DPROJECT_VER=...
+# esp_wifi_remote sources the Kconfig matching ESP_IDF_VERSION before project().
+if(NOT DEFINED ENV{ESP_IDF_VERSION})
+    include("$ENV{IDF_PATH}/tools/cmake/version.cmake")
+    set(ENV{ESP_IDF_VERSION} "${IDF_VERSION_MAJOR}.${IDF_VERSION_MINOR}")
+endif()
+
 if(NOT DEFINED PROJECT_VER)
     set(PROJECT_VER "0.7.0")
 endif()
-
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+idf_build_set_property(MINIMAL_BUILD ON)
+# Component Manager resolves optional dependencies from this build's board config.
+idf_build_set_property(DEPENDENCIES_LOCK "${CMAKE_BINARY_DIR}/dependencies.lock")
 project(hermes_gadget)
 
-# Stop when a defaults line didn't reach the generated sdkconfig (a typo, an
-# option for another chip, an unmet dependency, or an sdkconfig left over from
-# an older checkout). PlatformIO runs this configure step too.
-idf_build_get_property(hg_python PYTHON)
-idf_build_get_property(hg_sdkconfig SDKCONFIG)
-idf_build_get_property(hg_defaults SDKCONFIG_DEFAULTS)
-execute_process(
-    COMMAND ${hg_python} ${CMAKE_CURRENT_LIST_DIR}/tools/check_config.py
-            --sdkconfig ${hg_sdkconfig} --defaults "${hg_defaults}" --root ${CMAKE_CURRENT_LIST_DIR}
-    RESULT_VARIABLE hg_config_check)
-if(NOT hg_config_check EQUAL 0)
-    message(FATAL_ERROR "The generated sdkconfig doesn't match its defaults (see above).")
+# Keep the CSI camera and SDIO companion within the original OTA layout.
+if(CONFIG_ESP_BOARD_DEV_CAMERA_SUB_CSI_SUPPORT AND CONFIG_COMPILER_OPTIMIZATION_SIZE)
+    idf_build_set_property(COMPILE_OPTIONS "-Oz" APPEND)
+    if(CONFIG_ESP_HOSTED_ENABLED)
+        idf_component_get_property(hg_hosted espressif__esp_hosted COMPONENT_LIB)
+        target_compile_definitions(${hg_hosted} PRIVATE LOG_LOCAL_LEVEL=ESP_LOG_WARN)
+    endif()
+endif()
+
+if(NOT HG_BMGR_BOOTSTRAP)
+    idf_build_get_property(hg_python PYTHON)
+    idf_build_get_property(hg_sdkconfig SDKCONFIG)
+    idf_build_get_property(hg_defaults SDKCONFIG_DEFAULTS)
+    execute_process(
+        COMMAND ${hg_python} ${CMAKE_CURRENT_LIST_DIR}/tools/check_config.py
+                --sdkconfig ${hg_sdkconfig} --defaults "${hg_defaults}" --root ${CMAKE_CURRENT_LIST_DIR}
+        RESULT_VARIABLE hg_config_check)
+    if(NOT hg_config_check EQUAL 0)
+        message(FATAL_ERROR "The generated sdkconfig doesn't match its defaults (see above).")
+    endif()
 endif()

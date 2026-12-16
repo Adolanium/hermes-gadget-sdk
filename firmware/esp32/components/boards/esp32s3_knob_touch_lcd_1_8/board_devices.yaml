@@ -1,0 +1,103 @@
+# Rotation input is pulse-per-detent, with the pulsing channel identifying direction.
+# Raw PDM microphone input; the legacy profile does not use the headphone DAC.
+devices:
+  - name: display_lcd
+    type: display_lcd
+    sub_type: spi
+    chip: sh8601
+    config:
+      x_max: 360
+      y_max: 360
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+      invert_color: true
+      need_reset: true
+      frame_format: RGB565_BE
+      io_spi_config:
+        cs_gpio_num: 14
+        dc_gpio_num: -1
+        spi_mode: 0
+        pclk_hz: 80000000
+        trans_queue_depth: 4
+        lcd_cmd_bits: 32
+        lcd_param_bits: 8
+        flags:
+          quad_mode: true
+      lcd_panel_config:
+        reset_gpio_num: 21
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        data_endian: LCD_RGB_DATA_ENDIAN_BIG
+        bits_per_pixel: 16
+        flags:
+          reset_active_high: false
+    peripherals:
+      - spi_name: spi_display
+    dependencies:
+      espressif/esp_lcd_sh8601: ^1
+  - name: lcd_brightness
+    type: ledc_ctrl
+    config:
+      default_percent: 0
+    peripherals:
+      - ledc_name: ledc_backlight
+  # Release reset before the BMGR I2C address probe.
+  - name: touch_reset
+    type: custom
+    chip: cst816s
+    config:
+      hold_ms: 10
+      settle_ms: 50
+      irq_periph: ''
+    peripherals:
+      - gpio_touch_reset
+  - name: lcd_touch
+    type: lcd_touch
+    sub_type: i2c
+    depends_on: touch_reset
+    chip: cst816s
+    config:
+      io_i2c_config:
+        scl_speed_hz: 400000
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        control_phase_bytes: 1
+        flags:
+          disable_control_phase: true
+        transaction_timeout_ms: 20
+      touch_config:
+        x_max: 360
+        y_max: 360
+        rst_gpio_num: -1
+        int_gpio_num: 9
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr: 0x2a
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      disable_pull: false
+      enable_power_save: false
+    peripherals:
+      - gpio_name: gpio_boot_button
+  - name: rotary_encoder
+    type: custom
+    chip: quadrature
+    init_skip: true
+    config:
+      a_gpio: 8
+      b_gpio: 7
+      steps_per_detent: 4
+      pulse_per_detent: true
+    peripherals:
+      - gpio_encoder_a
+      - gpio_encoder_b

@@ -1,0 +1,167 @@
+# Spotpear ESP32-S3-1.28-BOX. Wiring and driver settings follow Hermes main/board.cpp and the ESP32 ports.
+devices:
+  - name: power_latch_hold
+    type: gpio_ctrl
+    config:
+      active_level: 1
+      init_level: 1
+      default_level: 1
+    peripherals:
+      - gpio_name: gpio_latch_enable
+  - name: latch_power
+    type: custom
+    chip: gpio_adc
+    init_skip: true
+    config:
+      enable_gpio: 3
+      enable_active_high: true
+      key_gpio: -1
+      key_active_low: true
+      adc_gpio: 1
+      backlight_gpio: -1
+      adc_divider_num: 2
+      adc_divider_den: 1
+      charge_gpio: 41
+      charge_active_high: true
+      max_battery_mv: 4998
+      sample_count: 8
+      power_off_supported: true
+      usb_external_power: false
+      key_hold_ms: 2500
+      battery_curve: ''
+      enable_periph: gpio_latch_enable
+      key_periph: ''
+      adc_periph: adc_battery
+      charge_periph: gpio_battery_charge
+    peripherals:
+      - adc_battery
+  - name: display_lcd
+    type: display_lcd
+    chip: gc9a01
+    sub_type: spi
+    dependencies:
+      espressif/esp_lcd_gc9a01: ~2.0.4
+    depends_on: power_latch_hold
+    config:
+      x_max: 240
+      y_max: 240
+      swap_xy: false
+      mirror_x: true
+      mirror_y: false
+      invert_color: true
+      need_reset: true
+      io_spi_config:
+        cs_gpio_num: 5
+        dc_gpio_num: 47
+        spi_mode: 0
+        pclk_hz: 40000000
+        trans_queue_depth: 4
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      lcd_panel_config:
+        reset_gpio_num: 38
+        bits_per_pixel: 16
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_BGR
+        flags:
+          reset_active_high: false
+    peripherals:
+      - spi_name: spi_display
+  - name: lcd_backlight
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 100
+    peripherals:
+      - ledc_name: ledc_backlight
+  # Release reset before the BMGR I2C address probe.
+  - name: touch_reset
+    type: custom
+    chip: cst816
+    depends_on: power_latch_hold
+    config:
+      hold_ms: 10
+      settle_ms: 50
+      irq_periph: ''
+    peripherals:
+      - gpio_touch_reset
+  - name: lcd_touch
+    type: lcd_touch
+    chip: cst816
+    sub_type: i2c
+    depends_on: touch_reset
+    config:
+      io_i2c_config:
+        scl_speed_hz: 400000
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        control_phase_bytes: 1
+        transaction_timeout_ms: 20
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 240
+        y_max: 240
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_touch
+        i2c_addr:
+          - 0x2A
+  - name: audio_dac
+    type: audio_codec
+    chip: es8311
+    depends_on: power_latch_hold
+    config:
+      adc_enabled: false
+      dac_enabled: true
+      sys_cfg:
+        no_mclk: false
+    peripherals:
+      - pa_name: gpio_pa_control
+        active_level: 1
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+  - name: audio_adc
+    type: audio_codec
+    chip: es8311
+    depends_on: power_latch_hold
+    config:
+      adc_enabled: true
+      dac_enabled: false
+      sys_cfg:
+        no_mclk: false
+      adc_cfg:
+        label:
+          - FC
+          - NA
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x30
+        frequency: 100000
+  - name: status_led
+    type: gpio_ctrl
+    config:
+      active_level: 1
+      default_level: 0
+      init_level: 0
+    peripherals:
+      - gpio_name: gpio_status_led
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      enable_power_save: false
+      disable_pull: false
+    peripherals:
+      - gpio_name: gpio_boot_button

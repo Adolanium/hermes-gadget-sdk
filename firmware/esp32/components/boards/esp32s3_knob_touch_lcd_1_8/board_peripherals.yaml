@@ -1,0 +1,75 @@
+# Hardware wiring from main/board.cpp and the matching Hermes port.
+peripherals:
+  - name: spi_display
+    type: spi
+    role: master
+    config:
+      spi_bus_config:
+        spi_port: SPI2_HOST
+        sclk_io_num: 13
+        mosi_io_num: 15
+        miso_io_num: 16
+        max_transfer_sz: 14400
+        quadwp_io_num: 17
+        quadhd_io_num: 18
+        flags: 0xc0  # SPICOMMON_BUSFLAG_QUAD
+  - name: i2c_master
+    type: i2c
+    role: master
+    config:
+      port: 0
+      pins:
+        sda: 11
+        scl: 12
+  - name: ledc_backlight
+    type: ledc
+    role: none
+    config:
+      gpio_num: 47
+      channel: LEDC_CHANNEL_0
+      timer_sel: LEDC_TIMER_0
+      freq_hz: 5000
+      duty: 0
+      duty_resolution: LEDC_TIMER_10_BIT
+      output_invert: false
+  - name: gpio_boot_button
+    type: gpio
+    role: io
+    config:
+      pin: 0
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+      pull_down: false
+      intr_type: GPIO_INTR_DISABLE
+  - name: i2s_audio_in
+    type: i2s
+    role: master
+    format: pdm-in
+    config:
+      port: 0
+      sample_rate_hz: 16000
+      data_bit_width: 16
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_PDM_SLOT_LEFT
+      pins:
+        clk: 45
+        din: 46
+  - name: gpio_encoder_a
+    type: gpio
+    config:
+      pin: 8
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+  - name: gpio_encoder_b
+    type: gpio
+    config:
+      pin: 7
+      mode: GPIO_MODE_INPUT
+      pull_up: true
+  - name: gpio_touch_reset
+    type: gpio
+    role: io
+    config:
+      pin: 10
+      mode: GPIO_MODE_OUTPUT
+      default_level: 0

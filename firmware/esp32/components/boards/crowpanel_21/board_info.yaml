@@ -1,0 +1,5 @@
+board: crowpanel_21
+chip: esp32s3
+version: 1.0.0
+description: "CrowPanel 2.1-inch ESP32-S3 HMI"
+manufacturer: "Elecrow"

@@ -1,0 +1,7 @@
+apply:
+  - board_delta.yaml
+  - sdkconfig.defaults.board
+  - board_power.c
+  - panel_probe.cpp
+  - panel_probe.h
+  - setup_device.c

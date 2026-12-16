@@ -2,41 +2,65 @@
 
 The core (`firmware/core`) never changes for a new board. A port is drivers plus configuration.
 
+## Use ESP Board Manager
+
+The 37 ESP32 release profiles use ESP Board Manager 0.7.6 and ESP-IDF 6.1. BMGR discovers the `esp_boards`, `m5stack_boards` and `esp_friends_boards` packs and the local YAML packages in `firmware/esp32/components/boards/`. It applies hardware overrides from `components/board_overlays/<bmgr_board>/board_amend.yaml` automatically. Release profiles under `firmware/esp32/boards/` supply the installer metadata, OTA identity and application defaults. [Package schema](../firmware/esp32/components/boards/README.md)
+
+### Build a profile
+
+Activate ESP-IDF 6.1 and run these commands from the repository root. Use the
+`BMGR_BOARD` value in `firmware/esp32/boards/<profile>/bmgr.env`. Run
+`idf.py bmgr -l` from `firmware/esp32` to list available board names.
+
+```bash
+cd firmware/esp32
+idf.py bmgr -b esp32_s3_box_3
+idf.py build
+```
+
+The image is `build/hermes_gadget.bin`. To install it over USB, run
+`idf.py -p /dev/ttyACM0 flash monitor` with the port for your board.
+
+ESP-IDF reads the base `sdkconfig.defaults`, the generated
+`board_manager.defaults` and the matching Hermes profile's
+`sdkconfig.defaults` in that order. Boards without a Hermes profile, such as
+`esp32_s3_lcd_ev_board`, use the first two layers and the BMGR board name
+as their OTA identity.
+
+Run `idf.py bmgr -b <bmgr_board>` again after editing board YAML or an overlay.
+When switching boards, move the previous `sdkconfig` aside and run
+`idf.py fullclean` before selecting the new board.
+
+### CI and release builds
+
+From `firmware/esp32`, run `python3 tools/build_board.py <profile>` for CI,
+release validation or separate output directories for multiple boards. Pass
+the profile directory name. The helper generates the board and builds into
+`build/<profile>/`, then verifies the OTA size, board identity and matching ELF.
+Move any root `sdkconfig` aside before running the helper. BMGR writes shared
+files under `components/gen_bmgr_codes/`, so use separate checkouts for concurrent
+board builds. [Build checks](development.md#build-checks)
+
+### Device names
+
+Hermes prepares the board and opens the devices it uses by name. BMGR owns their handles and initializes declared dependencies. Optional cameras and SD cards are opened on demand.
+
+| Device or record | What Hermes uses |
+|---|---|
+| `display_lcd` | RGB565 over DSI, RGB, RGB with 3-wire SPI, SPI, QSPI or I80. Use `CONFIG_HG_DISPLAY_FRAME_ROWS` for a banded framebuffer on boards without PSRAM. |
+| `lcd_brightness`, `lcd_backlight` | Optional PWM, GPIO or custom backlight. Some AMOLED panels set brightness through the panel interface. |
+| `lcd_touch` | Touch controller and its coordinate transforms, optionally on a dedicated I²C bus. |
+| `btn_talk`, `btn_cancel`, `btn_up`, `btn_down`, `btn_pwr` | Named GPIO buttons. Talk falls back to `button_key1`, `boot_button`, `ai_button` or `function1_button`. Cancel also accepts `button_key2`. |
+| `audio_dac`, `audio_adc` | Audio codecs, including boards whose single ES8311 handles both streams. Raw I²S uses `i2s_audio_in` or `i2s_mic` for capture and `i2s_audio_out` or `i2s_spk` for playback. |
+
 ## Add a board with existing drivers
 
-The common case is an SPI ST7789 panel, an I2S microphone, an I2S amplifier and GPIO buttons.
+For new wiring, add a package under `components/boards/`. For a managed board, put hardware deltas in the matching directory under `components/board_overlays/` and list the fragments and source files in its `board_amend.yaml`.
 
-1. Add a Kconfig choice in `firmware/esp32/main/Kconfig.projbuild`:
-
-   ```kconfig
-   config HG_BOARD_MY_BOARD
-       bool "My Board (ST7789 240x240, ICS-43434, MAX98357A)"
-   ```
-
-2. Return its description from `firmware/esp32/main/board.cpp`:
-
-   ```cpp
-   #elif CONFIG_HG_BOARD_MY_BOARD
-   BoardConfig make() {
-     BoardConfig b{};
-     b.name = "my-board";
-     b.lcd = {true, 240, 240, /*swap_xy*/ false, false, false, /*invert*/ true, 0, 0,
-              /*mosi*/ 23, /*sclk*/ 18, /*cs*/ 5, /*dc*/ 16, /*rst*/ 17, /*bl*/ 4, 40};
-     b.mic = {true, 26, 25, 33};
-     b.speaker = {true, 27, 14, 12};
-     b.buttons = {0, 35, -1, -1};
-     return b;
-   }
-   ```
-
-3. Add `firmware/esp32/boards/my-board/sdkconfig.defaults` with the target, flash size, PSRAM mode, and `CONFIG_HG_BOARD_MY_BOARD=y`. Where it picks another option of a choice the base file sets, such as the flash size, also turn the base option off (`# CONFIG_ESPTOOLPY_FLASHSIZE_4MB is not set`); the build checks that every line took effect ([build checks](development.md#build-checks)). Add a PlatformIO env if you use it; every env is part of the next release. A board with PSRAM also copies the network-buffer lines from another PSRAM board's file ([network buffers](#network-buffers)).
-4. Add `firmware/esp32/boards/my-board/board.json` with the name and one-line description the browser installer shows: `{"title": "...", "summary": "...", "docs": "docs/hardware.md#my-board"}`. Add `"ready_made": true` for an all-in-one board with nothing to wire; the installer then shows a "Nothing to wire" badge, so the summary needn't say it.
-
-5. Add a simulator profile with the same screen size and peripherals to `BOARDS` in `python/hermes_gadget/sim/runner.py`, so UI work happens on the desktop.
-
-6. Document the wiring in [hardware.md](hardware.md).
-
-Complete the [board contribution checklist](../CONTRIBUTING.md#adding-a-board), including CI, the supported-hardware comparison, and verification status. Before flashing, use **Custom pins** in menuconfig to try a wiring without writing code.
+1. Add the single line `BMGR_BOARD=<bmgr_board>` to `firmware/esp32/boards/<profile>/bmgr.env`.
+2. Put the chip, bus, pin and peripheral definitions in the BMGR package. Put its hardware defaults in `sdkconfig.defaults.board`. Use the profile's `sdkconfig.defaults` for the target, `CONFIG_HG_BOARD_NAME` and application settings such as the OTA partition table and [network buffers](#network-buffers).
+3. Add `board.json` in the profile directory with the installer title, a one-line summary and a link to the wiring in [hardware.md](hardware.md). Set `ready_made` to true for an all-in-one board.
+4. Build the profile. Optionally add a simulator profile to `BOARDS` in `python/hermes_gadget/sim/runner.py`. Complete the [board contribution checklist](../CONTRIBUTING.md#adding-a-board).
 
 ## Check a hardware driver
 
@@ -49,34 +73,25 @@ Complete the [board contribution checklist](../CONTRIBUTING.md#adding-a-board), 
 
 ## A different display
 
-Five display configurations ship: `SpiDisplay` supports ST7789 and ILI9342 variants over SPI, and the ST77916 and SPD2010 over QSPI; `ParallelDisplay` supports the ST7789 over an 8-bit I80 parallel bus; `AmoledDisplay` supports CO5300 over QSPI, including round AMOLED modules; `DsiDisplay` supports the CrowPanel P4 EK79007 panel over MIPI-DSI, and an ST7123 through `esp_lcd_st7123` 1.0.2. No board selects the ST7123. Its init commands are that component's defaults. The P4 audio path is a board-specific adapter; the shared Gadget audio and power APIs remain unchanged. For a round panel set `round` in the board config: the UI then keeps to the square inside the circle. BOX-3 uses the managed TT21100/GT911 touch drivers. Its LCD and touch share one reset line, so initialize the display before touch. CoreS3 uses FT5x06 for touch and keeps the known LCD hints from touch firmware IDs 0x10/0x12. For other IDs it requires a direct LCD register signature, read over 3-wire SPI on MOSI before the hardware SPI bus starts; no response leaves the display unavailable. Where the LCD and touch resets are TCA9554 expander outputs, set `expander_reset.mask` to those outputs; the other expander bits keep their values. An ST77916 panel gets Waveshare's 1.85C tables, chosen by the panel ID the driver reads, unless the board names its own with `lcd.st77916_panel` (the ESP-VoCat's table is in `panel_vocat.hpp`). Supplies switched straight from a GPIO, such as the ESP-VoCat's LCD/SD rail (GPIO 9, on when low) and codec supply (GPIO 48, on when high), go in `power_rails` with the level that turns each on; the firmware sets them before any peripheral starts and waits `power_rails_settle_ms`. A rail behind a high-side switch whose gate follows the pin's average, such as the ESP-Mosaico's VCC_PW (GPIO 60, on when low), sets `ramp_ms`: the firmware then sweeps the pin's PWM duty from off to on over that time, so the inrush current stays bounded, and holds it on as a plain GPIO afterwards. The same glass mounted another way round on another board keeps its CO5300 table and sets `amoled.madctl` to the MADCTL value it needs.
+Define the panel controller, bus, color order, address gaps and orientation in `display_lcd`. BMGR's panel and touch factories apply the package's address and coordinate offsets. Set `CONFIG_HG_DISPLAY_ROUND=y` for a round UI. The CoreS3 overlay has a panel factory that uses the touch firmware's panel hints and probes the LCD over 3-wire SPI when the touch ID is unfamiliar.
 
-`ParallelDisplay` is the T-Display-S3 reference. It holds the panel’s active-low RD input, GPIO9, high, configures an 8-bit bus with `esp_lcd_new_i80_bus()`, creates its I80 panel IO with `esp_lcd_new_panel_io_i80()`, and attaches the ST7789 using `esp_lcd_new_panel_st7789()`. Panel reset, initialization, inversion, axis swap, mirroring, address gap and display enable use the `esp_lcd_panel_*` operations; the board-specific ST7789 power/gamma registers are sent through `esp_lcd_panel_io_tx_param()`. Frame rows are transferred through the I80 panel IO in DMA-capable chunks. The T-Display-S3 backlight uses an AW9364 one-wire pulse-counter protocol on its backlight GPIO, not LEDC PWM: drive low for 3 ms to turn it off; drive high to wake/enable it, then send clock pulses to select one of 16 brightness steps. The port maps requested brightness to those steps.
+`BmgrDisplay` in `firmware/esp32/main/port_bmgr.cpp` uses the native panel handles. SPI, QSPI and I80 stage DMA transfers through `hg::BandFlush` so the buffer stays valid until transfer completion. The T-Display-S3's AW9364 uses its BMGR brightness function, which maps percentages to the one-wire controller's 16 steps. Other boards can use PWM, a GPIO, a GPIO expander, a panel command or the CoreS3 power controller. Test zero, intermediate and full brightness on the board.
 
 Implement `hg::Display` (`firmware/core/include/hg/hal.hpp`):
 
 | Method | What it must do |
 |---|---|
 | `info()` | Width, height, whether to store pixels byte-swapped (most SPI panels want big-endian RGB565, so return `swap_bytes = true`), whether a backlight can be dimmed, and whether the panel is `round` |
-| `framebuffer()` | An RGB565 buffer you own (PSRAM on ESP32). It holds the whole panel, or a band of rows when `framebuffer_rows()` says so |
+| `framebuffer()` | An RGB565 buffer allocated by the port. It holds the whole panel, or a band of rows when `framebuffer_rows()` says so |
 | `flush(y0, y1)` | Push full-width rows `[y0, y1)` to the panel |
 | `set_backlight(percent)` | Optional |
 | `framebuffer_rows()` | Optional. Rows the framebuffer holds, or `0` (the default) when it holds the whole panel. Return a band on a board that cannot spare a whole-panel buffer: the UI then draws each changed band once per window (see below) |
 | `set_frame_origin(y)` | Optional. Maps the framebuffer onto panel rows `[y, y + framebuffer_rows())` for later draws and flushes. Only means something with a banded `framebuffer_rows()` |
 | `take_redraw_request()` | Optional. `true` once when a lost transfer left the panel stale and the buffer holds no rows to resend; the UI answers by redrawing the whole screen |
 
-A **banded framebuffer** is how a board with no PSRAM fits: the port owns only `width × framebuffer_rows()` pixels and reports the row count from `framebuffer_rows()`. The UI then renders each changed band once per window it spans, moving the window with `set_frame_origin()` between draws, so no drawing code needs to know about the banding. `SpiDisplay` on the CYD (`firmware/esp32/main/port_display.cpp`) is the reference: it reserves a 320×120 band in an early constructor, before the heap fragments, and keeps `take_redraw_request()` set after a flush times out, until a repaint reaches the panel, because the band holds no rows to resend. An image overlay (`image.start`) is composed in the framebuffer over several packets, so a banded display leaves `display.image` out of its hello and refuses an image sent anyway.
+A board without PSRAM can set `frame_rows` to reserve part of the framebuffer before Wi-Fi and the app's worker tasks start. The core redraws each changed band and requests a fresh paint after a stalled transfer. Banded displays skip full-frame image overlays. The CYD and AI Passport use bands. Cardputer ADV reserves a full internal framebuffer early.
 
-`SpiDisplay` in `port_display.cpp` is the reference. It drives ST7789, ILI9341/ILI9342, ST77916 (QSPI), SPD2010 (QSPI) and GC9A01 panels; set `b.lcd.controller`. An SPD2010 panel uses Espressif's driver in SPI mode 3. That driver refuses axis swap, and the width drawn, including any x gap, must be a multiple of 4. The Waveshare ESP32-S3-Touch-LCD-1.46 selects this controller. Its touch part is the same SPD2010 on I2C, through Espressif's `esp_lcd_touch_spd2010` 2.1.0. A GC9A01 whose glass wants different gate timing or supply levels gets a `Gc9a01Panel` entry with those register changes, sent after the driver's default bring-up (`panel_spotpear128.hpp` is the example). To add another panel, swap `esp_lcd_new_panel_st7789` for the matching `esp_lcd` driver (most are managed components). For RGB/parallel or QSPI AMOLED panels, the same interface applies with that panel's `esp_lcd` IO.
-
-`SpiDisplay` sends rows through one DMA staging buffer with `hg::BandFlush` (`firmware/drivers/band_flush.hpp`). It never refills the buffer while a transfer may still read it, and a transfer that does not finish pauses the screen without blocking the app. A new panel that stages rows for DMA can use it the same way.
-
-For an active-low GPIO backlight driven by `SpiDisplay`, set `b.lcd.backlight_invert = true` in the board's `make()`. The default is `false` for active-high backlights. LEDC inverts the output so brightness still ranges from 0 percent off to 100 percent on. This flag is separate from `b.lcd.invert`, which controls pixel colors, and does not apply to board-specific backlight callbacks or the T-Display-S3's AW9364 driver. Verify off, intermediate brightness, full brightness, and screen-timeout wake on the physical board.
-
-**Round panels** (for example a 1.75" 466×466 AMOLED): set `round = true`. The UI then draws inside the square inscribed in the circle, keeps everything else dark, centres the status row, and tells the host `"shape": "round"`. Try it with the `sim-466x466-round` simulator board.
-
-- **Monochrome or e-paper:** convert RGB565 to your format in `flush()`. The UI uses dark backgrounds with light text and accents, so thresholding the luminance works.
-- **Very small screens** (128×64): the layout scales text to 1×. You may want a slimmer layout; `Ui` reads only `DisplayInfo`.
+For a monochrome or e-paper display, convert RGB565 in `flush()`. For a round display, the UI draws inside the inscribed square. Try the layout with `sim-466x466-round`.
 
 ## Network buffers
 
@@ -101,17 +116,17 @@ A board with PSRAM sets `DeviceProfile::recording_alloc` to a PSRAM allocator (`
 
 Set `Hal::power` only after the board's power driver starts successfully. `Power::read()` returns current readings or `nullopt` on a failed read. Each measurement is optional; omit a percentage when the hardware has no fuel gauge. `power_off()` requests a local shutdown and reports whether the request succeeded. The settings menu asks for a second selection before calling it.
 
-The AXP2101's fuel gauge can read well off on a given cell. A board can set `BoardConfig::battery_curve` and `battery_charge_curve` to curves measured on its own cell (`firmware/drivers/battery_curve.hpp`, with the AMOLED-1.75C's as the example): the driver then reports the percentage from the voltage on those curves instead of the gauge.
+The AXP2101's fuel gauge can read well off on a given cell. Set `battery_curve` and `battery_charge_curve` on the power device to comma-separated `millivolts:percent` pairs measured on its own cell. The driver uses those curves to turn voltage into a percentage.
 
-While the screen is off, nothing is happening and `Power::external_power()` reports battery power, the app calls `System::set_dozing(true)`, and `set_dozing(false)` before it draws again. The ESP32 port lets the chip light-sleep then only on boards that set `BoardConfig::light_sleep` (the AMOLED-1.75C and the AMOLED-2.06, among others). Such a board also needs `CONFIG_PM_ENABLE` and `CONFIG_FREERTOS_USE_TICKLESS_IDLE` in its `sdkconfig.defaults`, and its panel, touch-reset, amplifier and I2C pins must hold their level through sleep: `keep_pins_through_sleep()` in `main.cpp` does that for the AMOLED panel's pins and any `power_rails`. A touch controller whose report expires before the next doze poll (the AMOLED-2.06's FT3168) sets `TouchConfig::int_wakes` with `CONFIG_PM_LIGHT_SLEEP_CALLBACKS`: while dozing, its INT becomes a low-level light-sleep wake source, and a sleep exit hook sends the touch task to read it. The `touch_wake` setting off leaves INT quiet for the doze. While a lock still holds the chip awake in a doze (a Wi-Fi join attempt calls `EspSystem::set_sleep_held`), INT stays on its edge interrupt, since there is no light sleep to wake from.
+The core enters doze while the screen is off, the gadget is idle and the power port reports battery power. A profile can enable `light_sleep` with `CONFIG_PM_ENABLE` and `CONFIG_FREERTOS_USE_TICKLESS_IDLE`. Configure `touch_wakeup`, `touch_wake_gpio` and `CONFIG_PM_LIGHT_SLEEP_CALLBACKS` for boards whose touch report expires before the next poll. The touch interrupt becomes a level wake source during light sleep, and the sleep exit hook prompts a read. The `touch_wake` setting controls this behavior. A Wi-Fi join can temporarily hold the chip awake, in which case the touch keeps using its GPIO edge interrupt.
 
 Wi-Fi power save follows the same state on every ESP32 board (`firmware/drivers/wifi_power.hpp`, applied in `port_wifi.cpp`). Plugged in, on a board that can't tell, or during a turn, it is off (`WIFI_PS_NONE`), so reply audio doesn't arrive in bursts. On battery it is `WIFI_PS_MIN_MODEM`. While `App::dozing()` and `App::traffic_at()`, the last message from Hermes other than its heartbeat ping, is at least 10 s old, it is `WIFI_PS_MAX_MODEM`, with the listen interval of 3 beacons that `Wifi::configure` asks for when joining. The screen lighting, a turn, or another message goes back to minimum at once, and the `wifi_deep_sleep` setting off (`App::wifi_deep_sleep()`) never goes past it. Each switch logs `hg.wifi: power save: off|min modem|max modem`.
 
-A board with PSRAM can reach Hermes over a Tailscale tailnet ([tailnet.md](tailnet.md)): `BoardConfig::tailnet` plus the sdkconfig lines in [hardware verification](hardware-validation.md#tailnet). Off on every board until a report. The port then sets `DeviceProfile::tailnet`, which adds the `tailnet` and `ts_key` settings, and calls `App::on_tunnel(up, detail)` as its tunnel to the Hermes host comes and goes: with `tailnet on` the app connects only while it is up, and shows `detail` while it waits. `port_tailnet.cpp` is the ESP32 reference, with its decisions in `firmware/drivers/tailnet_watch.hpp`.
+A board with PSRAM can reach Hermes over a Tailscale tailnet when its build enables `CONFIG_HG_TAILNET`. The port adds the `tailnet` and `ts_key` settings and calls `App::on_tunnel(up, detail)` as the tunnel to the Hermes host changes. With `tailnet on` the app waits for the tunnel before connecting. [Hardware verification](hardware-validation.md#tailnet)
 
 The AXP2101 implementation is in `firmware/drivers/axp2101.cpp`, with the ESP32 I2C connection in `port_power.cpp`. It leaves charger settings and supply rails unchanged. The core reports unavailable sensor values as JSON `null` to replace earlier readings at the gateway.
 
-CoreS3 has a separate `CoreS3Control` in `firmware/drivers/cores3.cpp`. It enables the required audio supplies, boost and AW9523 reset outputs before display, touch and audio initialization. Its masked writes preserve unrelated settings. `SpiDisplay::board_backlight` routes brightness through DLDO1 on this board. Native tests cover supply values, reset timing, preservation of other registers, brightness and failed I2C access. The LCD probe also rejects a reported GPIO level/direction error, attempting to deselect the panel and restore SDA to output before returning. GPIO tests check software ordering, not electrical timing or a physical E panel. `CodecAudioConfig::speaker` selects the AW88298 driver for CoreS3; other profiles keep ES8311.
+The `m5_cores3` factory prepares the required audio supplies, boost and AW9523 reset outputs before display, touch and audio initialization. `CoreS3Control` routes brightness through AXP2101 DLDO1 and sequences the on-demand GC0308 camera. Its masked writes preserve adjacent outputs. `audio_dac` selects AW88298 and the microphone uses ES7210. Host tests cover the port's register helpers and panel probe. Record the electrical result on the board.
 
 A display that advertises `has_backlight` must accept zero percent to turn dark. An OLED or AMOLED driver sets `emissive`, so the UI draws its background true black and leaves those pixels unlit. `screen_timeout` dims and then darkens an idle display while keeping the device connected. Raw touch drivers should use `TouchGestures`, which consumes the first touch when waking. Button input through `App::on_button` does the same.
 
@@ -119,17 +134,17 @@ A display that advertises `has_backlight` must accept zero percent to turn dark.
 
 Boards with an accelerometer can offer face-down sleep. Set `DeviceProfile::motion_sensor` when the sensor starts, and call `App::on_motion(x_mg, y_mg, z_mg)` from the app task 5-25 times a second with lightly smoothed milli-g values in the device frame: `+x` towards the right of the picture, `+y` towards its top, `+z` out of the screen towards the viewer. A board lying flat with the screen up reads about `(0, 0, +1000)`. Samples older than two seconds are ignored, so a stalled sensor cannot keep the screen dark.
 
-`firmware/drivers/qmi8658.cpp` with `port_motion.cpp` is the QMI8658 reference: a 10 Hz task reads the chip on its own device handle on the shared I2C bus, and the app loop polls it and forwards only new samples. Fill in `BoardConfig::imu` (`ImuConfig`): the I2C address, which chip axis feeds each device axis (`x_from` and friends), and its sign. Add the `imu` entry only after `diag` confirms the axes on a real board: lying face down, `motion.z` reads near `-1000`; lying screen up, near `+1000`; standing with the picture's top edge up, `motion.y` near `+1000`. The `face_down_sleep` setting turns the sleep on; it is off by default. On a board that can sleep face down, the console's `status` includes `"face_down": true|false`.
+`firmware/drivers/qmi8658.cpp` with `port_motion.cpp` is the QMI8658 reference: a 10 Hz task reads the chip on its own device handle on the shared I2C bus, and the app loop polls it and forwards only new samples. Set the I²C address, source axes and signs in the `imu` descriptor. Add the `imu` entry only after `diag` confirms the axes on a real board: lying face down, `motion.z` reads near `-1000`; lying screen up, near `+1000`; standing with the picture's top edge up, `motion.y` near `+1000`. The `face_down_sleep` setting turns the sleep on; it is off by default. On a board that can sleep face down, the console's `status` includes `"face_down": true|false`.
 
 A 10 Hz motion task wakes a light-sleeping chip every 100 ms. A slower poll while dozing must stay under the core's two-second stale limit, or the screen lights.
 
 ## Clock
 
-Boards with a display can offer the resting clock ([using-gadget.md](using-gadget.md#resting-clock)). Implement `System::wall_time(WallTime&)` (`hal.hpp`) to return the local time; it returns false until the port knows the time, and the clock face stays off until then. On the ESP32 port, `port_time.cpp` is the reference: a board declares its clock chip with `BoardConfig::rtc` (`RtcConfig`, I2C address), and at boot the port probes the PCF85063 on the shared bus and seeds the system clock from its UTC time — a chip that does not answer, one whose backup power was lost, or one that holds an impossible time (a digit past 9, a day past the month's end) is skipped and the port waits for the network instead. While the `clock` setting is above 0 and the network is up, SNTP (`pool.ntp.org`) runs, and each sync writes the time back to the chip. The `timezone` extra setting is a POSIX TZ string applied through `TZ` and `tzset()`; a string newlib cannot read means UTC.
+Boards with a display can offer the resting clock ([using-gadget.md](using-gadget.md#resting-clock)). Implement `System::wall_time(WallTime&)` (`hal.hpp`) to return the local time; it returns false until the port knows the time, and the clock face stays off until then. On the ESP32 port, `port_time.cpp` is the reference: the `rtc` descriptor supplies the PCF85063 or RX8130 address on the BMGR I²C bus. At boot the port probes the RTC and seeds the system clock from its UTC time — a chip that does not answer, one whose backup power was lost, or one that holds an impossible time (a digit past 9, a day past the month's end) is skipped and the port waits for the network instead. While the `clock` setting is above 0 and the network is up, SNTP (`pool.ntp.org`) runs, and each sync writes the time back to the chip. The `timezone` extra setting is a POSIX TZ string applied through `TZ` and `tzset()`; a string newlib cannot read means UTC.
 
 ## Audio through a codec chip
 
-Boards like the ESP32-S3-BOX family and the ESP32-S3-Touch-AMOLED-1.75 route audio through codecs (ES7210 or ES7243E ADC, ES8311 DAC) configured over I2C. `CodecAudio`, `CodecMic` and `CodecSpeaker` in `port_codec.cpp` implement `hg::AudioIn` and `hg::AudioOut` on top of `esp_codec_dev` for that pair: fill in `BoardConfig::codec` and `BoardConfig::i2c`. `SpeakerCodec::Es8388` selects the ES8388 speaker driver in that same component. No board selects the ES8388 yet. Other codecs follow the same contracts:
+Declare codecs as BMGR `audio_dac` and `audio_adc`, with their I²C and I²S peripherals. Hermes uses one duplex ES8311 session when the devices share an I²C bus and address and the DAC has its reference channel disabled. Specify ES7210 input channels with `adc_cfg.label`. The SenseCAP Watcher board factory probes its supported ADC revisions before starting the codec.
 
 - **`AudioIn`:**
   - `start(rate)` begins capture.
@@ -150,7 +165,7 @@ Boards like the ESP32-S3-BOX family and the ESP32-S3-Touch-AMOLED-1.75 route aud
 
 `App::on_button(Button, pressed)` takes four logical buttons: `Talk`, `Cancel`, `Up`, `Down`. Map any physical input onto them:
 
-- **Touch screen:** `hg::TouchGestures` (`firmware/core/include/hg/touch.hpp`) turns raw touch samples into the buttons: hold anywhere is `Talk`, a quick tap answers "yes", a swipe down is `Cancel`, and a sideways swipe opens the profile grid. On a [choice](protocol.md#choices) a tap picks the answer under it, and a list longer than the screen scrolls with the finger. Feed it from the touch driver and set `DeviceProfile::touch_screen` so the hints say "Hold the screen to talk". `port_touch.cpp` does this for a CST9217. A touch controller wired to its own I2C pins sets `BoardConfig::touch.bus`; the firmware then opens that bus on the second I2C controller, as the Spotpear muma and 1.28-BOX do. Set `touch.ppi` to the glass's pixels per inch (resolution over the nominal diagonal, or the diameter of a round panel) so tap targets such as the profile grid cells come out about 7 mm tall; without it the UI assumes 200.
+- **Touch screen.** `TouchGestures` turns native `lcd_touch` samples into logical input. A hold is Talk, a tap answers yes, a swipe down cancels and a sideways swipe opens the profile grid. The Spotpear muma and 1.28-BOX declare a dedicated touch bus. Set `CONFIG_HG_TOUCH_PPI` for tap target sizing. The UI assumes 200 PPI when it is zero.
 - **A keyboard:** ESC → `Cancel`, the arrow keys → `Up` / `Down`, Enter → `Talk`. Its users read ESC as "back": set `DeviceProfile::cancel_back`, and `Cancel` in the settings ends a running check or leaves the menu instead of stepping to the next item (the hint bar says "ESC: back").
 - **Rotary encoder:** detents → `Up` / `Down`; push → `Talk`.
 - **A single button:** `Talk` only. Long-press handling for `Cancel` belongs in the port.

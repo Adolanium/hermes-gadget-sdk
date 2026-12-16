@@ -1,0 +1,64 @@
+devices:
+  - name: display_lcd
+    type: display_lcd
+    sub_type: spi
+    chip: st7789
+    config:
+      x_max: 320
+      y_max: 240
+      swap_xy: true
+      mirror_x: true
+      mirror_y: true
+      invert_color: false
+      need_reset: true
+      frame_format: RGB565_BE
+      io_spi_config:
+        cs_gpio_num: 15
+        dc_gpio_num: 2
+        pclk_hz: 40000000
+        spi_mode: 0
+        trans_queue_depth: 4
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      lcd_panel_config:
+        reset_gpio_num: -1
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        bits_per_pixel: 16
+        data_endian: LCD_RGB_DATA_ENDIAN_BIG
+    peripherals:
+      - spi_name: spi_display
+
+  - name: lcd_brightness
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 100
+    peripherals:
+      - ledc_name: ledc_backlight
+
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+    peripherals:
+      - gpio_name: gpio_boot_button
+
+  - name: audio_adc
+    type: audio_codec
+    chip: internal
+    config:
+      adc_enabled: true
+    peripherals:
+      - i2s_name: i2s_audio_in
+
+  - name: dac_speaker
+    type: custom
+    chip: sc8002b
+    config:
+      dac_gpio: 26
+      beep_count: 3
+      beep_ms: 120
+      gap_ms: 120
+    peripherals:
+      - name: dac_beeper

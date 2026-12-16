@@ -20,8 +20,15 @@ class StickS3Control final : public Power {
   using Read = std::function<bool(uint8_t, uint8_t*, size_t)>;
   using Write = std::function<bool(uint8_t, uint8_t)>;
   using Delay = std::function<void(uint32_t)>;
-  StickS3Control(Read read, Write write, Delay delay)
-      : read_(std::move(read)), write_(std::move(write)), delay_(std::move(delay)) {}
+  struct PinConfig {
+    uint8_t lcd_enable_bit;
+    uint8_t amp_enable_bit;
+    uint8_t charge_status_bit;
+    bool charge_active_low;
+    uint32_t lcd_settle_ms;
+  };
+  StickS3Control(Read read, Write write, Delay delay, PinConfig pins = {2, 3, 0, true, 100})
+      : read_(std::move(read)), write_(std::move(write)), delay_(std::move(delay)), pins_(pins) {}
   bool begin();
   // Writes only on a change: the speaker task calls this for every chunk.
   bool set_amplifier(bool on);
@@ -36,6 +43,7 @@ class StickS3Control final : public Power {
   Read read_;
   Write write_;
   Delay delay_;
+  PinConfig pins_;
   bool amplifier_ = false;
 };
 

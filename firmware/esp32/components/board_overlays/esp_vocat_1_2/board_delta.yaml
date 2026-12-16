@@ -1,0 +1,99 @@
+# Keep the official ST77916 table and the v1.2 supply rails. Hermes polls the CST816 and uses 80 MHz QSPI.
+peripherals:
+  - name: i2s_audio_out
+    format: std-out
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      mclk_multiple: 256
+      data_bit_width: 16
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_STD_SLOT_BOTH
+      ws_width: 16
+      ws_pol: false
+      bit_shift: true
+      left_align: true
+  - name: i2s_audio_in
+    format: std-in
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      mclk_multiple: 256
+      data_bit_width: 16
+      slot_mode: I2S_SLOT_MODE_MONO
+      slot_mask: I2S_STD_SLOT_BOTH
+      ws_width: 16
+      ws_pol: false
+      bit_shift: true
+      left_align: true
+  - name: spi_display
+    config:
+      spi_bus_config:
+        max_transfer_sz: 14400
+        flags: 0xc0 # SPICOMMON_BUSFLAG_QUAD
+  - name: ledc_backlight
+    config:
+      freq_hz: 5000
+      duty_resolution: LEDC_TIMER_10_BIT
+  - name: gpio_led_g
+    init_skip: true
+  - name: gpio_power_lcd_sdcard
+    config:
+      default_level: 0
+devices:
+  - name: codec_settle
+    type: custom
+    chip: gpio_rail
+    init_skip: true
+    depends_on:
+      - lcd_sdcard_power
+      - audio_power
+    config:
+      settle_ms: 20
+  - name: display_lcd
+    depends_on: codec_settle
+    config:
+      need_reset: true
+      invert_color: true
+      io_spi_config:
+        pclk_hz: 80000000
+        dc_gpio_num: -1
+        trans_queue_depth: 4
+  - name: lcd_brightness
+    config:
+      default_percent: 100
+    depends_on: display_lcd
+  - name: lcd_touch
+    depends_on: display_lcd
+    config:
+      io_i2c_config:
+        scl_speed_hz: 400000
+        control_phase_bytes: 1
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        transaction_timeout_ms: 20
+        flags:
+          disable_control_phase: true
+      touch_config:
+        int_gpio_num: -1
+  - name: audio_dac
+    depends_on: codec_settle
+    peripherals:
+      - i2c_name: i2c_master
+        frequency: 100000
+  - name: audio_adc
+    depends_on: codec_settle
+    peripherals:
+      - i2c_name: i2c_master
+        frequency: 100000
+    config:
+      adc_cfg:
+        label:
+          - FL
+          - FR
+          - NA
+          - NA
+  - name: fs_sdcard
+    init_skip: true
+  - name: led_green
+    init_skip: true

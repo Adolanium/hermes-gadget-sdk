@@ -1,0 +1,55 @@
+# Hermes ESP32-S3 breadboard. Wiring and driver settings follow Hermes main/board.cpp and the ESP32 ports.
+devices:
+  - name: display_lcd
+    type: display_lcd
+    chip: st7789
+    sub_type: spi
+    config:
+      x_max: 320
+      y_max: 240
+      swap_xy: true
+      mirror_x: true
+      mirror_y: false
+      invert_color: true
+      need_reset: true
+      io_spi_config:
+        cs_gpio_num: 10
+        dc_gpio_num: 9
+        spi_mode: 0
+        pclk_hz: 40000000
+        trans_queue_depth: 4
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      lcd_panel_config:
+        reset_gpio_num: 8
+        bits_per_pixel: 16
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_RGB
+        flags:
+          reset_active_high: false
+    peripherals:
+      - spi_name: spi_display
+  - name: lcd_backlight
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 100
+    peripherals:
+      - ledc_name: ledc_backlight
+  - name: boot_button
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      enable_power_save: false
+      disable_pull: false
+    peripherals:
+      - gpio_name: gpio_boot_button
+  - name: btn_cancel
+    type: button
+    sub_type: gpio
+    config:
+      active_level: 0
+      enable_power_save: false
+      disable_pull: false
+    peripherals:
+      - gpio_name: gpio_btn_cancel

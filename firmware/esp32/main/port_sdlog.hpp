@@ -10,15 +10,13 @@
 #include <cstdarg>
 #include <cstdio>
 
-#include "board.hpp"  // SdConfig
-
 namespace hgp {
 
 class SdLogger {
  public:
   // Mount the slot (if the board has one) and start capturing. `enabled` is
   // the sd_log setting; logging runs unless it is off.
-  void begin(const SdConfig& sd, bool enabled);
+  void begin(bool enabled);
   // The sd_log setting changed: stop/start mirroring. The card stays mounted.
   void set_enabled(bool enabled);
 
@@ -29,7 +27,6 @@ class SdLogger {
   static int hook(const char* fmt, va_list args);
   static void task(void* arg);
 
-  SdConfig sd_;
   bool mounted_ = false;
   FILE* file_ = nullptr;
   size_t written_ = 0;  // bytes in the current file, for rotation mid-session

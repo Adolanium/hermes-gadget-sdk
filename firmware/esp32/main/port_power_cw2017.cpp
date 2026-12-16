@@ -7,29 +7,29 @@
 
 #include "driver/i2c_master.h"
 #include "esp_log.h"
+
 #include "hg/battery.hpp"
+#include "port_bmgr.hpp"
+#include "port_bmgr_custom.hpp"
 
 namespace hgp {
 
+#if HG_HAS_CUSTOM_CW2017
 namespace {
-constexpr uint8_t kAddr = 0x63;
 constexpr uint8_t kRegVersion = 0x00;
 constexpr uint8_t kRegCell = 0x02;  // 14-bit, 312.5 uV per step
 constexpr uint8_t kRegSoc = 0x04;   // whole percent
 constexpr uint16_t kMvFloor = 2500;  // below this the chip is not ready, not the cell
 }  // namespace
 
-bool Cw2017Power::begin(i2c_master_bus_handle_t bus) {
-  if (!bus || i2c_master_probe(bus, kAddr, 50) != ESP_OK) return false;
-  i2c_device_config_t cfg = {};
-  cfg.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-  cfg.device_address = kAddr;
-  // The gauge is a 100 kHz part; the codec on the same bus runs at 400 kHz.
-  cfg.scl_speed_hz = 100000;
-  if (i2c_master_bus_add_device(bus, &cfg, &dev_) != ESP_OK) return false;
+bool Cw2017Power::begin() {
+  const auto* cfg = bmgr_config<dev_custom_cw2017_config_t>("cw2017");
+  if (!cfg) return false;
+  dev_ = bmgr_attach_i2c(cfg->peripheral_name, cfg->addr, cfg->scl_speed_hz);
+  if (!dev_) return false;
   uint8_t version = 0;
   if (!regs(kRegVersion, &version, 1)) {
-    i2c_master_bus_rm_device(dev_);
+    bmgr_detach_i2c(cfg->peripheral_name, dev_);
     dev_ = nullptr;
     return false;
   }
@@ -64,5 +64,6 @@ std::optional<hg::PowerStatus> Cw2017Power::read() {
   }
   return status;
 }
+#endif
 
 }  // namespace hgp

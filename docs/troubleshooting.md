@@ -74,7 +74,7 @@ When the firmware crashes, it saves a short core dump, and `diag` reports it und
 
 A board updated over the air keeps the partition table it was flashed with, so `crash.state` may be `no partition`. To add the core dump partition, install the firmware once with the [browser installer](https://adolanium.github.io/hermes-gadget-sdk/), which keeps the settings. Writing the full release image with `esptool` at `0x0` also adds it, but erases the settings.
 
-To turn the addresses into function names and lines, use the `firmware.elf` of the build that crashed. For a release, download it from the **firmware-elf** artifact of that release's **Release** workflow run; maintainers have access to it for 90 days. For a local build, use `.pio/build/<board>/firmware.elf`. Then run:
+To turn addresses into function names and lines, use the ELF of the build that crashed. For a release, download it from the **firmware-elf** artifact of the **Release** workflow run. Maintainers have access for 90 days. For a local build, use `firmware/esp32/build/<profile>/hermes_gadget.elf`.
 
 ```bash
 xtensa-esp32s3-elf-addr2line -pfiaC -e firmware.elf 0x42001234 0x42005678

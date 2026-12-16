@@ -13,8 +13,20 @@ class CoreS3Control {
   using Read = std::function<bool(uint8_t, uint8_t, uint8_t&)>;
   using Write = std::function<bool(uint8_t, uint8_t, uint8_t)>;
   using Delay = std::function<void(uint32_t)>;
-  CoreS3Control(Read read, Write write, Delay delay)
-      : read_(std::move(read)), write_(std::move(write)), delay_(std::move(delay)) {}
+  struct RuntimeConfig {
+    uint8_t pmic_address;
+    uint8_t expander_address;
+    uint16_t backlight_min_mv;
+    uint16_t backlight_max_mv;
+    uint16_t camera_avdd_mv;
+    uint8_t camera_power_mask;
+    uint8_t camera_reset_mask;
+    uint8_t camera_reset_ms;
+    uint8_t camera_settle_ms;
+  };
+  CoreS3Control(Read read, Write write, Delay delay,
+               RuntimeConfig config = {0x34, 0x58, 2500, 3300, 3300, 0x34, 0x01, 10, 100})
+      : read_(std::move(read)), write_(std::move(write)), delay_(std::move(delay)), cfg_(config) {}
   bool begin();
   bool set_brightness(uint8_t percent);
   // The GC0308's reset/enable sits on AW9523B P1_0 (M5Stack: "GC0308 CAM_RST").
@@ -31,6 +43,7 @@ class CoreS3Control {
   Read read_;
   Write write_;
   Delay delay_;
+  RuntimeConfig cfg_;
 };
 
 }  // namespace hg

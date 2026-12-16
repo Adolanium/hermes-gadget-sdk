@@ -1,0 +1,166 @@
+devices:
+  # PCF8574 port bytes reproduce the panel and CST826 reset sequence.
+  - name: expander_ctrl
+    type: custom
+    chip: pcf8574
+    config:
+      addr: 0x21
+      alt_addr: -1
+      scl_speed_hz: 400000
+      dir_mask: 0.0
+      out_mask: 0.0
+      reset_pins_mask: 0
+      bl_pin: -1
+      bl_active_low: false
+      latch_pin: -1
+      touch_int_pin: -1
+      touch_int_active_low: false
+      key_bit: 5
+      key_active_high: false
+      hold_ms: 0
+      settle_ms: 0.0
+      timeout_ms: 50
+      sequence_count: 9
+      port_values:
+        - 255
+        - 255
+        - 239
+        - 255
+        - 255
+        - 254
+        - 255
+        - 255
+        - 255
+      delays_ms:
+        - 100
+        - 100
+        - 120
+        - 120
+        - 100
+        - 120
+        - 120
+        - 120
+        - 0
+    peripherals:
+      - i2c_master
+
+  - name: display_lcd
+    type: display_lcd
+    sub_type: rgb_3wire_spi
+    chip: st7701
+    depends_on: expander_ctrl
+    dependencies:
+      espressif/esp_lcd_st7701: "2.0.2"
+      espressif/esp_lcd_panel_io_additions: "1.0.1"
+    config:
+      frame_format: RGB565_LE
+      bits_per_pixel: 16
+      need_reset: true
+      io_3wire_spi_config:
+        line_config:
+          cs_io_type: IO_TYPE_GPIO
+          cs_gpio_num: 16
+          scl_io_type: IO_TYPE_GPIO
+          scl_gpio_num: 2
+          sda_io_type: IO_TYPE_GPIO
+          sda_gpio_num: 1
+        expect_clk_speed: 500000
+        spi_mode: 0
+        lcd_cmd_bytes: 1
+        lcd_param_bytes: 1
+        flags:
+          use_dc_bit: true
+          dc_zero_on_data: false
+          lsb_first: false
+          cs_high_active: false
+          del_keep_cs_inactive: true
+      lcd_panel_config:
+        reset_gpio_num: -1
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_BGR
+        bits_per_pixel: 16
+      rgb_panel_config:
+        clk_src: LCD_CLK_SRC_PLL160M
+        data_width: 16
+        in_color_format: LCD_COLOR_FMT_RGB565
+        out_color_format: LCD_COLOR_FMT_RGB565
+        num_fbs: 1
+        bounce_buffer_size_px: 9600
+        hsync_gpio_num: 15
+        vsync_gpio_num: 7
+        de_gpio_num: 40
+        pclk_gpio_num: 41
+        disp_gpio_num: -1
+        # Map the panel red/blue pin groups to the ESP RGB565 bit order.
+        data_gpio_nums: [5, 45, 48, 47, 21, 14, 13, 12, 11, 10, 9, 46, 3, 8, 18, 17]
+        timings:
+          pclk_hz: 12000000
+          h_res: 480
+          v_res: 480
+          hsync_pulse_width: 4
+          hsync_back_porch: 20
+          hsync_front_porch: 10
+          vsync_pulse_width: 4
+          vsync_back_porch: 20
+          vsync_front_porch: 10
+          flags:
+            hsync_idle_low: false
+            vsync_idle_low: false
+            de_idle_high: false
+            pclk_active_neg: false
+            pclk_idle_high: false
+        flags:
+          fb_in_psram: true
+
+  - name: lcd_brightness
+    type: ledc_ctrl
+    depends_on: display_lcd
+    config:
+      default_percent: 80
+    peripherals:
+      - ledc_name: ledc_backlight
+
+  - name: lcd_touch
+    type: lcd_touch
+    sub_type: i2c
+    chip: cst826
+    depends_on: expander_ctrl
+    dependencies:
+      espressif/esp_lcd_touch: "^1"
+    config:
+      io_i2c_config:
+        control_phase_bytes: 1
+        lcd_cmd_bits: 8
+        lcd_param_bits: 0
+        scl_speed_hz: 400000
+        transaction_timeout_ms: 20
+        flags:
+          disable_control_phase: true
+      touch_config:
+        x_max: 480
+        y_max: 480
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr: [0x2a]
+
+  - name: btn_cancel
+    type: button
+    sub_type: custom
+    depends_on: expander_ctrl
+
+  - name: rotary_encoder
+    type: custom
+    chip: quadrature
+    config:
+      a_gpio: 42
+      b_gpio: 4
+      steps_per_detent: 4
+      pulse_per_detent: false
+    peripherals:
+      - gpio_encoder_a
+      - gpio_encoder_b

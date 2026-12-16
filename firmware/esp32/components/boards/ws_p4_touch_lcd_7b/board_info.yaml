@@ -1,0 +1,5 @@
+board: ws_p4_touch_lcd_7b
+chip: esp32p4
+version: 1.0.0
+description: "Waveshare ESP32-P4-WIFI6-Touch-LCD-7B"
+manufacturer: "Waveshare"

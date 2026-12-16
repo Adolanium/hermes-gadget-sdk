@@ -32,11 +32,8 @@ constexpr uint32_t kRestartDelayMs = 1500;  // lets the console reply leave firs
 
 bool TailnetLink::supported() {
 #if CONFIG_HG_TAILNET
-  return board_config().tailnet;
+  return true;
 #else
-  if (board_config().tailnet)
-    ESP_LOGE(TAG, "this board enables the tailnet, but the build has no CONFIG_HG_TAILNET: add the tailnet "
-                  "lines to its sdkconfig.defaults (docs/hardware-validation.md#tailnet)");
   return false;
 #endif
 }

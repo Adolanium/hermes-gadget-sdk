@@ -2,7 +2,6 @@
 // The camera and ISP produce RGB565; the gateway turns a compact frame into PNG.
 #include "port_camera.hpp"
 
-#include <array>
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -14,29 +13,24 @@
 #include <unistd.h>
 #include <utility>
 
-#include "driver/gpio.h"
-#include "camera_rgb565.hpp"
-#include "esp_err.h"
-#include "esp_log.h"
-#include "esp_video_device.h"
-#include "esp_video_init.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+#include "esp_log.h"
 #include "esp_timer.h"
+
+#include "port_bmgr.hpp"
+
+#if CONFIG_ESP_BOARD_DEV_CAMERA_SUB_CSI_SUPPORT && HG_HAS_CUSTOM_HG_CAMERA
+#include "dev_camera.h"
 #include "linux/videodev2.h"
+
+#include "camera_rgb565.hpp"
 
 namespace hgp {
 namespace {
 
 constexpr const char* TAG = "hg.camera";
-constexpr uint32_t kSensorWidth = 800;
-constexpr uint32_t kSensorHeight = 640;
-constexpr uint32_t kOutputWidth = 640;
-constexpr uint32_t kOutputHeight = 512;
-constexpr uint32_t kBufferCount = 2;
-constexpr uint32_t kFrameTimeoutMs = 3000;
-constexpr uint32_t kSettleFrames = 2;
-
 struct MappedBuffer {
   void* address = MAP_FAILED;
   size_t length = 0;
@@ -48,44 +42,43 @@ std::string io_error(const char* operation) {
 
 }  // namespace
 
-bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector<uint8_t>& image,
-                                   uint16_t& width, uint16_t& height, std::string& error) {
-  if (!sccb_bus) {
-    error = "camera SCCB bus is unavailable";
+bool CameraCapture::capture_rgb565(std::vector<uint8_t>& image, uint16_t& width, uint16_t& height, std::string& error) {
+  const auto* cfg = bmgr_config<dev_custom_hg_camera_config_t>("hg_camera");
+  if (!cfg || !cfg->kind || std::strcmp(cfg->kind, "p4_ov5647") != 0 || !cfg->pixel_format ||
+      std::strcmp(cfg->pixel_format, "RGB565") != 0 || cfg->width <= 0 || cfg->height <= 0 ||
+      cfg->output_width <= 0 || cfg->output_width > 640 || cfg->output_height <= 0 || cfg->output_height > 512 ||
+      cfg->output_width > cfg->width || cfg->output_height > cfg->height || cfg->fb_count <= 0 ||
+      cfg->frame_timeout_ms <= 0 || cfg->settle_frames < 0) {
+    error = "invalid RGB565 camera configuration";
     return false;
   }
-  if (!initialized_) {
+  const uint32_t sensor_width = cfg->width, sensor_height = cfg->height;
+  const uint32_t output_width = cfg->output_width, output_height = cfg->output_height;
+  const uint32_t buffer_count = cfg->fb_count, settle_frames = cfg->settle_frames;
+  const int64_t timeout_us = static_cast<int64_t>(cfg->frame_timeout_ms * 1000);
+  if (!device_path_) {
     if (init_attempted_) {
       error = "camera initialization failed earlier; restart the gadget after checking the OV5647 module";
       return false;
     }
     init_attempted_ = true;
-    esp_video_init_csi_config_t csi{};
-    csi.sccb_config.init_sccb = false;
-    csi.sccb_config.i2c_handle = sccb_bus;
-    csi.sccb_config.freq = 100000;
-    csi.reset_pin = GPIO_NUM_NC;
-    csi.pwdn_pin = GPIO_NUM_NC;
-    esp_video_init_config_t config{};
-    config.csi = &csi;
-    const esp_err_t init_err = esp_video_init(&config);
-    if (init_err != ESP_OK) {
-      esp_video_deinit();
-      error = std::string("OV5647 MIPI-CSI initialization failed: ") + esp_err_to_name(init_err);
+    const auto* camera = static_cast<const dev_camera_handle_t*>(bmgr_device("camera"));
+    if (!camera || !camera->dev_path) {
+      error = "OV5647 MIPI-CSI initialization failed";
       ESP_LOGW(TAG, "%s", error.c_str());
       return false;
     }
-    initialized_ = true;
+    device_path_ = camera->dev_path;
     ESP_LOGI(TAG, "OV5647 MIPI-CSI initialized");
   }
 
-  const int fd = open(ESP_VIDEO_MIPI_CSI_DEVICE_NAME, O_RDONLY | O_NONBLOCK);
+  const int fd = open(device_path_, O_RDONLY | O_NONBLOCK);
   if (fd < 0) {
     error = io_error("could not open the MIPI-CSI capture device; check that an OV5647 module is attached");
     return false;
   }
 
-  std::array<MappedBuffer, kBufferCount> buffers{};
+  std::vector<MappedBuffer> buffers(buffer_count);
   v4l2_requestbuffers request{};
   bool buffers_requested = false;
   bool streaming = false;
@@ -120,14 +113,14 @@ bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector
 
   v4l2_format format{};
   format.type = type;
-  format.fmt.pix.width = kSensorWidth;
-  format.fmt.pix.height = kSensorHeight;
+  format.fmt.pix.width = sensor_width;
+  format.fmt.pix.height = sensor_height;
   format.fmt.pix.pixelformat = V4L2_PIX_FMT_RGB565;
   format.fmt.pix.field = V4L2_FIELD_NONE;
   if (ioctl(fd, VIDIOC_S_FMT, &format) != 0) return fail(io_error("could not set the camera RGB565 format"));
   if (format.fmt.pix.pixelformat != V4L2_PIX_FMT_RGB565 ||
-      format.fmt.pix.width != kSensorWidth || format.fmt.pix.height != kSensorHeight) {
-    return fail("camera did not provide the configured 800x640 RGB565 mode");
+      format.fmt.pix.width != sensor_width || format.fmt.pix.height != sensor_height) {
+    return fail("camera did not provide the configured RGB565 mode");
   }
   const size_t stride = format.fmt.pix.bytesperline ? format.fmt.pix.bytesperline
                                                     : static_cast<size_t>(format.fmt.pix.width) * 2;
@@ -136,14 +129,14 @@ bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector
     return fail("camera returned invalid RGB565 frame geometry");
   }
 
-  request.count = kBufferCount;
+  request.count = buffer_count;
   request.type = type;
   request.memory = V4L2_MEMORY_MMAP;
   if (ioctl(fd, VIDIOC_REQBUFS, &request) != 0) return fail(io_error("camera buffer allocation failed"));
   buffers_requested = true;
-  if (request.count < kBufferCount) return fail("camera allocated too few capture buffers");
+  if (request.count < buffer_count) return fail("camera allocated too few capture buffers");
 
-  for (uint32_t i = 0; i < kBufferCount; ++i) {
+  for (uint32_t i = 0; i < buffer_count; ++i) {
     v4l2_buffer buffer{};
     buffer.type = type;
     buffer.memory = V4L2_MEMORY_MMAP;
@@ -161,12 +154,12 @@ bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector
 
   uint32_t good_frames = 0;
   uint32_t attempts = 0;
-  const uint32_t max_attempts = kSettleFrames + 6;
-  while (good_frames <= kSettleFrames && attempts++ < max_attempts) {
+  const uint32_t max_attempts = settle_frames + 6;
+  while (good_frames <= settle_frames && attempts++ < max_attempts) {
     v4l2_buffer buffer{};
     buffer.type = type;
     buffer.memory = V4L2_MEMORY_MMAP;
-    const int64_t deadline = esp_timer_get_time() + static_cast<int64_t>(kFrameTimeoutMs) * 1000;
+    const int64_t deadline = esp_timer_get_time() + timeout_us;
     int rc = -1;
     do {
       rc = ioctl(fd, VIDIOC_DQBUF, &buffer);
@@ -183,15 +176,15 @@ bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector
     const size_t needed = stride * format.fmt.pix.height;
     const bool frame_ok = !(buffer.flags & V4L2_BUF_FLAG_ERROR) &&
                           buffer.bytesused >= needed && buffers[buffer.index].length >= needed;
-    if (frame_ok && good_frames == kSettleFrames) {
-      image.resize(static_cast<size_t>(kOutputWidth) * kOutputHeight * 2);
+    if (frame_ok && good_frames == settle_frames) {
+      image.resize(static_cast<size_t>(output_width) * output_height * 2);
       captured = downsample_rgb565(static_cast<const uint8_t*>(buffers[buffer.index].address),
                                    buffer.bytesused, format.fmt.pix.width, format.fmt.pix.height, stride,
-                                   image.data(), image.size(), kOutputWidth, kOutputHeight);
+                                   image.data(), image.size(), output_width, output_height);
     }
     if (ioctl(fd, VIDIOC_QBUF, &buffer) != 0) return fail(io_error("could not requeue a camera buffer"));
     if (!frame_ok) continue;
-    if (good_frames == kSettleFrames) break;
+    if (good_frames == settle_frames) break;
     ++good_frames;
   }
 
@@ -202,9 +195,10 @@ bool CameraCapture::capture_rgb565(i2c_master_bus_handle_t sccb_bus, std::vector
     error = "camera did not produce a usable frame";
     return false;
   }
-  width = kOutputWidth;
-  height = kOutputHeight;
+  width = output_width;
+  height = output_height;
   return true;
 }
 
 }  // namespace hgp
+#endif

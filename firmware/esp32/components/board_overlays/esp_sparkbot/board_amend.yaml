@@ -1,0 +1,3 @@
+apply:
+  - board_delta.yaml
+  - sdkconfig.defaults.board

@@ -69,14 +69,14 @@ jobs:
             printf 'firmware=true\npython=true\nsite=true\n' | tee -a "$GITHUB_OUTPUT"
             exit 0
           fi
-          files=$(git diff --name-only "$BASE...HEAD")
+          files=$(git diff --no-renames --name-only "$BASE...HEAD")
           printf '%s\n' "$files"
           changed() { printf '%s\n' "$files" | grep -qE "$1" && echo true || echo false; }
           # A change to this workflow runs everything.
           workflow='^\.github/workflows/ci\.yml$'
           {
-            # The host core, the board images and the ESP-IDF builds.
-            echo "firmware=$(changed "$workflow|^firmware/")"
+            # The host core and ESP-IDF board images.
+            echo "firmware=$(changed "$workflow|^\.github/workflows/release\.yml$|^firmware/")"
             # pytest builds the simulator from firmware/ and checks the docs' commands, so only a
             # change confined to the installer site skips it.
             echo "python=$(printf '%s\n' "$files" | grep -qvE '^site/' && echo true || echo false)"
@@ -94,7 +94,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
-      pio: ${{ steps.list.outputs.pio }}
       idf: ${{ steps.list.outputs.idf }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
@@ -116,10 +115,7 @@ jobs:
           fi
           picked=$(python tools/ci_boards.py ${BASE:+--base "$BASE"})
           echo "$picked"
-          {
-            echo "pio=$(echo "$picked" | python -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["pio"]))')"
-            echo "idf=$(echo "$picked" | python -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["idf"]))')"
-          } >> "$GITHUB_OUTPUT"
+          echo "idf=$(printf '%s\n' "$picked" | python -c 'import json, sys; print(json.dumps(json.load(sys.stdin)["idf"]))')" >> "$GITHUB_OUTPUT"
 
   core:
     name: Firmware core (${{ matrix.os }})
@@ -228,42 +224,7 @@ jobs:
         working-directory: site
         run: npx playwright test
 
-  esp32:
-    name: ESP32 firmware (${{ matrix.board }})
-    needs: boards
-    if: needs.boards.outputs.pio != '[]'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        board: ${{ fromJSON(needs.boards.outputs.pio) }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
-        with:
-          python-version: "3.12"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6
-        with:
-          path: ~/.platformio
-          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/esp32/platformio.ini', 'firmware/esp32/main/idf_component.yml') }}
-      - name: Install PlatformIO
-        run: pip install platformio==6.2.0
-      - name: Build
-        working-directory: firmware/esp32
-        run: pio run -e ${{ matrix.board }}
-      - name: Package
-        working-directory: firmware/esp32
-        run: python tools/package_release.py --board ${{ matrix.board }} --out dist
-      - name: Keep the images
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
-        with:
-          name: firmware-${{ matrix.board }}
-          path: firmware/esp32/dist/
-          if-no-files-found: error
-  esp32p4:
-    # Every board PlatformIO has no platform for (the ESP32-P4 and the ESP32-S31), built with idf.py.
-    # ESP-IDF 6.1.1 is the first release with the ESP32-S31 as a supported target, not a preview one.
+  firmware:
     name: ESP-IDF firmware (${{ matrix.board }})
     needs: boards
     if: needs.boards.outputs.idf != '[]'
@@ -276,35 +237,16 @@ jobs:
         board: ${{ fromJSON(needs.boards.outputs.idf) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
-      - name: Build
+      - name: Build and package
         shell: bash
         working-directory: firmware/esp32
         env:
           BOARD: ${{ matrix.board }}
         run: |
           source /opt/esp/idf/export.sh
-          # The chip comes from the board's own defaults (CONFIG_IDF_TARGET).
-          TARGET=$(sed -n 's/^CONFIG_IDF_TARGET="\(.*\)"$/\1/p' "boards/$BOARD/sdkconfig.defaults")
-          if [ -z "$TARGET" ]; then echo "::error::boards/$BOARD/sdkconfig.defaults sets no CONFIG_IDF_TARGET"; exit 1; fi
-          idf.py -B "build/$BOARD" -D SDKCONFIG="build/$BOARD/sdkconfig" -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/$BOARD/sdkconfig.defaults" set-target "$TARGET"
-          idf.py -B "build/$BOARD" -D SDKCONFIG="build/$BOARD/sdkconfig" -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/$BOARD/sdkconfig.defaults" build
-      - name: Package
-        # The same images and manifests a release ships, so a contributor can flash CI builds.
-        # A board outside IDF_BOARDS is experimental: built, not released.
-        id: package
-        shell: bash
-        working-directory: firmware/esp32
-        env:
-          BOARD: ${{ matrix.board }}
-        run: |
-          source /opt/esp/idf/export.sh
-          if python -c 'import os, sys; sys.path.insert(0, "tools"); from package_release import IDF_BOARDS; sys.exit(os.environ["BOARD"] not in IDF_BOARDS)'; then
-            python tools/stage_idf_build.py "$BOARD" "build/$BOARD"
-            python tools/package_release.py --board "$BOARD" --out dist
-            echo "packaged=true" >> "$GITHUB_OUTPUT"
-          fi
+          python tools/build_board.py "$BOARD"
+          python tools/package_release.py --board "$BOARD" --out dist
       - name: Keep the images
-        if: steps.package.outputs.packaged == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7
         with:
           name: firmware-${{ matrix.board }}
@@ -315,7 +257,7 @@ jobs:
     name: CI passed
     # The one required check: it passes when every job above passed or was skipped as unaffected.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    needs: [changes, boards, core, python, site, esp32, esp32p4]
+    needs: [changes, boards, core, python, site, firmware]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

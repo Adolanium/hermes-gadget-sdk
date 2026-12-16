@@ -1,0 +1,5 @@
+board: sensecap_watcher
+chip: esp32s3
+version: 1.0.0
+description: Seeed Studio SenseCAP Watcher W1-A v0.2
+manufacturer: Seeed Studio

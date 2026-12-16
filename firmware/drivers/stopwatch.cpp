@@ -16,7 +16,6 @@ constexpr uint8_t kButtonStatus = 0x48;   // bit 0: down now; bit 7: was pressed
 constexpr uint8_t kButtonConfig = 0x49;
 
 constexpr uint8_t kShutdown = 0xA1;
-constexpr uint8_t kChargeStatus = 1 << 2;  // PMG2, CHG_STAT: low while charge current flows
 constexpr uint8_t kButtonDown = 1 << 0, kButtonWasPressed = 1 << 7;
 // The PM1 acts on its key by itself: a single click resets the ESP32, a double click powers
 // off, a long press enters download mode. The click is this firmware's (the screen), so the
@@ -41,8 +40,6 @@ constexpr uint16_t kTouchReset = 1 << 3;   // PYG4, active low
 constexpr uint16_t kPanelReset = 1 << 4;   // PYG5, active low
 constexpr uint16_t kPanelSupply = 1 << 7;  // PYG8, L3B_EN
 constexpr uint16_t kMotor = 1 << 8;        // PYG9
-constexpr uint16_t kAmplifier = 1 << 9;    // PYG10, SPK_EN
-constexpr uint16_t kOutputs = kAudioSupply | kTouchReset | kPanelReset | kPanelSupply | kMotor | kAmplifier;
 
 // M5PM1.h calls the second byte "the high 4 bits", but a unit reads 4174 mV for its cell and
 // 5082 mV for VIN, which 12 bits cannot hold: the value is 16 bits, little-endian.
@@ -74,10 +71,12 @@ bool StopWatchControl::begin() {
 
   // Levels before directions: supplies on, both resets released, motor and
   // amplifier off. The expander's other pins keep their configuration.
+  const uint16_t outputs = kAudioSupply | kTouchReset | kPanelReset | kPanelSupply | kMotor |
+                           (1u << cfg_.amp_enable_bit);
   if (!ioe_change(kIoeI2cConfig, 0x000F, 0) || !ioe_write_(kIoePwm1, 0x0000)) return false;
-  if (!ioe_change(kIoeOpenDrain, kOutputs, 0) ||
-      !ioe_change(kIoeOut, kOutputs, kAudioSupply | kPanelSupply | kTouchReset | kPanelReset) ||
-      !ioe_change(kIoeMode, kOutputs, kOutputs))
+  if (!ioe_change(kIoeOpenDrain, outputs, 0) ||
+      !ioe_change(kIoeOut, outputs, kAudioSupply | kPanelSupply | kTouchReset | kPanelReset) ||
+      !ioe_change(kIoeMode, outputs, outputs))
     return false;
   amplifier_ = false;
   delay_(20);  // the panel's rail settles before its reset
@@ -90,7 +89,8 @@ bool StopWatchControl::begin() {
 
 bool StopWatchControl::set_amplifier(bool on) {
   if (on == amplifier_) return true;
-  if (!ioe_change(kIoeOut, kAmplifier, on ? kAmplifier : 0)) return false;
+  const uint16_t mask = 1u << cfg_.amp_enable_bit;
+  if (!ioe_change(kIoeOut, mask, on ? mask : 0)) return false;
   amplifier_ = on;
   return true;
 }
@@ -115,7 +115,8 @@ std::optional<PowerStatus> StopWatchControl::read() {
     // The charger has no "done" signal: its status pin only says whether current flows.
     // Resting on USB below a full cell is a pause, not the end of the charge, and is
     // reported as charging, so that nothing takes it for "charged".
-    out.charging = usb && (!(pins & kChargeStatus) || mv < kFullMv);
+    const bool charge_high = (pins & (1u << cfg_.charge_status_bit)) != 0;
+    out.charging = usb && (charge_high != cfg_.charge_active_low || mv < kFullMv);
     if (percent_) {
       // On USB with a full cell the status pin goes back and forth between charging
       // and resting: resting there counts as done.

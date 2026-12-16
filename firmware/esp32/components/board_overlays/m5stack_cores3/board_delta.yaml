@@ -1,0 +1,199 @@
+# Probe ILI9342C/E before the LCD acquires the SPI bus. SD MISO shares LCD D/C.
+peripherals:
+  - name: spi_master
+    init_skip: true
+    config:
+      spi_bus_config:
+        max_transfer_sz: 12800
+  - name: i2s_audio_out
+    format: std-out
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      slot_mode: I2S_SLOT_MODE_MONO
+      bit_shift: true
+      slot_mask: I2S_STD_SLOT_BOTH
+  - name: i2s_audio_in
+    format: std-in
+    config:
+      port: 1
+      sample_rate_hz: 24000
+      slot_mode: I2S_SLOT_MODE_MONO
+      bit_shift: true
+      slot_mask: I2S_STD_SLOT_BOTH
+devices:
+  - name: m5_cores3
+    type: custom
+    config:
+      axp_addr: 0x34
+      aw9523_addr: 0x58
+      scl_speed_hz: 400000
+      touch_addr: 0x38
+      touch_probe_hz: 100000
+      touch_reset_bit: 0
+      amp_reset_bit: 2
+      sd_enable_bit: 4
+      camera_enable_bit: 8
+      lcd_reset_bit: 9
+      boost_enable_bit: 15
+      audio_logic_mv: 1800
+      audio_mic_mv: 3300
+      backlight_min_mv: 2500
+      backlight_max_mv: 3300
+      reset_pulse_ms: 10
+      reset_settle_ms: 300
+    peripherals:
+      - name: i2c_master
+  - name: display_lcd
+    chip: ili9342
+    config:
+      x_max: 320
+      y_max: 240
+      swap_xy: false
+      mirror_x: false
+      mirror_y: false
+      invert_color: true
+      need_reset: true
+      frame_format: RGB565_BE
+      io_spi_config:
+        trans_queue_depth: 4
+        lcd_cmd_bits: 8
+        lcd_param_bits: 8
+      lcd_panel_config:
+        data_endian: LCD_RGB_DATA_ENDIAN_BIG
+        flags:
+          reset_active_high: false
+        rgb_ele_order: LCD_RGB_ELEMENT_ORDER_BGR
+    depends_on: m5_cores3
+    dependencies:
+      espressif/esp_lcd_ili9341: ^2.1.0
+    power_ctrl_device: null
+  - name: lcd_touch
+    chip: ft6336
+    config:
+      io_i2c_config:
+        scl_speed_hz: 100000
+        lcd_param_bits: 0
+        control_phase_bytes: 1
+        flags:
+          disable_control_phase: true
+      touch_config:
+        rst_gpio_num: -1
+        int_gpio_num: -1
+        levels:
+          reset: 0
+          interrupt: 0
+        flags:
+          swap_xy: false
+          mirror_x: false
+          mirror_y: false
+    peripherals:
+      - i2c_name: i2c_master
+        i2c_addr: 0x70
+    depends_on: m5_cores3
+    dependencies:
+      espressif/esp_lcd_touch_ft5x06: ^1
+    power_ctrl_device: null
+  - name: audio_dac
+    config:
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+    peripherals:
+      - i2s_name: i2s_audio_out
+      - i2c_name: i2c_master
+        address: 0x6c
+        frequency: 100000
+    depends_on: m5_cores3
+    power_ctrl_device: null
+  - name: audio_adc
+    config:
+      dac_enabled: false
+      sys_cfg:
+        is_master: false
+        no_mclk: false
+      adc_cfg:
+        label:
+          - FL
+          - FR
+          - NA
+          - NA
+    peripherals:
+      - i2s_name: i2s_audio_in
+      - i2c_name: i2c_master
+        address: 0x80
+        frequency: 100000
+    depends_on: m5_cores3
+    power_ctrl_device: null
+  - name: fs_sdcard
+    type: fs_fat
+    sub_type: spi
+    init_skip: true
+    depends_on: m5_cores3
+    config:
+      mount_point: /sdcard
+      vfs_config:
+        format_if_mount_failed: false
+        max_files: 5
+        allocation_unit_size: 16384
+      sub_config:
+        cs_gpio_num: 4
+    peripherals:
+      - spi_name: spi_master
+  - name: hg_camera
+    type: custom
+    config:
+      kind: cores3_gc0308
+      sccb_addr: 0x21
+      scl_speed_hz: 100000
+      sccb_port: 0
+      sccb_sda_gpio: -1
+      sccb_scl_gpio: -1
+      avdd_mv: 3300.0
+      power_enable_mask: 52
+      reset_pulse_ms: 10
+      power_settle_ms: 100
+      xclk_gpio: -1
+      xclk_hz: 20000000.0
+      reset_gpio: -1
+      pwdn_gpio: -1
+      pclk_gpio: 45
+      href_gpio: 38
+      vsync_gpio: 46
+      d0_gpio: 39
+      d1_gpio: 40
+      d2_gpio: 41
+      d3_gpio: 42
+      d4_gpio: 15
+      d5_gpio: 16
+      d6_gpio: 48
+      d7_gpio: 47
+      pixel_format: RGB565
+      width: 640
+      height: 480
+      output_width: 640
+      output_height: 480
+      fb_count: 2
+      fb_in_psram: true
+      grab_latest: true
+      jpeg_quality: 10
+      frame_timeout_ms: 0.0
+      settle_frames: 0
+      preview_mirror_x: true
+    init_skip: true
+    peripherals:
+      - name: i2c_master
+    depends_on: m5_cores3
+    dependencies:
+      espressif/esp32-camera: 2.1.8
+  - name: gpio_expander
+    gen_skip: true
+  # BMGR still builds the upstream power controller source. Supply its
+  # config and headers while Hermes's m5_cores3 device owns the rails.
+  - name: axp2101_power_manager
+    init_skip: true
+    depends_on: []
+    dependencies:
+      espressif/esp_io_expander: ^1.2.1
+  - name: camera
+    gen_skip: true

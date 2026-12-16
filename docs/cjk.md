@@ -20,7 +20,15 @@ font is a build option and **off by default**; existing boards look as they did.
 ```bash
 hermes-gadget build-sim --cjk                       # simulator
 cmake -S firmware -B build -DHG_CJK_FONT=ON         # host build and tests
-idf.py -DHG_CJK_FONT=ON build                       # ESP32 firmware (PlatformIO: add it to board_build.cmake_extra_args)
+```
+
+For ESP32 firmware, select the board first in `firmware/esp32` and then enable
+the font for the build.
+
+```bash
+cd firmware/esp32
+idf.py bmgr -b esp_mosaico
+idf.py -D HG_CJK_FONT=ON build
 ```
 
 With the option off the font is not compiled in at all: no flash is spent, and Chinese
