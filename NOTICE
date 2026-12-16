@@ -17,6 +17,10 @@ own code and documentation; it grants no rights to those names or marks.
 
 Third-party material
 --------------------
+The experimental ESP-Mosaico build downloads ESP Board Manager, esp_boards,
+and esp_codec_dev 2.0 from the ESP Component Registry. Each supplies the
+Espressif Modified MIT License in its component directory.
+
 The MIT license above covers only the code and documentation written for this
 project. Except as noted below, third-party code is not included in this
 repository; it is fetched at build or install time and keeps its own license:

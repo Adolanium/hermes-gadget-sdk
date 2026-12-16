@@ -173,6 +173,23 @@ Two checks stop a firmware build that would run with settings nobody asked for. 
 - **`tools/check_config.py`**, from `CMakeLists.txt` after the configuration is generated (so `idf.py` builds run it too). It fails when a line of `sdkconfig.defaults` or the board's defaults didn't reach the generated sdkconfig. That happens when a symbol is misspelled, belongs to another chip, or has an unmet dependency, and when an sdkconfig from an older checkout outlives a change to the defaults. In the last case, delete `sdkconfig.<board>` (PlatformIO) or the build directory, then build again. A board file that picks another option of a choice the base file sets says so with `# CONFIG_<base option> is not set`.
 - **`tools/check_size.py`**, after linking (`tools/pio_checks.py`). It fails when the app leaves less than 10% of its smallest app partition free. For `idf.py` builds, run it by hand: `python tools/check_size.py --app build/hermes_gadget.bin --partitions build/partition_table/partition-table.bin`.
 
+### Experimental ESP-Mosaico build with ESP Board Manager
+
+CI builds this opt-in profile alongside the usual ESP-Mosaico image. Use ESP-IDF 6.1.1 and run these commands from the repository root after sourcing the IDF environment.
+
+```bash
+cd firmware/esp32
+BUILD=build/esp-mosaico-bmgr
+idf.py -B "$BUILD/bootstrap" -D SDKCONFIG="$BUILD/bootstrap/sdkconfig" -D IDF_TARGET=esp32s31 -D HG_USE_BMGR=1 -D HG_BMGR_BOOTSTRAP=1 reconfigure
+IDF_EXTRA_ACTIONS_PATH="$PWD/managed_components/espressif__esp_board_manager" idf.py -B "$BUILD/bootstrap" bmgr -b esp_mosaico
+idf.py -B "$BUILD" -D SDKCONFIG="$BUILD/sdkconfig" -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp-mosaico/bmgr.defaults" -D HG_USE_BMGR=1 build
+python tools/check_size.py --app "$BUILD/hermes_gadget.bin" --partitions "$BUILD/partition_table/partition-table.bin"
+```
+
+Inspect `components/gen_bmgr_codes/` for the generated pin tables and the V1.2 revision changes. The firmware reads the hardware revision before starting the board devices. The Function key is TALK and the swipe-down gesture cancels. The USB-C port provides a TinyUSB CDC application console.
+
+The two profiles use separate build directories and share ESP-IDF's `managed_components/` directory. If a legacy build pruned the BMGR dependencies, rerun the bootstrap before building or flashing with BMGR. On installations with the optional BMGR Assist extension, use `ESP_BMGR_ASSIST_PREFLIGHT=0` for the bootstrap and legacy commands if the extension expects a generated board.
+
 ### Releases
 
 `tools/package_release.py` turns PlatformIO builds into release files. For each board:

@@ -311,11 +311,32 @@ jobs:
           path: firmware/esp32/dist/
           if-no-files-found: error
 
+  esp32_bmgr:
+    name: ESP-Mosaico (experimental BMGR)
+    needs: boards
+    if: contains(fromJSON(needs.boards.outputs.idf || '[]'), 'esp-mosaico')
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v6.1.1@sha256:e5b767c64fdfdf427aa14cc7aaa15d24caf2f22c78241c5a3ed18150cfa7f05c
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - name: Generate and build
+        shell: bash
+        working-directory: firmware/esp32
+        run: |
+          source /opt/esp/idf/export.sh
+          BUILD=build/esp-mosaico-bmgr
+          idf.py -B "$BUILD/bootstrap" -D SDKCONFIG="$BUILD/bootstrap/sdkconfig" -D IDF_TARGET=esp32s31 -D HG_USE_BMGR=1 -D HG_BMGR_BOOTSTRAP=1 reconfigure
+          # Load the registry extension from its explicit path. The dependency lock lives in the build directory.
+          IDF_EXTRA_ACTIONS_PATH="$PWD/managed_components/espressif__esp_board_manager" idf.py -B "$BUILD/bootstrap" bmgr -b esp_mosaico
+          idf.py -B "$BUILD" -D SDKCONFIG="$BUILD/sdkconfig" -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp-mosaico/bmgr.defaults" -D HG_USE_BMGR=1 build
+          python tools/check_size.py --app "$BUILD/hermes_gadget.bin" --partitions "$BUILD/partition_table/partition-table.bin"
+
   result:
     name: CI passed
     # The one required check: it passes when every job above passed or was skipped as unaffected.
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
-    needs: [changes, boards, core, python, site, esp32, esp32p4]
+    needs: [changes, boards, core, python, site, esp32, esp32p4, esp32_bmgr]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

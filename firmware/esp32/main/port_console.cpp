@@ -2,14 +2,19 @@
 // same commands work here, in the simulator and from `hermes-gadget provision`.
 #include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 #include "esp_console.h"
 #include "esp_log.h"
 #include "hg/console_args.hpp"
 #include "sdkconfig.h"
+#if CONFIG_HG_USE_BMGR && CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_INIT
+#include "freertos/task.h"
+#endif
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 #include "driver/usb_serial_jtag.h"
 #include "freertos/task.h"
@@ -21,13 +26,30 @@ namespace {
 
 const char* TAG = "hg.console";
 
+void write_console(std::string_view text) {
+#if CONFIG_HG_USE_BMGR && CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_INIT
+  // TinyUSB CDC VFS writes to a small non-blocking TX FIFO; pace long replies
+  // such as `diag` and `diag log` so JSON output is not truncated.
+  constexpr size_t kChunk = 256;
+  for (size_t offset = 0; offset < text.size(); offset += kChunk) {
+    const size_t n = std::min(kChunk, text.size() - offset);
+    std::fwrite(text.data() + offset, 1, n, stdout);
+    std::fflush(stdout);
+    if (offset + n < text.size()) vTaskDelay(pdMS_TO_TICKS(5));
+  }
+#else
+  std::fwrite(text.data(), 1, text.size(), stdout);
+#endif
+}
+
 int run(int argc, char** argv) {
   const bool is_diag = argc && std::strcmp(argv[0], "diag") == 0;
   // The log copy needs no app task: it answers even while that task is stuck.
   if (is_diag && argc == 2 && std::strcmp(argv[1], "log") == 0) {
     std::string out = diag::recent_log();
     if (!out.empty() && out.back() != '\n') out += '\n';
-    std::printf("%s@log end\n", out.c_str());
+    out += "@log end\n";
+    write_console(out);
     return 0;
   }
   // ESP-IDF has already split the line and removed its quotes. `wifi` takes several
@@ -44,17 +66,65 @@ int run(int argc, char** argv) {
   const bool posted = events::post(EventType::Console, line.data(), line.size(), 0, req);
   if (!posted) req->release();  // nobody will answer: drop the app task's share too
   if (posted && req->wait(3000)) {
-    std::printf("%s\n", req->reply().c_str());
+    std::string reply = req->reply();
+    reply.push_back('\n');
+    write_console(reply);
   } else if (is_diag && argc == 1) {
     // A stuck app task or a full event queue is what a hang report most needs to
     // show: the port answers for itself.
-    std::printf("%s\n", diag::report_without_app().c_str());
+    std::string reply = diag::report_without_app();
+    reply.push_back('\n');
+    write_console(reply);
   } else {
-    std::printf("@error device busy\n");
+    write_console("@error device busy\n");
   }
   req->release();
   return 0;
 }
+
+#if CONFIG_HG_USE_BMGR && CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_INIT
+void usb_hs_console_task(void*) {
+  // The board package has already redirected stdio to TinyUSB before app_main.
+  char line[256];
+  size_t length = 0;
+  bool skip_lf = false;
+  std::setvbuf(stdin, nullptr, _IONBF, 0);
+  std::fputs("gadget> ", stdout);
+  std::fflush(stdout);
+  for (;;) {
+    unsigned char ch;
+    if (std::fread(&ch, 1, 1, stdin) == 0) {
+      std::clearerr(stdin);
+      vTaskDelay(1);
+      continue;
+    }
+    if (ch == '\n' && skip_lf) {
+      skip_lf = false;
+      continue;
+    }
+    skip_lf = ch == '\r';
+    if (ch == '\r' || ch == '\n') {
+      std::putchar('\n');
+      if (length) {
+        line[length] = '\0';
+        int result = 0;
+        const auto err = esp_console_run(line, &result);
+        if (err == ESP_ERR_NOT_FOUND) std::puts("Unrecognized command");
+        else if (err != ESP_OK && err != ESP_ERR_INVALID_ARG) std::printf("Internal error: %s\n", esp_err_to_name(err));
+        length = 0;
+      }
+      std::fputs("gadget> ", stdout);
+    } else if ((ch == '\b' || ch == 0x7f) && length) {
+      --length;
+      std::fputs("\b \b", stdout);
+    } else if (ch >= 0x20 && ch < 0x7f && length < sizeof(line) - 1) {
+      line[length++] = static_cast<char>(ch);
+      std::putchar(ch);
+    }
+    std::fflush(stdout);
+  }
+}
+#endif
 
 }  // namespace
 
@@ -62,6 +132,11 @@ void begin() {
   static const char* const kCommands[] = {"help",      "status", "diag",   "get",         "set",       "say",       "camera",
                                           "talk",      "release", "cancel", "new-session", "reconnect", "forget-key",
                                           "factory-reset", "settings", "wifi-setup", "wifi", "phone", "perf", "log", "face", "choose"};
+#if CONFIG_HG_USE_BMGR && CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_INIT
+  esp_console_config_t config = ESP_CONSOLE_CONFIG_DEFAULT();
+  config.max_cmdline_length = 256;
+  ESP_ERROR_CHECK(esp_console_init(&config));
+#endif
   for (const char* name : kCommands) {
     esp_console_cmd_t cmd = {};
     cmd.command = name;
@@ -69,6 +144,11 @@ void begin() {
     cmd.func = &run;
     esp_console_cmd_register(&cmd);
   }
+#if CONFIG_HG_USE_BMGR && CONFIG_USB_HS_CONSOLE_USB_CDC_AUTO_INIT
+  ESP_ERROR_CHECK(xTaskCreate(usb_hs_console_task, "hg-console", 4096, nullptr, 1, nullptr) == pdPASS
+                      ? ESP_OK : ESP_ERR_NO_MEM);
+  ESP_LOGI(TAG, "USB HS console ready (type: help)");
+#else
   esp_console_repl_t* repl = nullptr;
   esp_console_repl_config_t repl_cfg = ESP_CONSOLE_REPL_CONFIG_DEFAULT();
   repl_cfg.prompt = "gadget>";
@@ -124,6 +204,7 @@ void begin() {
 #else
   ESP_ERROR_CHECK(esp_console_start_repl(repl));
   ESP_LOGI(TAG, "console ready (type: help)");
+#endif
 #endif
 }
 

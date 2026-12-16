@@ -488,6 +488,7 @@ i2c_master_bus_handle_t bus(const I2cBusConfig& cfg);
 i2c_master_bus_handle_t touch_bus(const I2cBusConfig& cfg);
 }
 
+#if !CONFIG_HG_USE_BMGR
 // ES8311 + ES7210 on one duplex I2S bus through esp_codec_dev. Both directions
 // run at one fixed rate (they share the bit clock).
 class CodecAudio {
@@ -583,6 +584,7 @@ class CodecSpeaker final : public hg::AudioOut {
   std::atomic<bool> flush_{false};
   std::atomic<uint32_t> drop_bytes_{0};  // bytes dropped on overflow, reported at stream end
 };
+#endif
 
 // Polls a touchscreen, a key mirrored on an I/O expander and a rotary encoder
 // from its own task (some controllers need a pause between write and read) and
@@ -1035,8 +1037,13 @@ class PhoneLink {
 // the app.
 class TailnetLink {
  public:
+#if CONFIG_HG_USE_BMGR
+  // ESP-Mosaico's Wi-Fi setup reports only the capabilities of this profile.
+  static constexpr bool supported() { return false; }
+#else
   // The build has CONFIG_HG_TAILNET and the board BoardConfig::tailnet.
   static bool supported();
+#endif
   // `name` becomes the device's tailnet hostname (lowercased, other characters as '-').
   // Runs before Wi-Fi, so before TailTiny starts: it carries out a pending forget().
   void begin(hg::App& app, const std::string& name);
@@ -1065,6 +1072,10 @@ class TailnetLink {
   uint32_t next_check_ = 0, restart_at_ = 0;
 };
 
+#if CONFIG_HG_USE_BMGR
+class BmgrTouch;
+#endif
+
 namespace diag {
 // What came up at boot, for the boot summary and the `diag` report.
 struct Parts {
@@ -1075,10 +1086,15 @@ struct Parts {
   bool key = false;
   const char* imu = "none";
   const char* rtc = "none";
+#if CONFIG_HG_USE_BMGR
+  TimePort* time = nullptr;
+  const BmgrTouch* touch_input = nullptr;
+#else
   i2c_master_bus_handle_t i2c = nullptr;  // scanned by `diag`
   MotionInput* motion = nullptr;          // latest sample for the report
   TimePort* time = nullptr;       // time state for the report
   const TouchInput* touch_input = nullptr;  // its counters for the report
+#endif
 };
 
 // Starts keeping a RAM copy of recent log lines. Call first in app_main.

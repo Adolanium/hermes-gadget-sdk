@@ -162,6 +162,7 @@ def test_a_change_to_the_build_itself_selects_every_board(repo):
     assert repo({"firmware/esp32/sdkconfig.defaults": "CONFIG_A=n\n"}) == everything
     assert repo({"firmware/esp32/platformio.ini": INI.replace("espressif32", "espressif32@8")}) == everything
     assert repo({".github/workflows/ci.yml": "name: CI\n"}) == everything
+    assert repo({"firmware/esp32/bmgr/legacy_codec/idf_component.yml": "dependencies: {}\n"}) == everything
 
 
 def test_host_only_and_other_files_select_no_board(repo):

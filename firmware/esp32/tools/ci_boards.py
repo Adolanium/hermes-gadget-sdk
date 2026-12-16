@@ -36,7 +36,7 @@ FIRMWARE = "firmware/esp32/"
 SHARED = ("esp32s3-breadboard", "esp32s3-touch-amoled-175", "esp32s3-lcd-154", "esp32-2432s028-cyd",
           "ai-passport", "crowpanel-p4-101", "esp-mosaico")
 # A change here can break any board in a way no subset shows.
-ALL_PATHS = re.compile(r"^(\.github/workflows/ci\.yml|firmware/esp32/(tools/|components/|sdkconfig\.defaults$|"
+ALL_PATHS = re.compile(r"^(\.github/workflows/ci\.yml|firmware/esp32/(tools/|components/|bmgr/|sdkconfig\.defaults$|"
                        r"partitions[^/]*\.csv$|CMakeLists\.txt$|main/idf_component\.yml$|dependencies\.lock$))")
 # Sources compiled into a board's image. firmware/tests and firmware/sim are host-only.
 SOURCE_PATHS = re.compile(r"^firmware/(core/|drivers/|esp32/main/|esp32/platformio\.ini$)")
