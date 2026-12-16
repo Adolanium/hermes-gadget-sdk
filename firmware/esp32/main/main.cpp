@@ -488,7 +488,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       if (ev.generation && !hgp::PhoneLink::allows_command(ev.generation))
         ev.console->answer("@error phone disconnected");
       else
-        ev.console->answer(app.console(std::string_view(text ? text : "", ev.len), ev.generation == 0));
+        ev.console->answer(app.console(std::string_view(text ? text : "", ev.len), ev.generation == 0, ev.generation));
       break;
     case EventType::Touch:
       if (g_gestures && ev.len == sizeof(hgp::TouchSample)) {
@@ -893,6 +893,7 @@ extern "C" void app_main(void) {
   };
 #if !CONFIG_HG_BOARD_ESP32_CYD
   g_app = &app;
+  if (board.bluetooth) app.phone_authorized = hgp::PhoneLink::allows_command;
   // Even if Bluetooth startup failed, reset must verify that bonds were erased.
   if (board.bluetooth) app.on_phone_forget = [] {
     const bool erased = g_phone.forget();

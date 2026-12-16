@@ -5496,6 +5496,75 @@ TEST("phone: queued commands expire at forget and never survive connection reuse
   CHECK(!access.allows(next));
 }
 
+TEST("phone: losing the TALK grant cancels capture even when the disconnect event is missing") {
+  for (bool buffered : {true, false}) {
+    auto p = Rig::profile("ws://hermes.local:8765/gadget");
+    if (buffered) p.recording_alloc = std::malloc;
+    Rig r(p);
+    hg::PhoneAccess access;
+    r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+    r.bring_online(true);
+    const auto first = access.generation();
+    CHECK_EQ(r.app.console("talk", false, first), std::string("@ok talk"));
+    CHECK(r.fake.mic_on);
+    r.advance(500);
+    access.connection_changed();
+    if (buffered) r.app.tick();
+    else {
+      int16_t samples[640]{};
+      r.app.on_mic_samples(samples, 640);
+    }
+    CHECK(!r.fake.mic_on);
+    CHECK(r.fake.sent_binary.empty());
+    CHECK(r.fake.last("audio.cancel") != nullptr);
+    CHECK(!r.fake.last("audio.end"));
+    r.app.on_button(hg::Button::Talk, true);
+    r.advance(500);
+    CHECK(r.app.console("release", false, first).find("@error") == 0);
+    r.app.on_phone_status(1, false);
+    CHECK(r.fake.mic_on);
+    r.app.on_button(hg::Button::Talk, false);
+    CHECK(r.fake.last("audio.end") != nullptr);
+  }
+}
+
+TEST("phone: revocation cancels its own recording but cannot claim a local hold") {
+  for (bool local : {false, true}) {
+    Rig r;
+    FakePhone phone;
+    phone.attach(r.app);
+    hg::PhoneAccess access;
+    r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+    r.app.on_phone_forget = [&] { access.revoke(); return false; };
+    r.bring_online(true);
+    if (local) r.app.on_button(hg::Button::Talk, true);
+    const auto reply = r.app.console("talk", false, access.generation());
+    CHECK_EQ(reply, std::string(local ? "@error recording started locally" : "@ok talk"));
+    r.advance(500);
+    if (local) CHECK(r.app.console("release", false, access.generation()).find("@error") == 0);
+    CHECK(r.fake.mic_on);
+    r.app.console("phone forget", true);
+    CHECK_EQ(r.fake.mic_on, local);
+    CHECK(!r.fake.last("audio.end"));
+  }
+}
+
+TEST("phone: a failed recovery erase reports the completed unpair and retains local credentials") {
+  Rig r;
+  FakePhone phone;
+  phone.attach(r.app);
+  r.app.begin();
+  r.fake.kv["wifi_undo"] = "pending";
+  r.fake.kv["device_key"] = "saved";
+  r.fake.fail_key = "wifi_undo";
+  CHECK(r.app.console("factory-reset", true).find("phones unpaired") != std::string::npos);
+  CHECK_EQ(phone.forget_calls, 1);
+  CHECK_EQ(r.fake.kv["device_key"], std::string("saved"));
+  r.fake.fail_key.clear();
+  CHECK(r.app.console("factory-reset", true).find("@ok") == 0);
+  CHECK(!r.fake.kv.count("device_key"));
+}
+
 TEST("phone: an unconfirmed bond erase fails both console commands and leaves reset settings intact") {
   Rig r;
   FakePhone phone;

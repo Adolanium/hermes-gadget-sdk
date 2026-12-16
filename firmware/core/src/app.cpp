@@ -2100,6 +2100,7 @@ void App::on_button(Button button, bool pressed, bool touch) {
 }
 
 void App::start_listening(bool hands_free) {
+  phone_recording_ = 0;
   stop_playback();
   dismiss_overlay();
   if (alarm_) dismiss_alarm();
@@ -2155,6 +2156,8 @@ void App::send_mic_frame() {
 }
 
 void App::finish_listening() {
+  if (cancel_revoked_recording()) return;
+  phone_recording_ = 0;
   talk_key_armed_ = false;  // a recording on its way to Hermes is not one a second press can take back
   if (hal_.mic) hal_.mic->stop();
   if (rec_on_) {
@@ -2211,7 +2214,20 @@ void App::end_held_recording() {
   finish_listening();
 }
 
+// Check the live grant even if the disconnect event was dropped or the
+// phone has already reconnected. Never replay a release on a later turn.
+bool App::cancel_revoked_recording() {
+  if (!phone_recording_ || mode_ != Mode::Listening ||
+      (phone_authorized && phone_authorized(phone_recording_))) return false;
+  talk_held_ = talk_key_armed_ = false;
+  mic_pending_.clear();
+  cancel_listening("phone disconnected");
+  update_model();
+  return true;
+}
+
 void App::cancel_listening(std::string_view why) {
+  phone_recording_ = 0;
   if (hal_.mic) hal_.mic->stop();
   discard_recording();
   json::Value c = proto::message("audio.cancel");
@@ -2374,7 +2390,7 @@ void App::on_mic_samples(const int16_t* samples, size_t count) {
     update_model();
     return;
   }
-  if (mode_ != Mode::Listening || count == 0) return;
+  if (mode_ != Mode::Listening || count == 0 || cancel_revoked_recording()) return;
   level_ = level_percent(rms(samples, count));
   if (rec_on_) {
     const size_t dropped = count - rec_.append(samples, count);
@@ -2751,6 +2767,7 @@ void App::h_ota_abort(const json::Value&) {
 // Main loop
 
 void App::tick() {
+  cancel_revoked_recording();
   const uint32_t t = now();
   power_tick();
   motion_tick();
@@ -3487,7 +3504,10 @@ bool App::known_setting(std::string_view key) const {
   return false;
 }
 
-std::string App::console(std::string_view raw, bool usb) {
+std::string App::console(std::string_view raw, bool usb, uint32_t phone_generation) {
+  cancel_revoked_recording();
+  if (phone_generation && (!phone_authorized || !phone_authorized(phone_generation)))
+    return "@error phone disconnected";
   std::string line = trim(raw);
   if (line.empty()) return {};
   size_t sp = line.find(' ');
@@ -3512,7 +3532,9 @@ std::string App::console(std::string_view raw, bool usb) {
     if (rest == "pair close") { close_phone_pairing(); return "@ok phone pairing closed"; }
     if (rest == "forget") {
       close_phone_pairing();
-      if (!on_phone_forget || !on_phone_forget())
+      const bool forgotten = on_phone_forget && on_phone_forget();
+      cancel_revoked_recording();
+      if (!forgotten)
         return "@error phone forget: bond removal unconfirmed; restart and retry over USB";
       usb_bond_erase_failed_ = false;
       on_phone_status(0, false);
@@ -3653,8 +3675,15 @@ std::string App::console(std::string_view raw, bool usb) {
     submit_text(rest);
     return "@ok say";
   }
+  // A remote press must not count as the second click of a local TALK
+  // gesture, and its release must never submit a recording it did not start.
+  if (phone_generation && (cmd == "talk" || cmd == "release") &&
+      mode_ == Mode::Listening && phone_recording_ != phone_generation)
+    return "@error recording started locally";
   if (cmd == "talk") {
+    const bool listening = mode_ == Mode::Listening;
     on_button(Button::Talk, true);
+    if (!listening && mode_ == Mode::Listening) phone_recording_ = phone_generation;
     return "@ok talk";
   }
   if (cmd == "release") {
@@ -3706,7 +3735,9 @@ std::string App::console(std::string_view raw, bool usb) {
     if (!hal_.storage) return "@error no storage";
     if (cmd == "factory-reset" && on_phone_forget && !local) {
       close_phone_pairing();
-      if (!on_phone_forget()) {
+      const bool forgotten = on_phone_forget();
+      cancel_revoked_recording();
+      if (!forgotten) {
         if (usb) {
           usb_bond_erase_failed_ = true;
           return "@error factory-reset: bonds unconfirmed; use factory-reset local to erase only local settings";
@@ -3716,8 +3747,11 @@ std::string App::console(std::string_view raw, bool usb) {
       usb_bond_erase_failed_ = false;
       on_phone_status(0, false);
     }
-    if (cmd == "factory-reset" && !hal_.storage->erase_checked("wifi_undo"))
+    if (cmd == "factory-reset" && !hal_.storage->erase_checked("wifi_undo")) {
+      if (on_phone_forget && !local)
+        return "@error factory-reset: phones unpaired but Wi-Fi recovery settings and local credentials remain; retry reset";
       return "@error could not clear Wi-Fi recovery settings";
+    }
     bool erased = true;
     auto erase = [&](std::string_view key) {
       if (!local) hal_.storage->erase(key);
