@@ -285,7 +285,11 @@ Hermes asks before destructive commands (`/new`, `/undo`), costly model switches
 
 Hermes keeps the core tool schema narrow. Plugin tools are therefore deferred behind its tool-search bridge (`tool_search` / `tool_describe` / `tool_call`), and their names and descriptions appear in the bridge's manifest. A model invokes `gadget_action` through `tool_call`, and the end-to-end test exercises exactly that. The per-device context names the available actions so the model knows they exist.
 
-To target a specific gadget, pass its name or id as `gadget`, for example `gadget_speak` with `{"gadget": "Kitchen", "text": "Dinner is ready."}`. Earlier Hermes builds reserve the input `device` for choosing where a tool runs. Update saved calls to use `gadget`. Tool results still identify the target as `device`.
+To target a specific gadget, pass its name or id as `gadget`, for example `gadget_speak` with `{"gadget": "Kitchen", "text": "Dinner is ready."}`. Some Hermes builds reserve the input `device` for choosing where a tool runs. Update saved calls to use `gadget`. Tool results still identify the target as `device`.
+
+**Before rolling back to a plugin that only accepts `device`**, pause scheduled jobs and other callers of the seven targeted tools below. Stop the gateway and cancel pending retries before installing the older plugin. An old handler can ignore `gadget` and use the current chat or the only connected gadget. For `gadget_widget`, a private write or clear can affect shared rows instead. Upgrading again cannot undo those changes.
+
+Keep callers paused until every gateway supports the same selector. Discard queued calls with the wrong selector and refresh tool descriptions in active sessions. Restore saved calls for the installed version only after checking its schema with `tool_describe`. If Hermes consumes `device`, keep named calls disabled until you restore a plugin that accepts `gadget`. Never remove the selector to make a call succeed. Before resuming, verify the intended device with a harmless test card on an isolated setup and use `gadget_widget` with `action: list` to check the returned scope.
 
 The eight tools:
 

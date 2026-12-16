@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Experimental PlatformIO tailnet builds (`CONFIG_HG_TAILNET=y` in `sdkconfig`) pass `--min-free 5` to `tools/check_size.py`, unblocking `pio run` and `-t upload` on boards like the AMOLED-1.75C (~7% slot free) while shipped non-tailnet builds keep the 10% floor. (#329) [Tailnet](docs/hardware-validation.md#tailnet)
-- Use `gadget` to name a target in agent tool calls. This fixes selection with multiple gadgets on Hermes versions that consume `device` before dispatching the tool. Thanks to @craftyshaun for the report and the patch shared in #367. [Agent tools](docs/hermes-integration.md#agent-tools-and-hermes-tool-search)
+- Use `gadget` to name a target in agent tool calls. This fixes selection with multiple gadgets on Hermes versions that consume `device` before dispatching the tool. Pause saved calls before downgrading. Older plugins can ignore the new selector and write to shared widgets or another gadget. Thanks to @craftyshaun for the report and @craftyshaun-ai for the patch in #367. [Agent tools and rollback steps](docs/hermes-integration.md#agent-tools-and-hermes-tool-search)
 - A `/new` typed within 15 s of holding CANCEL is no longer answered by the hold's automatic yes. The hold arms that yes for Hermes's "Confirm /new", but on a busy session Hermes runs the hold's `/new` without asking, so the yes stayed armed and answered a typed `/new` instead: the conversation was reset with no question on the screen. A message typed after the hold now ends that window.
 
 ## 0.7.0

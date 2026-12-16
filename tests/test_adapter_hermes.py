@@ -447,6 +447,12 @@ def test_agent_tools_drive_the_device(gadget, make_sim, monkeypatch):
     assert listed["connected"][0]["name"] == "Desk"
     assert "led.set" in [a["name"] for a in listed["connected"][0]["actions"]]
 
+    # An explicit target must win over both the chat and the sole connected gadget.
+    missing = call(tools.gadget_display, {"gadget": "Kitchen", "text": "Private"})
+    assert missing["success"] is False, missing
+    assert "no connected gadget matches" in missing["error"]
+    assert sim.last_received("display") is None
+
     shown = call(tools.gadget_display, {"title": "**Timer**", "text": "Tea — 3 min", "seconds": 0})
     assert shown["success"]
     assert sim.wait_screen("card", timeout=5)

@@ -665,6 +665,18 @@ def test_the_widget_tool_sets_and_clears_widgets_and_wakes_the_dashboard(widget_
     assert adapter._tiles.widgets(KITCHEN) == [] and [w["id"] for w in adapter._tiles.widgets(DESK)] == ["cal"]
 
 
+@pytest.mark.parametrize("selector", ["device", "gadget"])
+def test_named_widget_set_and_clear_leave_shared_rows_alone(widget_tool, selector):
+    call, adapter = widget_tool
+    call({"name": "weather", "kind": "headline", "title": "Rain"})
+    call({"name": "oven", "kind": "headline", "title": "Dinner", selector: "Kitchen"})
+    assert [w["id"] for w in adapter._tiles.widgets(DESK)] == ["weather"]
+    assert [w["id"] for w in adapter._tiles.widgets(KITCHEN)] == ["weather", "oven"]
+    assert call({"action": "clear", "gadget": "Kitchen"})["cleared"] is True
+    for device in (KITCHEN, DESK):
+        assert [w["id"] for w in adapter._tiles.widgets(device)] == ["weather"]
+
+
 def test_a_legacy_target_never_broadcasts_a_private_widget(widget_tool):
     call, adapter = widget_tool
     call({"name": "oven", "kind": "headline", "title": "Dinner", "device": "Kitchen"})
