@@ -30,7 +30,7 @@ class WifiNetworks {
   static constexpr size_t kMax = 5;
 
   static WifiNetworks load(Storage& storage);
-  // Writes the list, then the mirror keys. False when the list could not be saved.
+  // Writes the list, then the mirror keys. False on any failed write or erase.
   bool save(Storage& storage);
   // True when load() changed what was stored (a first load, a mirror edit).
   bool dirty() const { return dirty_; }
