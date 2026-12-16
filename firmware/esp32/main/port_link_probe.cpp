@@ -80,11 +80,11 @@ void WifiProbe::tick(bool armed, uint32_t now_ms, const std::function<std::strin
       lookup_failed_ = false;
     }
     sock_ = socket(AF_INET, SOCK_STREAM, 0);
-    if (sock_ < 0) {
-      next_at_ = now_ms + kEveryMs;
-      return;
-    }
-    fcntl(sock_, F_SETFL, fcntl(sock_, F_GETFL, 0) | O_NONBLOCK);
+    // Resource pressure is not evidence of recovery. Never let a failed
+    // nonblocking setup turn the probe into a blocking connect on the UI task.
+    if (sock_ < 0) return finish(false, now_ms, policy);
+    const int flags = fcntl(sock_, F_GETFL, 0);
+    if (flags < 0 || fcntl(sock_, F_SETFL, flags | O_NONBLOCK) < 0) return finish(false, now_ms, policy);
     const int rc = ::connect(sock_, reinterpret_cast<sockaddr*>(addr), sizeof(sockaddr_in));
     if (rc == 0) return finish(true, now_ms, policy);
     if (errno != EINPROGRESS) return finish(false, now_ms, policy);
