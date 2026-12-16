@@ -1493,7 +1493,7 @@ Experimental. On one unit the display, touch, the microphones, the speaker, Wi-F
 
 ### First flash: what to check
 
-1. **Boot log:** `I/O expanders ready (C6 powered, LCD reset released)`, `st7121-dsi 720x1280 DSI ready`, `ST7123 touch ready at 0x55` and `codecs: speaker ready, microphones ready (es7210)`. A line `Tab5 I/O expanders did not start` means the C6, the display and the speaker have no power; Wi-Fi then stays off (`Wi-Fi off: the radio has no power`) and the console still starts.
+1. **Boot log:** `I/O expanders ready (C6 powered, LCD reset released)`, `st7121-dsi 720x1280 DSI ready`, `ST7123 touch ready at 0x55` and `codecs: speaker ready, microphones ready (es7210)`. A line `Tab5 I/O expanders did not start` means the C6, the display and the speaker have no power; Wi-Fi then stays off (`Wi-Fi off: the radio has no power`) and the console still starts. Both Tab5 revisions keep a valid device key during recovery. If the key is missing or invalid, generation waits until a reboot with Wi-Fi running.
 2. **Wi-Fi:** the C6 answers over SDIO and the device joins a network (`wifi add` and `wifi join` on the console, or the setup network). If esp_hosted reports an incompatible C6 firmware, the C6 needs updating first.
 3. **Display:** upright, readable, colours right; **Brightness** above zero turns the backlight on.
 4. **Touch:** holding the screen records and releasing sends; a swipe down cancels.

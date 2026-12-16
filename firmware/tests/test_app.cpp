@@ -42,7 +42,9 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
     dozing = d;
     ++doze_changes;
   }
+  int random_calls = 0;
   void random_bytes(uint8_t* out, size_t len) override {
+    ++random_calls;
     for (size_t i = 0; i < len; ++i) out[i] = static_cast<uint8_t>(i);
   }
   std::vector<std::string> logs;
@@ -73,6 +75,7 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
 
   // Storage
   std::map<std::string, std::string> kv;
+  std::string fail_key;
   bool storage_full = false;  // every set() fails, as a worn or misconfigured flash would
   std::optional<std::string> get(std::string_view key) override {
     auto it = kv.find(std::string(key));
@@ -80,12 +83,12 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
     return it->second;
   }
   bool set(std::string_view key, std::string_view value) override {
-    if (storage_full) return false;
+    if (storage_full || key == fail_key) return false;
     if (key.empty() || key.size() > 15) return false;  // NVS refuses longer keys, as the ESP32 port does
     kv[std::string(key)] = std::string(value);
     return true;
   }
-  void erase(std::string_view key) override { kv.erase(std::string(key)); }
+  void erase(std::string_view key) override { if (key != fail_key) kv.erase(std::string(key)); }
 
   // Display
   int width = 320, height = 240;
@@ -392,6 +395,32 @@ TEST("app: first contact enrolls the key, later contact proves it with an HMAC")
   auth = r.fake.last("auth");
   CHECK(auth && !(*auth)["key"].is_string());
   CHECK_EQ((*auth)["mac"].as_string(), hg::proto::auth_mac(key.data(), key.size(), r.app.device_id(), "n2"));
+}
+
+TEST("app: console recovery defers a missing or invalid key until a healthy boot") {
+  for (const std::string stored : {"", "invalid!", "YQ=="}) {
+    Rig r;
+    if (!stored.empty()) r.fake.kv["device_key"] = stored;
+    const auto before = r.fake.get("device_key");
+    r.app.begin(false);
+    CHECK_EQ(r.fake.random_calls, 0);
+    CHECK(r.fake.get("device_key") == before);
+    CHECK(r.app.device_id().empty());
+    CHECK(r.app.console("set server ws://new:8765/gadget") == "@ok server");
+    r.app.on_network(true, "unexpected");
+    r.advance(1500);
+    CHECK_EQ(r.fake.connects, 0);
+
+    hg::App healthy(r.hal, Rig::touch_profile());
+    healthy.begin(true);
+    CHECK_EQ(r.fake.random_calls, 1);
+    CHECK(!healthy.device_id().empty());
+    CHECK(r.fake.get("device_key") != before);
+    hg::App recovery(r.hal, Rig::touch_profile());
+    recovery.begin(false);
+    CHECK_EQ(r.fake.random_calls, 1);
+    CHECK_EQ(recovery.device_id(), healthy.device_id());
+  }
 }
 
 TEST("app: the device key persists across restarts") {
@@ -4772,6 +4801,61 @@ TEST("Wi-Fi setup: the tailnet fields are optional and the auth key is checked")
   form.set("ts_key", "").set("tailnet", "yes");
   CHECK(!hg::parse_wifi_setup(form.dump(), "n", kept, error));
   CHECK_EQ(std::string(kept.server), std::string("ws://100.71.189.23:8765/gadget"));  // untouched on failure
+}
+
+TEST("Wi-Fi setup: each failed write blocks success and resubmitting completes a partial save") {
+  hg::DeviceProfile profile = Rig::touch_profile();
+  profile.tailnet = true;
+  hg::WifiCredentials c{"New", "example pass", "ws://new:8765/gadget", true, true,
+                        "tskey-auth-kTEST123-abcdefghijklmnop"};
+  for (const std::string key : {"wifi_nets", "wifi_ssid", "wifi_pass", "server", "ts_key", "tailnet"}) {
+    Rig r(profile);
+    r.fake.kv = {{"wifi_ssid", "Old"}, {"wifi_pass", "previous"}, {"server", "ws://old:8765/gadget"}};
+    r.app.begin();
+    r.fake.fail_key = key;
+    CHECK(!r.app.save_wifi_setup(c));
+    CHECK(!r.fake.kv.count("tailnet"));
+    if (key == "server") {
+      CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("New"));
+      CHECK_EQ(r.fake.kv["server"], std::string("ws://old:8765/gadget"));
+    }
+    CHECK(r.app.console("diag").find(c.password) == std::string::npos);
+    CHECK(r.app.status_json().find(c.ts_key) == std::string::npos);
+    r.fake.fail_key.clear();
+    CHECK(r.app.save_wifi_setup(c));
+    CHECK_EQ(r.fake.kv["wifi_ssid"], std::string(c.ssid));
+    CHECK_EQ(r.fake.kv["wifi_pass"], std::string(c.password));
+    CHECK_EQ(r.fake.kv["server"], std::string(c.server));
+    CHECK_EQ(r.fake.kv["ts_key"], std::string(c.ts_key));
+    CHECK_EQ(r.fake.kv["tailnet"], std::string("on"));
+  }
+}
+
+TEST("Wi-Fi setup: an open network must clear the old password") {
+  Rig r;
+  r.fake.kv = {{"wifi_ssid", "Old"}, {"wifi_pass", "previous"}};
+  r.app.begin();
+  hg::WifiCredentials c{"Open", "", "ws://new:8765/gadget"};
+  r.fake.fail_key = "wifi_pass";
+  CHECK(!r.app.save_wifi_setup(c));
+  r.fake.fail_key.clear();
+  CHECK(r.app.save_wifi_setup(c));
+  CHECK(!r.fake.kv.count("wifi_pass"));
+}
+
+TEST("Wi-Fi setup: closing the screen does not confirm a pending radio shutdown") {
+  Rig r;
+  r.app.begin();
+  bool pending = false;
+  r.app.on_wifi_setup = [] { return "Temporary setup network"; };
+  r.app.on_wifi_setup_close = [&] { pending = true; };
+  r.app.wifi_setup_closing = [&] { return pending; };
+  CHECK(r.app.start_wifi_setup());
+  CHECK(r.app.console("wifi-setup close").find("@error") == 0);
+  CHECK(!r.app.wifi_setup_open());
+  CHECK(r.app.console("wifi-setup close").find("@error") == 0);
+  pending = false;
+  CHECK(r.app.console("wifi-setup close").find("@ok") == 0);
 }
 
 TEST("Wi-Fi setup: private instructions stay out of diagnostics and prompts close the temporary network") {

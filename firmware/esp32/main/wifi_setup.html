@@ -62,6 +62,9 @@ async function readState(initial = false) {
     if (data.state === 'connected') {
       waiting = false; button.disabled = true;
       status.textContent = 'Wi-Fi connected and settings saved. Reconnect your phone to your usual network. The gadget will now contact Hermes.';
+    } else if (data.state === 'save_failed') {
+      waiting = false; button.disabled = false;
+      status.textContent = 'Wi-Fi worked, but some settings could not be saved. Check all fields, re-enter any password and new tailnet key, and try again. If this continues, use USB setup.';
     } else if (data.state === 'failed') {
       waiting = false; button.disabled = false;
       status.textContent = 'Could not connect. Previous settings were kept. Check the network name and password, then try again.';

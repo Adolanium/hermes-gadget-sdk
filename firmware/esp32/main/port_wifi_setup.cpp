@@ -88,6 +88,7 @@ void Wifi::setup_status(std::string status) {
 
 std::string Wifi::start_setup() {
   if (!radio_) return {};
+  if (closing_ap_) return {};
   if (!http_) {
     esp_netif_ip_info_t station{};
     auto* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
@@ -164,14 +165,15 @@ void Wifi::stop_setup() {
     accepting_setup_ = false;
   }
   if (http_) { httpd_stop(http_); http_ = nullptr; }
-  // Leave APSTA so the setup network stops broadcasting. Nothing calls this again once
-  // http_ is cleared, so retry a failed mode change here and say if it stays up.
+  // The HTTP server is gone. Keep retrying in tick() if the radio is slow to switch.
   esp_err_t mode_err = ESP_FAIL;
   for (int attempt = 0; attempt < 3 && mode_err != ESP_OK; ++attempt) {
     if (attempt) vTaskDelay(pdMS_TO_TICKS(100));
     mode_err = esp_wifi_set_mode(WIFI_MODE_STA);
   }
-  if (mode_err != ESP_OK) {
+  closing_ap_ = mode_err != ESP_OK;
+  if (closing_ap_) {
+    retry_close_at_ = static_cast<uint32_t>(esp_timer_get_time() / 1000) + 2000;
     ESP_LOGE("hg.wifi", "Wi-Fi setup: could not leave AP+STA mode (%s); the setup network may stay up",
              esp_err_to_name(mode_err));
   }
@@ -182,7 +184,10 @@ void Wifi::stop_setup() {
     setup_state_.clear();
   }
   close_at_ = 0;
-  if (joining_) reconfigure();
+  if (joining_ || save_failed_) {
+    save_failed_ = false;
+    reconfigure();
+  }
 }
 
 esp_err_t Wifi::setup_http(httpd_req_t* req) {

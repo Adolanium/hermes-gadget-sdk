@@ -292,17 +292,22 @@ void App::add_action(Action action) {
   actions_.push_back(std::move(action));
 }
 
-void App::begin() {
+void App::begin(bool entropy_ready) {
   // Device key: generated once, persisted, never leaves the device after enrollment.
   std::string stored = setting("device_key");
   if (stored.empty() || !crypto::base64_decode(stored, key_) || key_.size() != 32) {
-    key_.assign(32, 0);
-    hal_.system->random_bytes(key_.data(), key_.size());
-    if (hal_.storage && !hal_.storage->set("device_key", crypto::base64_encode(key_.data(), key_.size())))
-      log(LogLevel::Error, "could not save the device key: this identity lasts until the next restart");
-    log(LogLevel::Info, "generated a new device key");
+    key_.clear();  // a failed decode may have left a partial key
+    if (entropy_ready) {
+      key_.assign(32, 0);
+      hal_.system->random_bytes(key_.data(), key_.size());
+      if (hal_.storage && !hal_.storage->set("device_key", crypto::base64_encode(key_.data(), key_.size())))
+        log(LogLevel::Error, "could not save the device key: this identity lasts until the next restart");
+      log(LogLevel::Info, "generated a new device key");
+    } else {
+      log(LogLevel::Warn, "device key deferred until a restart with entropy available");
+    }
   }
-  device_id_ = proto::device_id_for_key(key_.data(), key_.size());
+  device_id_ = key_.empty() ? std::string() : proto::device_id_for_key(key_.data(), key_.size());
   load_settings();
   agent_profile_ = setting("profile", "default");  // shown until Hermes confirms it; not a console setting
 
@@ -435,8 +440,8 @@ void App::begin() {
   boot_until_ = now() + kBootScreenMs;
   update_model();
   char buf[96];
-  std::snprintf(buf, sizeof(buf), "device %s ready (board %s, fw %s)", device_id_.c_str(), profile_.board.c_str(),
-                profile_.firmware.c_str());
+  std::snprintf(buf, sizeof(buf), "device %s ready (board %s, fw %s)",
+                device_id_.empty() ? "(no key)" : device_id_.c_str(), profile_.board.c_str(), profile_.firmware.c_str());
   log(LogLevel::Info, buf);
 }
 
@@ -507,8 +512,8 @@ void App::tailnet_reconfigured() {
 
 void App::connect_now() {
   reconnect_pending_ = false;
-  if (server_url_.empty()) {
-    fatal_ = "No Hermes server configured";
+  if (key_.empty() || server_url_.empty()) {
+    fatal_ = key_.empty() ? "No device key" : "No Hermes server configured";
     phase_ = Phase::NoNetwork;
     update_model();
     return;
@@ -3481,7 +3486,12 @@ std::string App::console(std::string_view raw) {
     return "@error usage: phone [pair [close] | forget]";
   }
   if (cmd == "wifi-setup") {
-    if (rest == "close") { close_wifi_setup(); return "@ok Wi-Fi setup closed"; }
+    if (rest == "close") {
+      close_wifi_setup();
+      if (wifi_setup_closing && wifi_setup_closing())
+        return "@error setup network still closing; retrying, restart the device if it stays up";
+      return "@ok Wi-Fi setup closed";
+    }
     return start_wifi_setup() ? "@ok " + wifi_setup_text_ : "@error Wi-Fi setup unavailable";
   }
   if (cmd == "wifi") return wifi_command(rest);

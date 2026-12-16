@@ -338,7 +338,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
   if (stale) return;
   switch (ev.type) {
     case EventType::NetUp:
-      g_wifi.connected(app);
+      if (!g_wifi.connected(app)) break;
       app.on_network(true, text ? text : "");
       g_time.set_network(true);
 #if !CONFIG_HG_BOARD_ESP32_CYD
@@ -756,6 +756,7 @@ extern "C" void app_main(void) {
 #endif
   app.on_wifi_setup = [] { return g_wifi.start_setup(); };
   app.on_wifi_setup_close = [] { g_wifi.stop_setup(); };
+  app.wifi_setup_closing = [] { return g_wifi.setup_closing(); };
   app.on_wifi_setup_ap = [] { return g_wifi.setup_ap(); };
   app.current_wifi = [] { return g_wifi.current(); };
   app.on_diag = [](hg::json::Value& report) {
@@ -788,7 +789,7 @@ extern "C" void app_main(void) {
     g_wifi.retry_now();
   };
 #endif
-  app.begin();
+  app.begin(g_wifi.radio());  // console recovery may have skipped radio startup
   g_sdlog.set_enabled(app.sd_log());  // the stored setting wins over the default
 #if !CONFIG_HG_BOARD_ESP32_CYD
   g_touch.set_wakes(app.touch_wake());
