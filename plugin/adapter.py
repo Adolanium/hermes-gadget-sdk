@@ -749,7 +749,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             accepted = False
         return source.profile if accepted else None
 
-    def agent_name(self, session: DeviceSession) -> Optional[str]:
+    async def agent_name(self, session: DeviceSession) -> Optional[str]:
         """The name a device greets with in place of "Hermes": the display name, else the Desktop Bots
         title, of the default profile, or of the profile a gadget route sends the device to. A switching
         device names its other profiles from the roster, so this stays the default profile's. None when
@@ -757,6 +757,9 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         profile = "default" if self._switches(session) else self._face_profile(session)
         if profile is None:
             return None
+        return await asyncio.to_thread(self._read_agent_name, profile, session.charset)
+
+    def _read_agent_name(self, profile: str, charset: str) -> Optional[str]:
         try:
             from hermes_cli.profiles import read_profile_meta
 
@@ -767,7 +770,9 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         for key in ("display_name", "bot_title"):
             label = str(meta.get(key) or "").strip()
             if label:
-                return unicodedata.normalize("NFC", label)[:24]
+                label = textfmt.for_device(unicodedata.normalize("NFC", label), charset)
+                if label:
+                    return label[:24]
         return None
 
     def language(self, session: DeviceSession) -> Optional[str]:
