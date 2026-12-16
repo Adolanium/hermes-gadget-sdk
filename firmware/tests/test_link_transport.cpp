@@ -208,6 +208,33 @@ TEST("link transport: a real Wi-Fi session rearms future automatic recovery") {
   r.link.connect("ws://h:1/g", "p");
   CHECK(!r.policy.probe_allowed());
   r.link.on_open();
-  CHECK(r.policy.probe_allowed());
   CHECK(r.link.opened());
+  CHECK(!r.policy.probe_allowed());
+  r.policy.wifi_online();  // App accepted welcome
+  CHECK(r.policy.probe_allowed());
+}
+
+TEST("link transport: a WebSocket upgrade without a Hermes welcome keeps the relay protected") {
+  Rig r;
+  open_phone(r);
+  r.policy.wifi_probe(true, r.now);
+  r.now += 10000;
+  CHECK(r.link.switch_if_wanted());
+  r.link.connect("ws://h:1/g", "p");
+  r.link.on_open();
+  r.now += 20000;
+  r.link.close();  // App timed out in Handshake
+  r.now += 2000;
+  r.link.connect("ws://h:1/g", "p");
+  r.link.on_open();  // another upgrade, still no welcome
+  r.now += 8000;
+  r.link.close();
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(r.link.relayed());
+  r.link.on_open();
+  CHECK(!r.policy.probe_allowed());
+  r.policy.wifi_probe(true, r.now);
+  r.now += 10000;
+  CHECK(!r.link.switch_if_wanted());
+  CHECK_EQ(r.phone.closes, 1);
 }

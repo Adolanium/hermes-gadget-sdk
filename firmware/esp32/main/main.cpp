@@ -473,7 +473,12 @@ void dispatch(hg::App& app, hgp::Event& ev) {
 #endif
       app.on_transport_open();
       break;
-    case EventType::WsText: app.on_transport_text(std::string_view(text, ev.len)); break;
+    case EventType::WsText:
+      app.on_transport_text(std::string_view(text, ev.len));
+#if !CONFIG_HG_BOARD_ESP32_CYD
+      if (g_link.active() == hg::LinkPath::Wifi && g_link.opened() && app.online()) g_policy.wifi_online();
+#endif
+      break;
     case EventType::WsBinary: app.on_transport_binary(ev.data, ev.len); break;
     case EventType::WsClosed:
 #if !CONFIG_HG_BOARD_ESP32_CYD

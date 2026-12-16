@@ -1436,6 +1436,32 @@ struct OtaServer {
 
 }  // namespace
 
+TEST("ota: repeated phone relay offers cannot hold the link against a Wi-Fi switch") {
+  FakeUpdater upd;
+  Rig r;
+  r.hal.updater = &upd;
+  r.fake.via_phone = true;
+  r.app.begin();
+  r.app.on_network(true);
+  r.advance(1000);
+  r.app.on_transport_open();
+  const Value* hello = r.fake.last("hello");
+  CHECK(hello && (*hello)["caps"]["ota"].is_null());
+  r.server(R"({"type":"challenge","nonce":"abc","enrolled":true})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true})");
+  CHECK_EQ(r.app.screen(), hg::Screen::Ready);
+
+  OtaServer s(r, 40000);
+  const auto calls = r.fake.random_calls;
+  for (int i = 0; i < 2; ++i) {
+    CHECK(s.offer().empty());
+    CHECK_EQ(s.error_code(), std::string("unsupported"));
+    CHECK(!r.app.link_busy());
+    CHECK_EQ(r.fake.random_calls, calls);
+    CHECK(!upd.open);
+  }
+}
+
 TEST("ota: an authorized image streams in, is checked, and the device restarts into it") {
   FakeUpdater upd;
   Rig r;

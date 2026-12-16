@@ -37,11 +37,8 @@ void LinkPolicy::wifi_changed(bool up, uint32_t now_ms) {
 }
 
 void LinkPolicy::session_opened(LinkPath link) {
-  if (link == LinkPath::Wifi) {
-    probe_spent_ = false;
-    wifi_bad_ = false;
-    wifi_good_ = false;
-  }
+  // Repeated upgrades without a welcome must not restart the failure timer.
+  if (link == LinkPath::Wifi) wifi_good_ = false;
   phone_failed_ = false;
 }
 
@@ -95,7 +92,7 @@ bool LinkPolicy::begin_switch(LinkPath active, const LinkInputs& in, uint32_t no
   if (!should_switch(active, in, now_ms)) return false;
   if (mode_ == LinkMode::Auto && active == LinkPath::Phone &&
       wifi_good_ && now_ms - wifi_good_since_ >= kSwitchMs) {
-    // TCP may work where the WebSocket upgrade is blocked. Do not drop a
+    // TCP may work where the Hermes handshake fails. Do not drop a
     // working relay for the same evidence twice on this Wi-Fi connection.
     probe_spent_ = true;
     // Closing the phone disarms the probe before the app reconnects. Retire the

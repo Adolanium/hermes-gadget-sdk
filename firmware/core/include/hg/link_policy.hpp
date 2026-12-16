@@ -34,6 +34,8 @@ class LinkPolicy {
 
   void wifi_changed(bool up, uint32_t now_ms);
   void session_opened(LinkPath link);
+  // Only a welcome accepted by the app proves the direct path works.
+  void wifi_online() { probe_spent_ = wifi_bad_ = wifi_good_ = false; }
   void session_failed(LinkPath link, uint32_t now_ms);
   // While the phone carries the session: whether Hermes's host accepted a TCP connection over Wi-Fi.
   bool probe_allowed() const { return mode_ == LinkMode::Auto && !probe_spent_; }
@@ -52,7 +54,7 @@ class LinkPolicy {
   LinkMode mode_ = LinkMode::Auto;
   bool wifi_bad_ = false;  // Wi-Fi down, or its last attempt failed, since wifi_bad_since_
   uint32_t wifi_bad_since_ = 0;
-  bool probe_spent_ = false;  // one automatic recovery until Wi-Fi disconnects or a WebSocket opens
+  bool probe_spent_ = false;  // one automatic recovery until Wi-Fi disconnects or Hermes welcomes us
   bool wifi_good_ = false;  // the Wi-Fi check has succeeded since wifi_good_since_
   uint32_t wifi_good_since_ = 0;
   bool phone_failed_ = false;  // the last phone attempt failed; try Wi-Fi once before it again

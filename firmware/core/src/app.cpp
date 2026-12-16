@@ -710,7 +710,7 @@ void App::send_hello() {
     if (thumb_px_) colour.set("thumbs", thumb_px_);
     caps.set("faces", colour_px_ ? std::move(colour) : json::Value(1));
   }
-  if (hal_.updater) {
+  if (hal_.updater && !hal_.transport->relayed()) {
     json::Value ota = json::Value::object();
     ota.set("max_size", hal_.updater->capacity());
     caps.set("ota", ota);
@@ -2636,6 +2636,14 @@ void App::ota_fail(std::string_view code, std::string_view message) {
 }
 
 void App::h_ota_offer(const json::Value& m) {
+  // An offer holds the current link before ota.begin authenticates the image.
+  // A relay must never be able to keep the device from switching to Wi-Fi.
+  if (hal_.transport->relayed()) {
+    json::Value err = proto::message("ota.error");
+    err.set("code", "unsupported").set("message", "connect over Wi-Fi to install updates");
+    send(err);
+    return;
+  }
   if (!hal_.updater) {
     ota_fail("unsupported", "this device can't install updates over the air");
     return;
