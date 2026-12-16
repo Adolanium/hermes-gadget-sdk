@@ -534,7 +534,7 @@ For both kinds, the plugin refuses an image that names another board than the de
 
 ## Phone app over Bluetooth
 
-Boards whose firmware enables Bluetooth (none yet; see [hardware validation](hardware-validation.md#bluetooth)) also accept a phone app over Bluetooth LE. It is a local channel to the device's console, not part of the Hermes protocol: the phone sends the same commands as the [USB console](hardware.md#serial-console) and gets the same `@` replies, so an app can set up Wi-Fi (`set wifi_ssid`, `set wifi_pass`), change settings and read `status`.
+Boards whose firmware enables Bluetooth (the AMOLED-2.06, which also carries the relay; see [hardware validation](hardware-validation.md#bluetooth)) also accept a phone app over Bluetooth LE, and, on boards that turn it on, a [relay](#relay-over-bluetooth) that carries the Hermes session. The console channel is local to the device, not part of the Hermes protocol: the phone uses the [USB console](hardware.md#serial-console) syntax and can read status, change ordinary preferences and control voice turns.
 
 | | UUID | Properties |
 |---|---|---|
@@ -542,11 +542,57 @@ Boards whose firmware enables Bluetooth (none yet; see [hardware validation](har
 | Command | `dc530002-7a2a-400f-b8f6-e87185576192` | Write with response; needs an encrypted, authenticated link |
 | Reply | `dc530003-7a2a-400f-b8f6-e87185576192` | Notify |
 
-- **Pairing:** the phone must pair before writing. The device accepts pairing only while **Phone app** pairing is open (device settings, or `phone pair`; two minutes). It shows a six-digit passkey, which the phone's user types: LE Secure Connections with passkey entry. The device refuses pairing outside the window, refuses Just Works pairing, and keeps up to three phones, forgetting the oldest. `phone forget` removes them all and drops a connected phone.
+- **Pairing:** the phone must pair before writing. The device accepts pairing only while **Phone app** pairing is open (device settings, or `phone pair`; two minutes). It shows a six-digit passkey, which the phone's user types: LE Secure Connections with passkey entry. The device refuses pairing outside the window, refuses Just Works pairing, and keeps up to three phones, forgetting the oldest. `phone forget` revokes command access immediately, including queued commands. The connection can stay up for one second to deliver the reply. Disconnecting or forgetting the phone cancels a recording it started if capture is still in progress. Audio already transmitted cannot be recalled. A factory reset can unpair phones before a local credential erase fails. An incomplete erase returns an error even if the bonds were removed. After a local erase error, restart and repeat the original command over USB before pairing again. A retry on the same boot cannot confirm what remains in flash. Both `phone forget` and `factory-reset` wait for the Bluetooth host to confirm that it removed the bonds. If removal is unconfirmed, assume the phone may still be paired after restart. If a passkey was pending, wait for disconnect and retry over USB. After a storage error or timeout, restart and repeat the original command over USB. For a factory reset, run `factory-reset` again after restarting. Only if it fails to confirm bond removal can you use `factory-reset local` over USB on that same boot to erase local credentials and settings. This works even if Bluetooth started but later failed. This cannot confirm bond removal. Do not transfer the watch until a full reset succeeds.
+- **Recording ownership:** During a watch recording or a pending audio upload, Bluetooth console commands are read-only. The phone that started a capture can finish it, cancel it or forget the bond before release. Bluetooth `cancel` only stops an active capture started by that phone. After submission, use the watch or USB to cancel the Hermes turn. Use USB for immediate bond removal during an upload.
+- **Text during recording:** The console returns `@error recording in progress` for `say` during capture or while buffered audio is waiting to finish uploading. Retry after the recording finishes.
+- **Questions and approvals:** Answer on the watch or over USB. Pairing a phone does not authorize `yes`, `no`, `choose` or button responses to questions. While a question is pending, the Bluetooth console can read status, help, diagnostics and settings, forget phones or finish an existing phone recording.
+- **Local controls:** Use USB or the watch to choose Wi-Fi networks and open setup. Bluetooth cannot navigate settings, start pairing, change network or gateway credentials, run `forget-key` or perform either form of `factory-reset`. A phone can still revoke phone access with `phone forget`.
+- **Updates:** On a new image awaiting confirmation, Bluetooth stays off and factory reset is unavailable on Bluetooth boards. The watch uses direct Wi-Fi to confirm the image even with `link phone` saved. The saved mode takes effect again once the relay is ready. This keeps new bond decisions out of firmware that may automatically roll back to a version that ignores them.
+- **Interrupted removal:** Once the watch records a forget request, all phone access stays blocked across restarts until the bond store is verified empty. If power fails before that record is saved, repeat the command over USB.
+- **Interrupted pairing:** If the watch loses power or disconnects before it can confirm the pairing outcome, it blocks all phones, including previously paired phones. Restart after a storage error. Run `phone forget` over USB to clear all bonds, then pair again.
 - **Advertising:** the device advertises its name and the service while pairing is open, about once a second while a phone is paired, and not at all otherwise. One phone connects at a time.
 - **Commands:** subscribe to Reply, then write one console line (UTF-8, up to 256 bytes) to Command. Wait for its reply before writing the next; a third pending line is refused with "insufficient resources".
 - **Replies:** the reply text arrives in notifications sized to the link's MTU, ending with a single `0x00` byte. `@error device busy` means the device didn't answer within 3 s.
 - **State:** `status` includes `"phone": {"paired": 1, "connected": true, "pairing": false}` on these boards; `phone` alone returns the same object as `@phone {...}`.
+
+### Relay over Bluetooth
+
+When Wi-Fi can't reach Hermes, the phone app opens the WebSocket for the device and passes its frames over a Bluetooth channel. Hermes sees an ordinary device connection: the protocol and the plugin are unchanged.
+
+**Before using the relay.** Enroll over Wi-Fi first. A relayed session can answer a challenge for an enrolled device, but cannot enroll the device key. Access tokens, firmware updates and image confirmation require a direct connection. The relay omits `caps.ota` and rejects update offers with `ota.error` code `unsupported`. Before an update, run `status` and confirm that `phase` is `online` and `relay.active` is `false`. If `auto` stays on the phone after a failed recovery, or the mode is `phone`, run `set link wifi` and wait for that direct session before starting the update. Only bond a phone you trust. It can use the device console, sees the server URL and session contents, and can alter relayed messages.
+
+**Relay characteristic.** `dc530004-7a2a-400f-b8f6-e87185576192` in the same service. Properties: read (needs an encrypted, authenticated link) and notify. A phone still has to be bonded to read the value or open the channel. The value is 3 bytes: the channel's PSM as a little-endian `u16`, then a `u8` "relay wanted" flag (1 or 0). The device notifies when the flag changes: it sets it when it wants a session and the channel isn't open, and clears it once the channel opens or the device gives up. A phone that sees 1 opens the channel.
+
+**Channel.** An L2CAP connection-oriented channel on PSM `0x0081`; the device offers an SDU of 4096. The device accepts it only from a bonded, authenticated phone, and one channel at a time. The channel is a byte stream of relay frames that doesn't depend on SDU boundaries: `[u8 type][u24 length, big-endian][payload]`, with a payload of at most 65536 bytes. An unknown type or a longer payload breaks the stream.
+
+| Type | Name | Direction | Payload |
+|---|---|---|---|
+| `0x01` | `open` | device → phone | JSON `{"url": ..., "subprotocol": ...}`: the device's `server` setting (the firmware's built-in default when that is empty) and the Hermes subprotocol |
+| `0x02` | `opened` | phone → device | empty: the WebSocket is open |
+| `0x03` | `closed` | both | JSON `{"reason": ..., "detail": ...}` |
+| `0x04` | `text` | both | one WebSocket text message |
+| `0x05` | `binary` | both | one WebSocket binary message |
+| `0x06` | `mic-opus` | device → phone | the 4-byte binary header, then one Opus packet |
+| `0x07` | `ping` | both | 4 bytes, a little-endian counter |
+| `0x08` | `pong` | both | the ping's 4 bytes, echoed |
+
+**Session.** Each session uses a fresh channel. After `closed`, discard pending frames and open another channel only when the device requests it. The device sends `open`. The phone checks that `url` equals the device's `server` setting, or the firmware's built-in default when that setting is empty, opens the WebSocket with that subprotocol and answers `opened`. Until `opened`, the device passes no `text` or `binary` frames to its client. Then frames pass through in both directions. Either side sends `closed` to end the session, and a dropped channel ends it with the reason `peer`. The device's own reasons are `peer` (also for a close the device asks for), `decode` (a bad frame, or `open` or `mic-opus` from the phone) and `timeout`. A reason the phone sends is passed on as it is.
+
+**mic-opus.** The device keeps the binary header and replaces the microphone samples with one Opus packet: mono, VoIP, 24 kbps. A 40 ms frame (640 samples at the default 16 kHz) is packed this way; 10, 20 and 60 ms frames would be too, and any other size, an odd byte count, a non-audio channel, an encoder that failed to start for the session or a failed encode goes out as plain `binary`. The phone decodes the packet to PCM16 little-endian and sends the header plus the samples to Hermes as one WebSocket binary message.
+
+**Pings.** Each side sends `ping` every 10 s and answers the other's with `pong`. When the fourth ping falls due with three still unanswered, about 40 s after the last `pong`, the device ends the session with `closed` and the reason `timeout`.
+
+**Choosing the link.** Use USB to set `link` to `auto` (the default), `wifi` or `phone`. The Bluetooth console can read this preference but cannot change it. A configured or built-in access token or an unconfirmed update forces direct Wi-Fi even when `phone` is saved. The saved preference applies again once the relay is allowed and ready. With `auto` the device keeps Wi-Fi until it has been down, or its connection attempts have failed, for 10 s and a bonded phone is connected; then it connects through the phone. It tries Wi-Fi after 10 s of successful TCP probes. If the WebSocket upgrade or Hermes handshake fails and the watch falls back to the phone, it ignores further TCP successes until Wi-Fi disconnects or the watch accepts a direct Hermes `welcome`. Select `wifi` to retry manually. If the relay server cannot start, the watch uses Wi-Fi regardless of the saved mode. It keeps the same link during a recording, a turn, playback or a firmware update. A busy pause restarts the recovery interval. Once the switch is approved, stopping the probe leaves Wi-Fi selected for the reconnect. A manual `reconnect` does not count as a link failure. `status` includes the `relay` object on these boards:
+
+```json
+"relay": {"link": "auto", "active": false, "since_ms": 0, "last_error": "", "encode_max_us": 0}
+```
+
+`link` shows the effective mode, including `wifi` when a direct session is required or the relay is unavailable. `get link` shows the stored setting. `active` is true while the phone carries an open session, and `since_ms` is how long. `last_error` is the last session's close, as `reason: detail`. `encode_max_us` is the longest Opus encode so far, in microseconds.
+
+**Golden vectors.** [`relay-vectors.json`](relay-vectors.json) has one frame for each type, in hex. `firmware/tests/test_relay.cpp` checks the firmware's encoder and decoder against them; a phone app can use the same file.
+
+**Service Changed.** After a phone's link is encrypted with its bonded keys, the device sends a Service Changed indication for the whole attribute range. A phone bonded before the relay characteristic existed has cached the old service table and would never see it otherwise.
 
 ## Versioning
 

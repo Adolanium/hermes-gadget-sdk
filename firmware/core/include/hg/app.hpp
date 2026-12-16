@@ -322,6 +322,13 @@ class App {
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
   // reply has finished playing. The port keeps Wi-Fi at full power until it ends.
   bool in_turn() const { return mode_ != Mode::Idle; }
+  // Enrollment, access tokens and verification of a new image require a direct link.
+  bool relay_allowed() const {
+    return access_token_.empty() && !(hal_.updater && hal_.updater->pending_verify());
+  }
+  // Recording, waiting for or playing a reply, holding an unsent recording
+  // or updating firmware: keep the session on the same link.
+  bool link_busy() const { return in_turn() || speaking() || recording_held() || ota_ != Ota::Idle; }
   // Reporting a TALK press starts something no release can take back: the open
   // tap-mode recording is sent, or the question on screen is answered (a choice,
   // TALK picks). A board whose only OK key doubles as CANCEL asks this before it
@@ -373,14 +380,17 @@ class App {
   void on_phone_status(int paired, bool connected);
   // These run on the app task. on_phone_pair returns false when Bluetooth can't start.
   std::function<bool()> on_phone_pair;
+  // Adds "relay" to status: the phone relay's state, on ports that have one.
+  std::function<json::Value()> relay_status;
   std::function<void()> on_phone_pair_close;
-  std::function<void()> on_phone_forget;  // removes every paired phone
+  std::function<bool()> on_phone_forget;  // true after the host confirms bond removal
   // Factory reset: drops the device's tailnet identity. False when the port couldn't do that.
   std::function<bool()> on_tailnet_forget;
 
   // Serial-console command (provisioning, bench automation). Returns the
   // response; machine-readable lines start with '@'.
-  std::string console(std::string_view line);
+  std::function<bool(uint32_t)> phone_authorized;
+  std::string console(std::string_view line, bool usb = false, uint32_t phone_generation = 0);
   // Invoked after a setting changes through the console (e.g. Wi-Fi keys).
   // The `wifi` command reports a changed network list as "wifi_nets".
   std::function<void(std::string_view key)> on_setting_changed;
@@ -539,6 +549,7 @@ class App {
   void start_listening(bool hands_free);
   void finish_listening();
   void end_held_recording();
+  bool cancel_revoked_recording();
   void cancel_listening(std::string_view why);
   // The recording buffer (profile_.recording_alloc): see rec_ below.
   bool send_audio_start();
@@ -731,6 +742,8 @@ class App {
   qr::Code wifi_setup_qr_;
   // phone pairing (on_phone_pair)
   bool phone_pairing_ = false;
+  bool local_erase_uncertain_ = false;  // NVS can forget a key in RAM before the flash erase succeeds
+  bool usb_bond_erase_failed_ = false;  // permits explicit local recovery after a failed USB reset
   uint32_t phone_pair_until_ = 0;
   std::string phone_passkey_;
   int phones_paired_ = 0;
@@ -739,6 +752,7 @@ class App {
   json::Value phone_value() const;
   // Closes the Wi-Fi setup and phone pairing screens, for what takes the screen over.
   void close_setup_screens();
+  uint32_t phone_recording_ = 0;  // generation that started TALK, zero for local input
   bool talk_held_ = false;
   bool settings_chord_fired_ = false;
   uint32_t talk_down_at_ = 0;

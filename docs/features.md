@@ -86,7 +86,7 @@ The screenshots come from the desktop simulator, which runs the same device core
 - **Diagnostics report.** Save a report from the browser installer or with `hermes-gadget diag` to attach to a bug report. [Save a board report](troubleshooting.md#save-a-board-report)
 - **Away from home.** Reach Hermes from another network through Tailscale Funnel. [Connect from another network](tailscale-funnel.md)
 - **Tailnet.** Experimental, and not in release images: a source build can join your Tailscale tailnet itself. [Reach Hermes over your tailnet](tailnet.md)
-- **Phone app over Bluetooth.** Experimental and off on every board; a source build can turn it on. [Bluetooth](hardware-validation.md#bluetooth)
+- **Phone app over Bluetooth.** Experimental; on the AMOLED-2.06, which also relays the Hermes session through the phone, and off on every other board; a source build can turn it on. [Bluetooth](hardware-validation.md#bluetooth)
 
 ## Hermes profiles
 
@@ -143,7 +143,7 @@ The table shows what each board profile drives. In the battery column, "Voltage"
 | Waveshare ESP32-S3-Touch-AMOLED-1.75 | Yes | Yes | Output, needs a speaker | Gauge | Face-down sleep, clock chip | Some features checked |
 | Waveshare ESP32-S3-Touch-AMOLED-1.75C | Yes | Yes | Yes | Voltage (measured curves) | Light sleep | Report, on a branch build |
 | Waveshare ESP32-S3-Touch-AMOLED-1.8 (V2) | Yes | Yes | Output, needs a speaker | Gauge | | Smoke test |
-| Waveshare ESP32-S3-Touch-AMOLED-2.06 (watch) | Yes | Yes | Yes | Gauge | Light sleep, clock chip | Partial report |
+| Waveshare ESP32-S3-Touch-AMOLED-2.06 (watch) | Yes | Yes | Yes | Voltage curve, gauge while charging | Clock chip, no light sleep with Bluetooth | Partial report |
 | Waveshare ESP32-S3-Touch-AMOLED-2.16 | Yes | Yes | Yes | Gauge | Clock chip | Smoke test |
 | Waveshare ESP32-S3-Touch-LCD-1.85C V2 | Yes | Yes | Speaker-box version | No | | Partial report |
 | Waveshare ESP32-S3-Knob-Touch-LCD-1.8 | Yes | Yes | No | No | Knob | Smoke test |

@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <sys/time.h>
+#include <vector>
 
 #include "freertos/FreeRTOS.h"  // must precede every other FreeRTOS header
 
@@ -37,6 +38,7 @@
 #include "wifi_pick.hpp"
 #include "wifi_power.hpp"
 #include "wifi_retry.hpp"
+#include "hg/link_policy.hpp"
 #include "ws_link.hpp"
 #include "driver/i2c_master.h"
 #include "driver/i2s_std.h"
@@ -65,10 +67,15 @@
 #include "freertos/stream_buffer.h"
 #include "hg/app.hpp"
 #include "hg/hal.hpp"
+#include "hg/relay_link.hpp"
 #include "hg/setup.hpp"
 #include "hg/wifi_networks.hpp"
 
 struct OpusDecoder;  // libopus (opus.h); only port_opus.cpp includes it
+struct OpusEncoder;
+struct ble_l2cap_event;  // NimBLE (host/ble_l2cap.h); only port_ble_relay.cpp includes it
+struct ble_l2cap_chan;
+struct ble_npl_event;
 
 namespace hgp {
 
@@ -76,13 +83,15 @@ namespace hgp {
 // Events
 
 enum class EventType : uint8_t { NetUp, NetDown, WsOpen, WsText, WsBinary, WsClosed, Mic, Console, Touch, Key,
-                                 WifiStarted, WifiDisconnected, WifiProvision, WifiScanDone, Encoder, Phone, TimeSynced };
+                                 WifiStarted, WifiDisconnected, WifiProvision, WifiScanDone, Encoder, Phone, TimeSynced,
+                                 RelayOpen, RelayText, RelayBinary, RelayClosed };
 
 // Payload of Phone events (posted by the Bluetooth host task).
 struct PhoneSample {
   enum class Kind : uint8_t { Passkey, Paired, Failed, Status };
   Kind kind;
   uint32_t passkey;  // Passkey: the code to show
+  uint32_t window;   // Passkey and outcome belong to this pairing window
   uint8_t paired;    // Status: phones paired
   bool connected;    // Status: one is connected now
 };
@@ -127,6 +136,13 @@ void init();
 // Copies `data`. Returns false (and drops the event) when the queue is full.
 bool post(EventType type, const void* data = nullptr, size_t len = 0, uint32_t generation = 0,
           ConsoleRequest* console = nullptr);
+// For a sender that must not wait where it builds its events (under a lock):
+// copy() each payload there, then post_copied() the events once the lock is
+// released. copy() returns null when out of memory, logged and counted as a drop;
+// post_copied() takes ev.data, and frees it (logged and counted) when the queue is full.
+uint8_t* copy(const void* data, size_t len);
+bool post_copied(const Event& ev);
+bool pending();
 bool receive(Event& out, TickType_t wait);
 void release(Event& ev);
 // {waiting, peak, depth, dropped} for `diag`: a full queue drops touches, keys and audio.
@@ -843,6 +859,34 @@ class OpusSpeakerDecoder final : public hg::AudioDecoder {
   uint32_t rate_ = 0;
 };
 
+// Opus mic audio for the phone relay (port_opus.cpp): mono, VoIP, 24 kbps VBR.
+// The app task waits for the hg-opus worker, whose stack holds libopus's alloca scratch.
+class OpusMicEncoder final : public hg::AudioEncoder {
+ public:
+  ~OpusMicEncoder() override;
+  const char* format() const override { return "opus"; }
+  bool begin(uint32_t sample_rate) override;
+  int encode(const int16_t* pcm, size_t samples, uint8_t* out, size_t max_out) override;
+  uint32_t max_encode_us() const { return max_us_; }
+
+ private:
+  // libopus (built with USE_ALLOCA) needs about 28 KB of stack for one encode,
+  // more than the app task has, so encode() runs it on this worker and waits.
+  static void task(void* self);
+  bool start_worker();
+  ::OpusEncoder* encoder_ = nullptr;
+  uint32_t rate_ = 0;
+  uint32_t max_us_ = 0;
+  TaskHandle_t task_ = nullptr;
+  SemaphoreHandle_t start_ = nullptr;
+  SemaphoreHandle_t done_ = nullptr;
+  const int16_t* job_pcm_ = nullptr;
+  size_t job_samples_ = 0;
+  uint8_t* job_out_ = nullptr;
+  size_t job_max_out_ = 0;
+  int job_result_ = -1;
+};
+
 class LatchPower final : public hg::Power {
  public:
   bool begin(const LatchPowerConfig& cfg);
@@ -1012,6 +1056,15 @@ namespace console {
 void begin();
 }
 
+// The phone relay's L2CAP channel (docs/protocol.md#relay-over-bluetooth).
+constexpr uint16_t kRelayPsm = 0x0081;
+// True for a connection that is encrypted with a bonded phone's authenticated keys (NimBLE host task).
+bool phone_trusted(uint16_t conn);
+// Starts the relay's L2CAP server; port_ble.cpp calls it from NimBLE's sync (port_ble_relay.cpp).
+void ble_relay_on_sync();
+void ble_relay_on_reset();  // NimBLE host task
+void ble_relay_revoke();    // app task, before revoking the bond and waiting for the host
+
 // A phone companion app over Bluetooth LE, on boards with BoardConfig::bluetooth
 // (port_ble.cpp; docs/protocol.md#phone-app-over-bluetooth). The phone writes a
 // console line and reads the reply as notifications. Only a phone paired with
@@ -1025,8 +1078,120 @@ class PhoneLink {
   bool begin(const std::string& name);
   bool open_pairing();
   void close_pairing();
-  void forget();  // removes every paired phone and drops a connected one
+  bool forget();  // waits for the host to confirm the erase
+  static bool allows_command(uint32_t generation);
+  static bool current_generation(uint32_t generation);
+  static bool current_pairing(uint32_t window);
+  static bool take_pairing_interruption();
   void set_name(const std::string& name);
+  // A bonded phone is connected over an encrypted, authenticated link.
+  bool ready() const;
+  // Sets the relay characteristic's "relay wanted" flag and notifies the phone.
+  void set_relay_wanted(bool wanted);
+  // Notifies the relay characteristic again, unchanged: keeps the phone app awake.
+  void nudge_relay();
+};
+
+// Hermes through the phone (port_ble_relay.cpp): an L2CAP channel to the phone
+// app, which opens the WebSocket for the device. connect() raises the relay
+// characteristic's "relay wanted" flag; once the phone opens the channel, the
+// session starts. Events come back as Relay* events tagged with generation().
+//
+// Threads: the app task calls connect/send/close; NimBLE's host task delivers
+// channel events and received bytes, writes queued bytes to the channel and runs
+// the session's pings. Only the host task calls NimBLE's channel functions, so a
+// channel can't be freed under a call. mutex_ guards link_; nothing holding it
+// calls into NimBLE.
+class BleRelayTransport final : public hg::Transport {
+ public:
+  // Before PhoneLink::begin, so NimBLE's first sync finds the server ready to start.
+  bool begin(PhoneLink& phone, hg::AudioEncoder* encoder, uint32_t mic_rate);
+  void connect(const std::string& url, const std::string& subprotocol) override;
+  bool send_text(std::string_view text) override;
+  bool send_binary(const uint8_t* data, size_t len) override;
+  void close() override;
+  uint32_t generation() const { return gen_.load(); }
+  // Drain payloads already in the queue before reporting a dropped close.
+  bool take_lost() {
+    uint32_t g = lost_.load();
+    if (!g || events::pending() || !lost_.compare_exchange_strong(g, 0)) return false;
+    return g == gen_.load();
+  }
+  bool session_open() const;
+  std::string last_error() const;
+  bool server_ready() const { return server_ready_.load(); }
+  void on_sync();  // NimBLE host task
+  void on_reset();
+  void revoke();   // app task
+
+ private:
+  // NimBLE gives the phone credits for one SDU (SDU / MPS) and returns them only once
+  // the SDU is in, so one SDU travels per round trip: 512 held the phone to ~6 KB/s.
+  static constexpr uint16_t kSdu = 4096;
+  struct Chunk {
+    uint32_t epoch;  // the channel it was queued for (epoch_)
+    uint8_t* data;
+    size_t len;
+  };
+  class Locked;  // holds mutex_, and posts the events made under it once released
+  static int on_l2cap(ble_l2cap_event* event, void* arg);
+  static void on_pump(ble_npl_event* ev);
+  static void on_tick(ble_npl_event* ev);
+  bool enqueue(const uint8_t* data, size_t len, bool bulk);
+  void pump();
+  void drop_chunks();
+  void drop_channel(ble_l2cap_chan* chan, const char* why);
+
+  PhoneLink* phone_ = nullptr;
+  hg::RelayLink* link_ = nullptr;  // made in begin(), never freed
+  mutable std::mutex mutex_;
+  std::vector<Event> pending_;  // under mutex_: RelayLink's events, posted after it is released
+  QueueHandle_t tx_ = nullptr;
+  std::atomic<ble_l2cap_chan*> chan_{nullptr};
+  std::atomic<uint32_t> epoch_{0};  // bumped when a channel opens or closes
+  std::atomic<uint16_t> peer_sdu_{kSdu};
+  std::atomic<uint32_t> gen_{0};
+  std::atomic<uint32_t> lost_{0};  // the generation whose session ended (0: none)
+  std::atomic<bool> wanted_{false};
+  std::atomic<bool> server_ready_{false};
+  std::atomic<bool> blocked_{true};  // only a new trusted connect reopens transmission
+  std::mutex send_mutex_;  // revoke waits for at most one in-flight NimBLE send
+  std::string url_, subprotocol_;
+  // NimBLE host task only.
+  bool npl_ready_ = false;
+  bool registered_ = false;  // our PSM may survive a host reset
+  Chunk cur_{};  // being sent; data is null when there is none
+  size_t at_ = 0;
+  bool stalled_ = false;  // an SDU waits for credits; TX_UNSTALLED resumes
+  uint32_t stalled_since_ms_ = 0;
+  uint32_t nudged_ms_ = 0;  // host task: last keep-awake notify
+  bool starved_ = false;  // waiting for a Bluetooth buffer or the channel to free up
+  uint32_t starved_since_ms_ = 0;
+  uint8_t* rx_ = nullptr;  // kSdu bytes, made in begin()
+};
+
+// While the phone carries the session and Wi-Fi is up: whether Hermes's host
+// accepts a TCP connection over Wi-Fi again (port_link_probe.cpp). Polled from
+// the app loop without waiting for DNS or TCP. A short-lived worker resolves
+// host names. Only the resolver retry backoff survives pauses.
+class WifiProbe {
+ public:
+  static constexpr uint32_t kEveryMs = 5000;
+  static constexpr uint32_t kTimeoutMs = 3000;
+  static constexpr uint32_t kLookupRetryMs = 30000;  // bound retries on an unhealthy resolver
+  ~WifiProbe() { reset(); }
+  void disarm(uint32_t now_ms, hg::LinkPolicy& policy);
+  void tick(bool armed, uint32_t now_ms, const std::function<std::string()>& server_url, hg::LinkPolicy& policy);
+
+ private:
+  void finish(bool reached, uint32_t now_ms, hg::LinkPolicy& policy);
+  void reset();
+  bool armed_ = false, resolved_ = false, lookup_failed_ = false, discard_lookup_ = false;
+  int sock_ = -1;
+  uint32_t next_at_ = 0, started_ = 0, lookup_failed_at_ = 0;
+  std::string url_;
+  uint32_t ipv4_ = 0;  // network byte order
+  uint16_t port_ = 0;
 };
 
 // The device's own Tailscale node (TailTiny, components/tailtiny), for a Hermes host
