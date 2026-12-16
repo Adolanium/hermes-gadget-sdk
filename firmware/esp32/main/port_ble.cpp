@@ -87,9 +87,8 @@ QueueHandle_t g_lines = nullptr;
 std::atomic<bool> g_started{false};  // begin() succeeded; read from the app and host tasks
 hg::PhoneAccess g_access;
 SemaphoreHandle_t g_erased = nullptr;
-enum class EraseResult { Failed, Pairing, Cleared };
-std::atomic<EraseResult> g_erase_result{EraseResult::Failed};
-bool g_erase_failed = false;  // app task: a failed write may leave RAM and flash out of sync
+hg::BondErase g_erase;
+ble_store_delete_fn* g_store_delete = nullptr;
 std::atomic<bool> g_synced{false};
 uint32_t g_pairing_window = 0;  // host task, captured alongside g_pairing_conn
 std::atomic<uint16_t> g_conn{kNone};
@@ -186,17 +185,36 @@ void on_drop(ble_npl_event*) {
   if (g_access.revoked() && conn != kNone) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
 }
 
+// Cover automatic eviction as well as the explicit peer deletions below.
+// ENOENT is how NimBLE signals the end of a successful delete-all loop.
+int checked_delete(int type, const union ble_store_key* key) {
+  const int rc = g_store_delete(type, key);
+  if (rc != 0 && rc != BLE_HS_ENOENT &&
+      (type == BLE_STORE_OBJ_TYPE_PEER_SEC || type == BLE_STORE_OBJ_TYPE_OUR_SEC))
+    g_erase.fail();
+  return rc;
+}
+
+bool delete_peer(const ble_addr_t* addr) {
+  const int rc = ble_store_util_delete_peer(addr);
+  if (rc == 0) return true;
+  g_erase.fail();
+  ESP_LOGE(TAG, "bond deletion failed (%d); restart and retry over USB", rc);
+  return false;
+}
+
 void on_forget(ble_npl_event*) {
   ble_gap_adv_stop();
   int peers = -1, local = -1;
   // A pairing still in flight can write new keys after the erase. Never
   // acknowledge it as complete. The owner can retry after disconnecting.
-  if (g_pairing_conn != kNone) {
-    g_erase_result = EraseResult::Pairing;
-  } else if (ble_store_clear() == 0 &&
-             ble_store_util_count(BLE_STORE_OBJ_TYPE_PEER_SEC, &peers) == 0 && peers == 0 &&
-             ble_store_util_count(BLE_STORE_OBJ_TYPE_OUR_SEC, &local) == 0 && local == 0) {
-    g_erase_result = EraseResult::Cleared;
+  if (g_pairing_conn == kNone && !g_erase.failed()) {
+    if (ble_store_clear() == 0 &&
+        ble_store_util_count(BLE_STORE_OBJ_TYPE_PEER_SEC, &peers) == 0 && peers == 0 &&
+        ble_store_util_count(BLE_STORE_OBJ_TYPE_OUR_SEC, &local) == 0 && local == 0)
+      g_erase.confirm();
+    else
+      g_erase.fail();
   }
   if (g_conn.load() != kNone && ble_npl_callout_reset(&g_drop, ble_npl_time_ms_to_ticks32(kForgetDropMs)) != 0)
     on_drop(nullptr);
@@ -294,7 +312,7 @@ int on_gap(ble_gap_event* event, void*) {
       ESP_LOGW(TAG, "%s (%d); disconnecting",
                closed_too_soon ? "pairing finished after it closed" : "encryption without a paired phone's keys",
                event->enc_change.status);
-      if (event->enc_change.status == 0) ble_store_util_delete_peer(&d.peer_id_addr);
+      if (event->enc_change.status == 0) delete_peer(&d.peer_id_addr);
       if (pairing_conn) post(PhoneSample::Kind::Failed);
       ble_gap_terminate(conn, BLE_ERR_AUTH_FAIL);
       return 0;
@@ -304,7 +322,8 @@ int on_gap(ble_gap_event* event, void*) {
       // A phone that forgot this device pairs again, but only while pairing is open.
       if (!g_access.window()) return BLE_GAP_REPEAT_PAIRING_IGNORE;
       ble_gap_conn_desc d;
-      if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &d) == 0) ble_store_util_delete_peer(&d.peer_id_addr);
+      if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &d) != 0 || !delete_peer(&d.peer_id_addr))
+        return BLE_GAP_REPEAT_PAIRING_IGNORE;
       return BLE_GAP_REPEAT_PAIRING_RETRY;
     }
   }
@@ -462,6 +481,9 @@ bool PhoneLink::begin(const std::string& name) {
     return false;
   }
   ble_store_config_init();
+  g_store_delete = ble_hs_cfg.store_delete_cb;
+  if (!g_store_delete) return false;
+  ble_hs_cfg.store_delete_cb = checked_delete;
   ble_npl_event_init(&g_update_ev, on_update, nullptr);
   ble_npl_event_init(&g_forget_ev, on_forget, nullptr);
   ble_npl_event_init(&g_relay_ev, on_relay, nullptr);
@@ -473,9 +495,9 @@ bool PhoneLink::begin(const std::string& name) {
 }
 
 bool PhoneLink::open_pairing() {
-  if (!g_started || !g_synced || g_erase_failed) return false;
+  if (!g_started || !g_synced || g_erase.failed()) return false;
   if (g_access.revoked()) {
-    if (g_conn.load() != kNone || g_erase_result != EraseResult::Cleared) return false;
+    if (g_conn.load() != kNone || !g_erase.cleared()) return false;
     g_access.resume_pairing();
   }
   g_access.open_window();
@@ -498,14 +520,13 @@ bool PhoneLink::forget() {
   ble_relay_revoke();
   g_access.revoke();
   g_trusted = false;
-  if (!g_started || !g_synced || g_erase_failed) return false;
-  g_erase_result = EraseResult::Failed;
+  g_erase.begin();  // invalidate any prior success even if the host is unavailable
+  if (!g_started || !g_synced || g_erase.failed()) return false;
   schedule(&g_forget_ev);
   // The app is the only caller. A timed-out completion must never satisfy
   // another request, nor can an empty RAM store prove a failed NVS erase.
-  g_erase_failed = xSemaphoreTake(g_erased, pdMS_TO_TICKS(1500)) != pdTRUE ||
-                   g_erase_result == EraseResult::Failed;
-  return !g_erase_failed && g_erase_result == EraseResult::Cleared;
+  if (xSemaphoreTake(g_erased, pdMS_TO_TICKS(1500)) != pdTRUE) g_erase.fail();
+  return g_erase.cleared();
 }
 
 void PhoneLink::set_name(const std::string& name) {
