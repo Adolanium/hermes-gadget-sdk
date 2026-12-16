@@ -215,3 +215,10 @@ def test_every_console_command_the_core_answers_is_registered_on_the_esp32():
     assert unregistered.isdisjoint(registered), "registered now: take them off the list above"
     assert core - registered == unregistered
     assert registered <= core, f"registered but not answered by the core: {sorted(registered - core)}"
+
+
+def test_sticks3_tap_pause_is_scoped_to_the_stick():
+    boards = (FIRMWARE / "esp32/main/board.cpp").read_text(encoding="utf-8")
+    stick = boards.split("#elif CONFIG_HG_BOARD_STICKS3\n")[-1].split("#elif", 1)[0]
+    assert "b.codec.vad_end_silence_ms = 2000;" in stick
+    assert boards.count("b.codec.vad_end_silence_ms = 2000;") == 1
