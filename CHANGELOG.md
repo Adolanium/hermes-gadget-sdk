@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Waveshare ESP32-S3-Touch-AMOLED-2.06 turns on the Bluetooth phone link. NimBLE adds about 200 KB, so the watch (32 MB flash) moves to `partitions-16mb.csv`'s 4 MB app slots, as the T-Deck Plus did; the settings, otadata, PHY and core dump partitions keep their offsets, so a USB flash keeps Wi-Fi and pairing, but a board updated over the air keeps the old table and needs one USB flash. NimBLE's host memory goes to PSRAM and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL` drops from 16 KB to 4 KB, the two settings the T-Deck Plus also needed: with the documented Bluetooth settings alone the watch had 132 B of internal RAM at its lowest once online and one boot crashed in `hg-ws-tx`; now about 12 KB at its lowest, five boots in a row. Bluetooth keeps the board out of light sleep. [Hardware](docs/hardware.md#esp32-s3-touch-amoled-206)
 - Experimental PlatformIO tailnet builds (`CONFIG_HG_TAILNET=y` in `sdkconfig`) pass `--min-free 5` to `tools/check_size.py`, unblocking `pio run` and `-t upload` on boards like the AMOLED-1.75C (~7% slot free) while shipped non-tailnet builds keep the 10% floor. (#329) [Tailnet](docs/hardware-validation.md#tailnet)
 - A `/new` typed within 15 s of holding CANCEL is no longer answered by the hold's automatic yes. The hold arms that yes for Hermes's "Confirm /new", but on a busy session Hermes runs the hold's `/new` without asking, so the yes stayed armed and answered a typed `/new` instead: the conversation was reset with no question on the screen. A message typed after the hold now ends that window.
 
