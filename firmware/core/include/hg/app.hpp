@@ -27,6 +27,8 @@
 
 namespace hg {
 
+struct WifiCredentials;
+
 enum class Button : uint8_t { Talk, Cancel, Up, Down };
 
 // How the talk button behaves.
@@ -312,6 +314,8 @@ class App {
   static constexpr uint32_t kRecordingWaitMs = 45000;
   bool dozing() const { return dozing_; }
   bool start_wifi_setup();
+  // After a tested join. Apply the settings together only once every write succeeds.
+  bool save_wifi_setup(const WifiCredentials& credentials);
   void close_wifi_setup();
   bool wifi_setup_open() const { return !wifi_setup_text_.empty(); }
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
@@ -348,6 +352,7 @@ class App {
   // These run on the app task. Start returns private, on-screen instructions.
   std::function<std::string()> on_wifi_setup;
   std::function<void()> on_wifi_setup_close;
+  std::function<bool()> wifi_setup_closing;  // the portal is closed but the radio is still retrying
   // Optional: the temporary network's name and password, so the setup screen can
   // show a QR code. The port sets this only where it has the values.
   std::function<WifiSetupAp()> on_wifi_setup_ap;

@@ -172,6 +172,7 @@ class NvsStorage final : public hg::Storage {
   std::optional<std::string> get(std::string_view key) override;
   bool set(std::string_view key, std::string_view value) override;
   void erase(std::string_view key) override;
+  bool erase_checked(std::string_view key) override;
 
  private:
   uint32_t handle_ = 0;  // nvs_handle_t
@@ -943,7 +944,7 @@ class Wifi {
   // The network the device is on, or empty.
   std::string current() const { return link_up_ ? ssid_ : std::string(); }
   void disconnected();
-  void connected(hg::App& app);
+  bool connected(hg::App& app);  // false while a setup attempt cannot be used
   void tick(hg::App& app, uint32_t now);
   // Retry at once instead of at the next backoff slot (the user is back).
   void retry_now();
@@ -952,6 +953,7 @@ class Wifi {
   std::function<bool()> on_battery;
   std::string start_setup();
   void stop_setup();
+  bool setup_closing() const { return closing_ap_; }
   // The temporary network's credentials, for the setup screen's QR code.
   hg::WifiSetupAp setup_ap();
   void provision(const hg::WifiCredentials& credentials);
@@ -988,7 +990,10 @@ class Wifi {
   httpd_handle_t http_ = nullptr;
   std::mutex setup_mutex_;
   std::string ap_name_, ap_password_, nonce_, setup_state_;
+  unsigned setup_attempt_ = 0;  // paired with nonce_, guarded with setup_state_ by setup_mutex_
   bool accepting_setup_ = false;
+  bool save_failed_ = false, closing_ap_ = false;
+  uint32_t retry_close_at_ = 0;
 };
 
 namespace console {

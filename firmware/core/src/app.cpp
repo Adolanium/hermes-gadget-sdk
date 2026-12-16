@@ -219,7 +219,7 @@ void App::log(LogLevel level, std::string_view msg) {
 
 std::string App::setting(std::string_view key, std::string_view fallback) const {
   if (hal_.storage) {
-    if (auto v = hal_.storage->get(setting_storage_key(key))) return *v;
+    if (auto v = WifiNetworks::read_setting(*hal_.storage, setting_storage_key(key))) return *v;
   }
   return std::string(fallback);
 }
@@ -303,6 +303,8 @@ void App::begin() {
     log(LogLevel::Info, "generated a new device key");
   }
   device_id_ = proto::device_id_for_key(key_.data(), key_.size());
+  if (hal_.storage && !WifiNetworks::recover(*hal_.storage))
+    log(LogLevel::Warn, "Wi-Fi settings recovery pending; keeping the previous configuration");
   load_settings();
   agent_profile_ = setting("profile", "default");  // shown until Hermes confirms it; not a console setting
 
@@ -3481,7 +3483,12 @@ std::string App::console(std::string_view raw) {
     return "@error usage: phone [pair [close] | forget]";
   }
   if (cmd == "wifi-setup") {
-    if (rest == "close") { close_wifi_setup(); return "@ok Wi-Fi setup closed"; }
+    if (rest == "close") {
+      close_wifi_setup();
+      if (wifi_setup_closing && wifi_setup_closing())
+        return "@error setup network still closing; retrying, restart the device if it stays up";
+      return "@ok Wi-Fi setup closed";
+    }
     return start_wifi_setup() ? "@ok " + wifi_setup_text_ : "@error Wi-Fi setup unavailable";
   }
   if (cmd == "wifi") return wifi_command(rest);
@@ -3575,8 +3582,11 @@ std::string App::console(std::string_view raw) {
     if (key == "language" && !value.empty() && value != "auto" && !i18n::parse(value))
       return "@error language must be one of:" + language_codes();
     if (!hal_.storage) return "@error no storage";
-    if (value.empty()) hal_.storage->erase(setting_storage_key(key));
-    else if (!hal_.storage->set(setting_storage_key(key), value)) return "@error could not save " + key;
+    if ((key == "wifi_ssid" || key == "wifi_pass" || key == "server" || key == "ts_key" || key == "tailnet") &&
+        !WifiNetworks::recover(*hal_.storage)) return "@error Wi-Fi settings recovery pending";
+    if (value.empty()) {
+      if (!hal_.storage->erase_checked(setting_storage_key(key))) return "@error could not clear " + key;
+    } else if (!hal_.storage->set(setting_storage_key(key), value)) return "@error could not save " + key;
     load_settings();
     if (key == "wifi_ssid" || key == "wifi_pass") {
       // These keys hold the first saved network: bring the list in line.
@@ -3648,6 +3658,8 @@ std::string App::console(std::string_view raw) {
   }
   if (cmd == "forget-key" || cmd == "factory-reset") {
     if (!hal_.storage) return "@error no storage";
+    if (cmd == "factory-reset" && !hal_.storage->erase_checked("wifi_undo"))
+      return "@error could not clear Wi-Fi recovery settings";
     hal_.storage->erase("device_key");
     if (cmd == "factory-reset") {
       for (const char* k : kSettingKeys) hal_.storage->erase(setting_storage_key(k));
