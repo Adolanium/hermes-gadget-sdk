@@ -862,9 +862,21 @@ class OpusMicEncoder final : public hg::AudioEncoder {
   uint32_t max_encode_us() const { return max_us_; }
 
  private:
+  // libopus (built with USE_ALLOCA) needs about 28 KB of stack for one encode,
+  // more than the app task has, so encode() runs it on this worker and waits.
+  static void task(void* self);
+  bool start_worker();
   ::OpusEncoder* encoder_ = nullptr;
   uint32_t rate_ = 0;
   uint32_t max_us_ = 0;
+  TaskHandle_t task_ = nullptr;
+  SemaphoreHandle_t start_ = nullptr;
+  SemaphoreHandle_t done_ = nullptr;
+  const int16_t* job_pcm_ = nullptr;
+  size_t job_samples_ = 0;
+  uint8_t* job_out_ = nullptr;
+  size_t job_max_out_ = 0;
+  int job_result_ = -1;
 };
 
 class LatchPower final : public hg::Power {
@@ -1085,7 +1097,9 @@ class BleRelayTransport final : public hg::Transport {
   void on_sync();  // NimBLE host task
 
  private:
-  static constexpr uint16_t kSdu = 512;
+  // NimBLE gives the phone credits for one SDU (SDU / MPS) and returns them only once
+  // the SDU is in, so one SDU travels per round trip: 512 held the phone to ~6 KB/s.
+  static constexpr uint16_t kSdu = 4096;
   struct Chunk {
     uint32_t epoch;  // the channel it was queued for (epoch_)
     uint8_t* data;
