@@ -57,12 +57,12 @@ bool WifiNetworks::save(Storage& storage) {
   }
   if (!storage.set("wifi_nets", out.dump())) return false;
   if (list_.empty()) {
-    storage.erase("wifi_ssid");
-    storage.erase("wifi_pass");
+    if (!storage.erase_checked("wifi_ssid") || !storage.erase_checked("wifi_pass")) return false;
   } else {
-    storage.set("wifi_ssid", list_[0].ssid);
-    if (list_[0].password.empty()) storage.erase("wifi_pass");
-    else storage.set("wifi_pass", list_[0].password);
+    if (!storage.set("wifi_ssid", list_[0].ssid)) return false;
+    if (list_[0].password.empty()) {
+      if (!storage.erase_checked("wifi_pass")) return false;
+    } else if (!storage.set("wifi_pass", list_[0].password)) return false;
   }
   dirty_ = false;
   return true;

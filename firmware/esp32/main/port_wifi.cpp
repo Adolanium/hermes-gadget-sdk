@@ -194,7 +194,8 @@ void Wifi::disconnected() {
   hold_while_attempting();
 }
 
-void Wifi::connected(hg::App& app) {
+bool Wifi::connected(hg::App& app) {
+  if (save_failed_) return false;
   retry_.connected();
   pick_.connected();
   hold_while_attempting();
@@ -204,23 +205,27 @@ void Wifi::connected(hg::App& app) {
     networks_.save(*storage_);
     pick_.reset(networks_.size());
   }
-  if (!joining_ || wait_disconnect_) return;
+  if (!joining_) return true;
+  if (wait_disconnect_) return false;
   wifi_ap_record_t ap = {};
   if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
-      std::strncmp(reinterpret_cast<const char*>(ap.ssid), candidate_.ssid, sizeof(ap.ssid)) != 0) return;
-  // Set up from the phone page: saved first, alongside the others.
-  networks_ = hg::WifiNetworks::load(*storage_);
-  networks_.put_first(candidate_.ssid, candidate_.password, true);
-  networks_.save(*storage_);
-  pick_.reset(networks_.size());
-  app.console(std::string("set server ") + candidate_.server);
-  if (candidate_.tailnet_given) {
-    // The key first: `tailnet on` starts the node with whatever key is saved.
-    if (candidate_.ts_key[0]) app.console(std::string("set ts_key ") + candidate_.ts_key);
-    app.console(std::string("set tailnet ") + (candidate_.tailnet_on ? "on" : "off"));
-  }
+      std::strncmp(reinterpret_cast<const char*>(ap.ssid), candidate_.ssid, sizeof(ap.ssid)) != 0) return false;
+  const bool saved = app.save_wifi_setup(candidate_);
   candidate_ = {};
   joining_ = false;
+  if (!saved) {
+    // Do not use a previous Hermes endpoint on the trial network. Keep the portal
+    // available for another submission and reload storage when the owner closes it.
+    save_failed_ = true;
+    configured_ = false;
+    esp_wifi_disconnect();
+    std::lock_guard<std::mutex> lock(setup_mutex_);
+    setup_state_ = "save_failed";
+    accepting_setup_ = true;
+    return false;
+  }
+  networks_ = hg::WifiNetworks::load(*storage_);
+  pick_.reset(networks_.size());
   setup_status("connected");
   close_at_ = now_ms() + 10000;
   esp_netif_ip_info_t station{};
@@ -228,10 +233,12 @@ void Wifi::connected(hg::App& app) {
   if (sta && esp_netif_get_ip_info(sta, &station) == ESP_OK &&
       (station.ip.addr & station.netmask.addr) == (inet_addr("192.168.4.1") & station.netmask.addr))
     app.close_wifi_setup();
+  return true;
 }
 
 void Wifi::provision(const hg::WifiCredentials& credentials) {
   if (!http_ || joining_) return;
+  save_failed_ = false;
   candidate_ = credentials;
   wifi_ap_record_t ap = {};
   wait_disconnect_ = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
@@ -242,6 +249,10 @@ void Wifi::provision(const hg::WifiCredentials& credentials) {
 }
 
 void Wifi::tick(hg::App& app, uint32_t now) {
+  if (closing_ap_ && static_cast<int32_t>(now - retry_close_at_) >= 0) {
+    closing_ap_ = esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK;
+    retry_close_at_ = now + 2000;
+  }
   if (auto_setup_) {
     auto_setup_ = false;
     auto_setup_tried_ = true;

@@ -3481,7 +3481,12 @@ std::string App::console(std::string_view raw) {
     return "@error usage: phone [pair [close] | forget]";
   }
   if (cmd == "wifi-setup") {
-    if (rest == "close") { close_wifi_setup(); return "@ok Wi-Fi setup closed"; }
+    if (rest == "close") {
+      close_wifi_setup();
+      if (wifi_setup_closing && wifi_setup_closing())
+        return "@error setup network still closing; retrying, restart the device if it stays up";
+      return "@ok Wi-Fi setup closed";
+    }
     return start_wifi_setup() ? "@ok " + wifi_setup_text_ : "@error Wi-Fi setup unavailable";
   }
   if (cmd == "wifi") return wifi_command(rest);

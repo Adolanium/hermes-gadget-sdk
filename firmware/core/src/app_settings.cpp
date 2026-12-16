@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "hg/console_args.hpp"
+#include "hg/setup.hpp"
 #include "hg/wifi_networks.hpp"
 
 namespace hg {
@@ -700,6 +701,19 @@ bool App::start_wifi_setup() {
   if (wifi_setup_text_.empty()) set_hint_flash(tr(i18n::Msg::WifiSetupUnavailable));
   update_model();
   return !wifi_setup_text_.empty();
+}
+
+bool App::save_wifi_setup(const WifiCredentials& credentials) {
+  if (!hal_.storage) return false;
+  WifiNetworks networks = WifiNetworks::load(*hal_.storage);
+  networks.put_first(credentials.ssid, credentials.password, true);
+  if (!networks.save(*hal_.storage)) return false;
+  if (console(std::string("set server ") + credentials.server) != "@ok server") return false;
+  if (!credentials.tailnet_given) return true;
+  // The key first: enabling the node uses whatever key is saved.
+  if (credentials.ts_key[0] && console(std::string("set ts_key ") + credentials.ts_key) != "@ok ts_key")
+    return false;
+  return console(credentials.tailnet_on ? "set tailnet on" : "set tailnet off") == "@ok tailnet";
 }
 
 void App::close_wifi_setup() {
