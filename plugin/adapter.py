@@ -45,6 +45,7 @@ import re
 import ssl
 import tempfile
 import time
+import unicodedata
 import uuid
 import weakref
 from dataclasses import dataclass, field, replace
@@ -766,7 +767,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         for key in ("display_name", "bot_title"):
             label = str(meta.get(key) or "").strip()
             if label:
-                return label[:24]
+                return unicodedata.normalize("NFC", label)[:24]
         return None
 
     def language(self, session: DeviceSession) -> Optional[str]:

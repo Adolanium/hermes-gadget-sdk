@@ -182,12 +182,12 @@ def test_a_paired_device_is_welcomed_with_the_default_profiles_own_name(hermes_h
     key = os.urandom(32)
     with _RawDevice(gadget.url, key, {}) as device:
         assert "name" not in device.welcome  # no display name: the device keeps "Hermes"
-    (hermes_home / "profile.yaml").write_text("display_name: Fuchur\n")
+    (hermes_home / "profile.yaml").write_text("display_name: Fu\u0308chur\n", encoding="utf-8")
     with _RawDevice(gadget.url, key, {}) as device:
         assert device.welcome["paired"] is False and "name" not in device.welcome
     gadget.authorized.add(protocol.device_id_for_key(key))
     with _RawDevice(gadget.url, key, {}) as device:
-        assert device.welcome["paired"] is True and device.welcome["name"] == "Fuchur"
+        assert device.welcome["paired"] is True and device.welcome["name"] == "Füchur"
 
 
 def _dashboard_labels(device, seconds):
