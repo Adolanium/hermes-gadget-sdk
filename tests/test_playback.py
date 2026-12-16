@@ -660,7 +660,7 @@ def test_the_tool_is_registered_with_a_schema_the_manifest_lists():
     tools.register_tools(SimpleNamespace(register_tool=lambda **kw: registered.append(kw)))
     play = next(t for t in registered if t["name"] == "gadget_play")
     assert play["handler"] is tools.gadget_play and play["toolset"] == "gadget"
-    assert set(play["schema"]["parameters"]["properties"]) == {"source", "stop", "volume", "title", "device"}
+    assert set(play["schema"]["parameters"]["properties"]) == {"source", "stop", "volume", "title", "gadget"}
     manifest = (Path(tools.__file__).parent / "plugin.yaml").read_text(encoding="utf-8")
     assert "  - gadget_play\n" in manifest
 

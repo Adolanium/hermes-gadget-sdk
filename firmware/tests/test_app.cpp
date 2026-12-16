@@ -81,6 +81,7 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
 
   // Storage
   std::map<std::string, std::string> kv;
+  std::string fail_key;
   bool storage_full = false;  // every set() fails, as a worn or misconfigured flash would
   std::optional<std::string> get(std::string_view key) override {
     auto it = kv.find(std::string(key));
@@ -88,12 +89,12 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
     return it->second;
   }
   bool set(std::string_view key, std::string_view value) override {
-    if (storage_full) return false;
+    if (storage_full || key == fail_key) return false;
     if (key.empty() || key.size() > 15) return false;  // NVS refuses longer keys, as the ESP32 port does
     kv[std::string(key)] = std::string(value);
     return true;
   }
-  void erase(std::string_view key) override { kv.erase(std::string(key)); }
+  void erase(std::string_view key) override { if (key != fail_key) kv.erase(std::string(key)); }
 
   // Display
   int width = 320, height = 240;
@@ -317,8 +318,9 @@ struct Rig {
            (paired ? "true" : "false") + "}");
   }
 
-  // Like bring_online, against a server that offers two Hermes profiles.
-  void bring_online_with_profiles(bool paired = true, const std::string& current = "default") {
+  // Like bring_online, against a server that offers two Hermes profiles. `extra` adds welcome fields.
+  void bring_online_with_profiles(bool paired = true, const std::string& current = "default",
+                                  const std::string& extra = "") {
     app.begin();
     app.on_network(true, "test-wifi");
     advance(1000);
@@ -326,7 +328,18 @@ struct Rig {
     server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
     server(std::string(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":)") +
            (paired ? "true" : "false") + R"(,"profile":")" + current +
-           R"(","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]})");
+           R"(","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}])" + extra + "}");
+  }
+
+  // Like bring_online, with `extra` welcome fields.
+  void bring_online_with(bool paired, const std::string& extra) {
+    app.begin();
+    app.on_network(true, "test-wifi");
+    advance(1000);
+    app.on_transport_open();
+    server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+    server(std::string(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":)") +
+           (paired ? "true" : "false") + extra + "}");
   }
 };
 
@@ -4828,6 +4841,104 @@ TEST("Wi-Fi setup: the tailnet fields are optional and the auth key is checked")
   CHECK_EQ(std::string(kept.server), std::string("ws://100.71.189.23:8765/gadget"));  // untouched on failure
 }
 
+TEST("Wi-Fi setup: each failed write restores old settings before a retry") {
+  hg::DeviceProfile profile = Rig::touch_profile();
+  profile.tailnet = true;
+  hg::WifiCredentials c{"New", "example pass", "ws://new:8765/gadget", true, true,
+                        "tskey-auth-kTEST123-abcdefghijklmnop"};
+  for (const std::string key : {"wifi_undo", "wifi_nets", "wifi_ssid", "wifi_pass", "server", "ts_key", "tailnet"}) {
+    Rig r(profile);
+    r.fake.kv = {{"wifi_ssid", "Old"}, {"wifi_pass", "previous"}, {"server", "ws://old:8765/gadget"}};
+    r.app.begin();
+    const auto before = r.fake.kv;
+    int changes = 0;
+    r.app.on_setting_changed = [&](std::string_view) { ++changes; };
+    r.fake.fail_key = key;
+    CHECK(!r.app.save_wifi_setup(c));
+    CHECK(r.fake.kv == before);
+    CHECK_EQ(changes, 0);
+    CHECK_EQ(r.app.server_url(), std::string("ws://old:8765/gadget"));
+    r.fake.fail_key.clear();
+    CHECK_EQ(r.app.console("wifi join Old"), std::string("@ok wifi join"));
+    CHECK(r.app.console("diag").find(c.password) == std::string::npos);
+    CHECK(r.app.status_json().find(c.ts_key) == std::string::npos);
+    CHECK(r.app.save_wifi_setup(c));
+    CHECK_EQ(r.fake.kv["wifi_ssid"], std::string(c.ssid));
+    CHECK_EQ(r.fake.kv["wifi_pass"], std::string(c.password));
+    CHECK_EQ(r.fake.kv["server"], std::string(c.server));
+    CHECK_EQ(r.fake.kv["ts_key"], std::string(c.ts_key));
+    CHECK_EQ(r.fake.kv["tailnet"], std::string("on"));
+  }
+}
+
+TEST("Wi-Fi setup: a reboot during rollback keeps the entire previous configuration") {
+  auto profile = Rig::touch_profile();
+  profile.tailnet = true;
+  Rig r(profile);
+  r.fake.kv = {{"wifi_undo", R"({"wifi_nets":null,"wifi_ssid":"Old","wifi_pass":"previous","server":"ws://old","ts_key":null,"tailnet":"on"})"},
+               {"wifi_ssid", "New"}, {"wifi_pass", "replacement"}, {"server", "ws://new"}, {"tailnet", "off"}};
+  r.fake.fail_key = "wifi_ssid";  // even restoring the first network is blocked
+  r.app.begin();
+  CHECK_EQ(r.app.server_url(), std::string("ws://old"));
+  CHECK(r.app.console("wifi list").find("Old") != std::string::npos);
+  CHECK(r.app.console("wifi list").find("New") == std::string::npos);
+  CHECK(r.app.console("get tailnet").find("on") != std::string::npos);
+  CHECK(r.app.console("set server ws://other").find("@error") == 0);
+  CHECK(r.fake.kv.count("wifi_undo"));
+  r.fake.fail_key.clear();
+  hg::App reboot(r.hal, profile);
+  reboot.begin();
+  CHECK(!r.fake.kv.count("wifi_undo"));
+  CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("Old"));
+  CHECK_EQ(r.fake.kv["wifi_pass"], std::string("previous"));
+  CHECK_EQ(r.fake.kv["server"], std::string("ws://old"));
+  CHECK_EQ(r.fake.kv["tailnet"], std::string("on"));
+}
+
+TEST("Wi-Fi forget: a failed password erase still tells the port to leave the removed network") {
+  Rig r;
+  r.app.begin();
+  CHECK_EQ(r.app.console("wifi add Old previous"), std::string("@ok wifi add"));
+  bool notified = false;
+  r.app.on_setting_changed = [&](std::string_view key) { notified = key == "wifi_nets"; };
+  r.fake.fail_key = "wifi_pass";
+  CHECK(r.app.console("wifi forget Old").find("@error") == 0);
+  CHECK(notified);
+  CHECK(r.app.console("wifi list").find("Old") == std::string::npos);
+  CHECK(r.fake.kv.count("wifi_pass"));
+  CHECK(r.app.console("set wifi_pass").find("@error") == 0);
+  r.fake.fail_key.clear();
+  CHECK_EQ(r.app.console("set wifi_pass"), std::string("@ok wifi_pass"));
+  CHECK(!r.fake.kv.count("wifi_pass"));
+}
+
+TEST("Wi-Fi setup: an open network must clear the old password") {
+  Rig r;
+  r.fake.kv = {{"wifi_ssid", "Old"}, {"wifi_pass", "previous"}};
+  r.app.begin();
+  hg::WifiCredentials c{"Open", "", "ws://new:8765/gadget"};
+  r.fake.fail_key = "wifi_pass";
+  CHECK(!r.app.save_wifi_setup(c));
+  r.fake.fail_key.clear();
+  CHECK(r.app.save_wifi_setup(c));
+  CHECK(!r.fake.kv.count("wifi_pass"));
+}
+
+TEST("Wi-Fi setup: closing the screen does not confirm a pending radio shutdown") {
+  Rig r;
+  r.app.begin();
+  bool pending = false;
+  r.app.on_wifi_setup = [] { return "Temporary setup network"; };
+  r.app.on_wifi_setup_close = [&] { pending = true; };
+  r.app.wifi_setup_closing = [&] { return pending; };
+  CHECK(r.app.start_wifi_setup());
+  CHECK(r.app.console("wifi-setup close").find("@error") == 0);
+  CHECK(!r.app.wifi_setup_open());
+  CHECK(r.app.console("wifi-setup close").find("@error") == 0);
+  pending = false;
+  CHECK(r.app.console("wifi-setup close").find("@ok") == 0);
+}
+
 TEST("Wi-Fi setup: private instructions stay out of diagnostics and prompts close the temporary network") {
   Rig r(Rig::touch_profile());
   r.bring_online(true);
@@ -5362,6 +5473,7 @@ TEST("phone: an unconfirmed bond erase fails both console commands and leaves re
   phone.can_forget = false;
   r.app.begin();
   r.app.on_phone_status(2, true);
+  r.fake.kv["wifi_undo"] = "pending";
   const auto before = r.fake.kv;
   CHECK(r.app.console("phone forget").find("@error phone forget") == 0);
   CHECK(r.app.console("phone").find(R"("paired":2)") != std::string::npos);
@@ -5384,7 +5496,9 @@ TEST("phone: Bluetooth that won't start leaves no window; forget and factory-res
   CHECK_EQ(r.app.console("phone forget"), std::string("@ok phone forget"));
   CHECK_EQ(phone.forget_calls, 1);
   CHECK_EQ(r.app.console("phone"), std::string("@phone {\"paired\":0,\"connected\":false,\"pairing\":false}"));
-  r.app.console("factory-reset");
+  r.fake.kv["wifi_undo"] = "pending";
+  CHECK(r.app.console("factory-reset").find("@ok") == 0);
+  CHECK(!r.fake.kv.count("wifi_undo"));
   CHECK_EQ(phone.forget_calls, 2);
   CHECK_EQ(r.app.console("phone bogus"), std::string("@error usage: phone [pair [close] | forget]"));
 }
@@ -5786,10 +5900,10 @@ TEST("language: the dashboard's headings and states are translated") {
   CHECK_EQ(rows[0].label, std::string("Sesiones de Hermes"));
   CHECK_EQ(rows[1].value, std::string("ocupada"));
   CHECK(rows[2].value == "aprobar" && rows[2].tone == hg::DashRow::Tone::Waiting);
-  CHECK_EQ(rows[3].value, std::string("en reposo"));
+  CHECK_EQ(rows[3].value, std::string("libre"));
   CHECK_EQ(rows[4].label, std::string("Estado"));
   CHECK_EQ(rows[5].value, std::string("up"));  // a tile's value is the user's own text
-  CHECK_EQ(r.app.model().headline, std::string("Esperan: 1"));
+  CHECK_EQ(r.app.model().headline, std::string("Espera: 1"));
   CHECK_EQ(r.app.model().hint, std::string("CANCEL: cerrar"));
 }
 
@@ -5818,6 +5932,44 @@ TEST("profiles: hello offers switching; welcome brings the roster") {
   CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Ops"));
   CHECK(r.app.status_json().find("\"profile\":\"ops\"") != std::string::npos);
   CHECK_EQ(r.fake.kv["profile"], std::string("ops"));
+}
+
+TEST("greeting: the default profile's own name from welcome.name, in the device's language") {
+  Rig r;
+  r.bring_online_with(true, R"(,"name":"Fuchur")");
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Fuchur"));
+  r.app.console("set language de");
+  CHECK_EQ(r.app.model().headline, std::string("Ich bin Fuchur"));
+  r.app.console("set language en");
+  // Approval revoked: the name goes with it, and a `paired` without one leaves "Hermes".
+  r.server(R"({"type":"unpaired"})");
+  r.server(R"({"type":"paired"})");
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Hermes"));
+  r.server(R"({"type":"unpaired"})");
+  r.server(R"({"type":"paired","name":"Fuchur"})");
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Fuchur"));
+
+  Rig unpaired;  // a name sent before approval isn't kept
+  unpaired.bring_online_with(false, R"(,"name":"Fuchur")");
+  unpaired.server(R"({"type":"paired"})");
+  CHECK_EQ(unpaired.app.model().headline, std::string("Hi, I'm Hermes"));
+
+  Rig plain;
+  plain.bring_online_with(true, R"(,"name":"")");
+  CHECK_EQ(plain.app.model().headline, std::string("Hi, I'm Hermes"));
+
+  Rig longer;  // 24 bytes at most, cut before the ü that would take bytes 24 and 25, not inside it
+  longer.bring_online_with(true, R"(,"name":"Abcdefghijklmnopqrstuvwü")");
+  CHECK_EQ(longer.app.model().headline, std::string("Hi, I'm Abcdefghijklmnopqrstuvw"));
+}
+
+TEST("greeting: with profiles offered, the default profile keeps its own name and another shows its roster name") {
+  Rig r;
+  r.bring_online_with_profiles(true, "ops", R"(,"name":"Fuchur")");
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Ops"));
+  r.server(R"({"type":"profile","profile":"default"})");
+  CHECK_EQ(r.app.agent_profile(), std::string("default"));
+  CHECK_EQ(r.app.model().headline, std::string("Hi, I'm Fuchur"));
 }
 
 TEST("profiles: settings ask Hermes for the next profile and keep what it confirms") {

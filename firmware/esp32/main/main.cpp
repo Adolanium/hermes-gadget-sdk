@@ -416,7 +416,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
   if (stale) return;
   switch (ev.type) {
     case EventType::NetUp:
-      g_wifi.connected(app);
+      if (!g_wifi.connected(app)) break;
 #if !CONFIG_HG_BOARD_ESP32_CYD
       if (hgp::board_config().bluetooth) {
         g_wifi_up = true;
@@ -912,6 +912,7 @@ extern "C" void app_main(void) {
 #endif
   app.on_wifi_setup = [] { return g_wifi.start_setup(); };
   app.on_wifi_setup_close = [] { g_wifi.stop_setup(); };
+  app.wifi_setup_closing = [] { return g_wifi.setup_closing(); };
   app.on_wifi_setup_ap = [] { return g_wifi.setup_ap(); };
   app.current_wifi = [] { return g_wifi.current(); };
   app.on_diag = [](hg::json::Value& report) {

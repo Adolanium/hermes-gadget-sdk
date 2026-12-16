@@ -27,6 +27,8 @@
 
 namespace hg {
 
+struct WifiCredentials;
+
 enum class Button : uint8_t { Talk, Cancel, Up, Down };
 
 // How the talk button behaves.
@@ -312,6 +314,8 @@ class App {
   static constexpr uint32_t kRecordingWaitMs = 45000;
   bool dozing() const { return dozing_; }
   bool start_wifi_setup();
+  // After a tested join. Apply the settings together only once every write succeeds.
+  bool save_wifi_setup(const WifiCredentials& credentials);
   void close_wifi_setup();
   bool wifi_setup_open() const { return !wifi_setup_text_.empty(); }
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
@@ -355,6 +359,7 @@ class App {
   // These run on the app task. Start returns private, on-screen instructions.
   std::function<std::string()> on_wifi_setup;
   std::function<void()> on_wifi_setup_close;
+  std::function<bool()> wifi_setup_closing;  // the portal is closed but the radio is still retrying
   // Optional: the temporary network's name and password, so the setup screen can
   // show a QR code. The port sets this only where it has the values.
   std::function<WifiSetupAp()> on_wifi_setup_ap;
@@ -460,6 +465,7 @@ class App {
   // The profiles offered, from a welcome or a later `profiles` message: the list, and the thumbnails
   // of profiles no longer in it dropped.
   void set_agent_roster(const json::Value& profiles);
+  void set_agent_name(const json::Value& m);
   void h_face(const json::Value& m);
   void h_face_start(const json::Value& m);
   void h_face_end(const json::Value& m);
@@ -645,6 +651,8 @@ class App {
   };
   std::vector<AgentProfile> agent_profiles_;  // offered in welcome; empty = no switching
   std::string agent_profile_ = "default";
+  // The default profile's own name (welcome.name, paired only): the greeting's "Hi, I'm Hermes" names it.
+  std::string agent_name_;
   std::optional<mascot::Face> face_;  // agent_profile_'s, from Hermes; kept through reconnects
   // Where a colour face's pixels live (colour_face_alloc): set aside once, so a face never allocates.
   std::unique_ptr<uint16_t, mascot::Face::Free> colour_;

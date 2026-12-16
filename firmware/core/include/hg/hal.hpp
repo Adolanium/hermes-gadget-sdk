@@ -140,6 +140,11 @@ class Storage {
   // False when the value could not be saved (the key stays as it was).
   virtual bool set(std::string_view key, std::string_view value) = 0;
   virtual void erase(std::string_view key) = 0;
+  // Ports with deferred writes can report the commit result directly.
+  virtual bool erase_checked(std::string_view key) {
+    erase(key);
+    return !get(key).has_value();
+  }
 };
 
 // Local calendar time. The port knows the timezone.

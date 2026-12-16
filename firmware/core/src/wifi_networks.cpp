@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "hg/json.hpp"
+#include "hg/setup.hpp"
 
 namespace hg {
 
@@ -16,11 +17,63 @@ std::string wifi_network_error(std::string_view ssid, std::string_view password)
   return {};
 }
 
+namespace {
+constexpr char kUndo[] = "wifi_undo";
+constexpr const char* kSetupKeys[] = {"wifi_nets", "wifi_ssid", "wifi_pass", "server", "ts_key", "tailnet"};
+}  // namespace
+
+std::optional<std::string> WifiNetworks::read_setting(Storage& storage, std::string_view key) {
+  for (const char* name : kSetupKeys) {
+    if (key != name) continue;
+    const auto undo = storage.get(kUndo);
+    if (!undo) break;
+    json::Value old;
+    if (!json::parse(*undo, old) || !old[key].is_string()) return std::nullopt;
+    return old[key].as_string();
+  }
+  return storage.get(key);
+}
+
+bool WifiNetworks::recover(Storage& storage) {
+  const auto undo = storage.get(kUndo);
+  if (!undo) return true;
+  json::Value old;
+  if (!json::parse(*undo, old) || !old.is_object()) return false;
+  for (const char* key : kSetupKeys) {
+    if (!old.has(key) || !(old[key].is_null() || old[key].is_string())) return false;
+  }
+  for (const char* key : kSetupKeys) {
+    const auto current = storage.get(key);
+    if (old[key].is_null()) {
+      if (current && !storage.erase_checked(key)) return false;
+    } else if (current != old[key].as_string() && !storage.set(key, old[key].as_string())) {
+      return false;
+    }
+  }
+  return storage.erase_checked(kUndo);
+}
+
+bool WifiNetworks::save_setup(Storage& storage, const WifiCredentials& c) {
+  if (!recover(storage)) return false;
+  json::Value old = json::Value::object();
+  for (const char* key : kSetupKeys) {
+    const auto value = storage.get(key);
+    old.set(key, value ? json::Value(*value) : json::Value(nullptr));
+  }
+  if (!storage.set(kUndo, old.dump())) return false;
+  if (write_list(storage) && storage.set("server", c.server) &&
+      (!c.tailnet_given || ((!c.ts_key[0] || storage.set("ts_key", c.ts_key)) &&
+                            storage.set("tailnet", c.tailnet_on ? "on" : "off"))) &&
+      storage.erase_checked(kUndo)) return true;
+  recover(storage);  // if storage is still unavailable the undo record remains authoritative
+  return false;
+}
+
 WifiNetworks WifiNetworks::load(Storage& storage) {
   WifiNetworks n;
-  const auto raw = storage.get("wifi_nets");
-  const auto ssid = storage.get("wifi_ssid");
-  const std::string password = storage.get("wifi_pass").value_or("");
+  const auto raw = read_setting(storage, "wifi_nets");
+  const auto ssid = read_setting(storage, "wifi_ssid");
+  const std::string password = read_setting(storage, "wifi_pass").value_or("");
   json::Value saved;
   if (raw && json::parse(*raw, saved, nullptr, 3) && saved.is_array()) {
     for (const auto& e : saved.elements()) {
@@ -49,6 +102,10 @@ WifiNetworks WifiNetworks::load(Storage& storage) {
 }
 
 bool WifiNetworks::save(Storage& storage) {
+  return recover(storage) && write_list(storage);
+}
+
+bool WifiNetworks::write_list(Storage& storage) {
   json::Value out = json::Value::array();
   for (const auto& w : list_) {
     json::Value e = json::Value::object();
@@ -57,12 +114,12 @@ bool WifiNetworks::save(Storage& storage) {
   }
   if (!storage.set("wifi_nets", out.dump())) return false;
   if (list_.empty()) {
-    storage.erase("wifi_ssid");
-    storage.erase("wifi_pass");
+    if (!storage.erase_checked("wifi_ssid") || !storage.erase_checked("wifi_pass")) return false;
   } else {
-    storage.set("wifi_ssid", list_[0].ssid);
-    if (list_[0].password.empty()) storage.erase("wifi_pass");
-    else storage.set("wifi_pass", list_[0].password);
+    if (!storage.set("wifi_ssid", list_[0].ssid)) return false;
+    if (list_[0].password.empty()) {
+      if (!storage.erase_checked("wifi_pass")) return false;
+    } else if (!storage.set("wifi_pass", list_[0].password)) return false;
   }
   dirty_ = false;
   return true;

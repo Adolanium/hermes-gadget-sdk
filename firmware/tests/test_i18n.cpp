@@ -30,17 +30,6 @@ std::vector<Lang> translations() {
   return out;
 }
 
-// The translations whose one-line texts are measured in this build. The 12x12 font's taller rows
-// give some panels another text scale, and Spanish was written before a build with the font ran
-// these tests: there "Esperan: 30", "Activas: 30" and "en reposo" are cut on the 360x360 round
-// panel at font scale 2. It is measured in the build without the font only.
-std::vector<Lang> measured() {
-  std::vector<Lang> out;
-  for (Lang lang : translations())
-    if (!HG_CJK_FONT || lang != Lang::Es) out.push_back(lang);
-  return out;
-}
-
 // English and the translations this build draws.
 std::vector<Lang> languages() {
   std::vector<Lang> out = translations();
@@ -376,7 +365,7 @@ TEST("i18n: one-line text fits wherever the English fits") {
   for (const Panel& p : kPanels) {
     const Columns c = columns(p.w, p.h, p.round, p.font_scale);
     CHECK(c.line > 0 && c.name > 0 && c.headline > 0 && c.button > 0 && c.dash_heading > 0 && c.dash_value > 0);
-    for (Lang lang : measured()) {
+    for (Lang lang : translations()) {
       for (Msg m : kLines) check_fits(lang, m, c.line, p);
       for (Msg m : kNameLines) check_fits(lang, m, c.name, p);
       for (Msg m : kHeadlines) check_fits(lang, m, c.headline, p);
@@ -392,7 +381,7 @@ TEST("i18n: one-line text fits wherever the English fits") {
 TEST("i18n: the timer's one-line texts fit the 128x128 panel in every language") {
   const Panel p{128, 128, false};
   const Columns c = columns(p.w, p.h, p.round);
-  for (Lang lang : measured()) {
+  for (Lang lang : translations()) {
     check_fits(lang, Msg::TimerLeft, c.line, p);
     check_fits(lang, Msg::TapScreenToStop, c.line, p);
   }
@@ -411,7 +400,7 @@ TEST("i18n: the talking face's two-line caption is on only where it fits, and it
     if (!HG_CJK_FONT) CHECK_EQ(fits, !small);
     if (!fits) continue;
     const Columns c = columns(p.w, p.h, p.round, p.font_scale);
-    for (Lang lang : measured()) check_fits(lang, Msg::Speaking, c.line, p);
+    for (Lang lang : translations()) check_fits(lang, Msg::Speaking, c.line, p);
   }
   BlankDisplay aipi(128, 128, false);
   CHECK(!hg::Ui(aipi).talk_caption_fits());
