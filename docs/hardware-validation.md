@@ -508,7 +508,7 @@ With no app yet, use a generic Bluetooth LE app such as nRF Connect or LightBlue
 5. **Wi-Fi setup:** `set wifi_ssid` and `set wifi_pass` from the phone join a network.
 6. **Reconnect:** after a restart, the paired phone reconnects and sends commands without pairing again.
 7. **Refusal:** a second phone that hasn't paired can't write commands, and can't pair while pairing is closed.
-8. **Forget:** `phone forget` drops the connected phone and the device stops advertising; `factory-reset` removes paired phones too.
+8. **Forget:** Queue another command behind `phone forget` and check that it has no effect. Confirm the phone disconnects after the reply and advertising stops. Restart immediately after success and verify the old phone cannot reconnect. Repeat with `factory-reset`. A failed bond erase must return an error.
 9. **Coexistence:** with a phone connected, a voice turn and its spoken reply play without new dropouts, and an OTA update still installs.
 10. **Long run:** a phone connected for an hour of normal use, with no resets and stable free memory.
 

@@ -377,7 +377,7 @@ class App {
   // Adds "relay" to status: the phone relay's state, on ports that have one.
   std::function<json::Value()> relay_status;
   std::function<void()> on_phone_pair_close;
-  std::function<void()> on_phone_forget;  // removes every paired phone
+  std::function<bool()> on_phone_forget;  // true after the host confirms bond removal
   // Factory reset: drops the device's tailnet identity. False when the port couldn't do that.
   std::function<bool()> on_tailnet_forget;
 
