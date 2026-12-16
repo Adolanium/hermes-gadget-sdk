@@ -416,6 +416,17 @@ https://github.com/m5stack/M5Tab5-UserDemo/tree/fe8aa051beb9385468f7e46b909e7641
 Tab5 notes of SquachWatch-CYD and OrcSDR. Only hardware facts are used; no
 vendor or project source code is copied.
 
+The Waveshare ESP32-P4-86-Panel build downloads the same esp_hosted and
+esp_wifi_remote components and esp_lcd_st7703 2.0.2, also under the Apache
+License 2.0. Its ST7703 start-up table in firmware/esp32/main/port_dsi.cpp is
+the default table of Waveshare's esp_lcd_st7703 at Waveshare-ESP32-components
+commit c98841fb730c1b9e50f86391d149c872541d0919,
+https://github.com/waveshareteam/Waveshare-ESP32-components/tree/c98841fb730c1b9e50f86391d149c872541d0919/display/lcd/esp_lcd_st7703,
+values and order unchanged, released by Waveshare under the Apache License 2.0.
+Its pin map, panel timing and start-up order are hardware facts from the
+ESP32-P4-WIFI6-Touch-LCD-4B board support package at the same commit and the
+manufacturer's wiki.
+
 The CrowPanel P4 hardware pin map, DSI timings, backlight polarity and STC8
 register layout are hardware facts referenced from Elecrow V1.1 commit
 6c7c851f3105349dc24b12ad058655ba6afa98ee. See the pinned URLs in

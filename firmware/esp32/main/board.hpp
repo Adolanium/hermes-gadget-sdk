@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "battery_curve.hpp"
+#include "mic_eq.hpp"
 
 namespace hgp {
 
@@ -56,7 +57,7 @@ struct RgbPanelConfig {
 // MIPI-DSI panel controller. Only meaningful when bus.type == Type::Dsi.
 // St7123 uses Espressif esp_lcd_st7123 1.0.2 and that component's default init.
 // St7121 uses esp_lcd_st7121 1.0.1 and its default init (M5Stack Tab5, 2026 glass).
-enum class DsiController { Ek79007, Jd9365, St7123, St7121 };
+enum class DsiController { Ek79007, Jd9365, St7123, St7121, St7703 };
 
 // A MIPI-DSI panel: a serial bus on dedicated SoC pins (no GPIO numbers), a
 // PHY that needs its own internal LDO rail, and a DPI clock. The CrowPanel and
@@ -200,6 +201,11 @@ struct CodecAudioConfig {
   MicCodec mic = MicCodec::Es7210;
   bool stereo32 = false;      // two 32-bit I2S slots per frame instead of one 16-bit slot
   bool rmnm_mics = false;     // the ES7210 sends four 16-bit channels R M N M; average the M slots (ws185.hpp)
+  // With rmnm_mics: 1 or 3 records only the microphone in that slot; 0 averages both.
+  uint8_t rmnm_slot = 0;
+  // A fixed correction for the enclosure (hg::MicEq), applied to the mono capture.
+  const hg::Biquad* mic_eq = nullptr;
+  uint8_t mic_eq_stages = 0;
   bool speaker_pa = false;    // CodecSpeaker drives `pa`, not esp_codec_dev (see CodecAudio::begin)
   bool dac_fade_ramp = false; // ES8311 speaker only: its DAC ramps volume on mute/unmute (reg 0x37)
   bool dac_mclk = true;       // false: the ES8311 derives its clock from BCLK

@@ -255,11 +255,14 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
 // --------------------------------------------------------------------------
 // Microphone
 
-bool CodecMic::begin(esp_codec_dev_handle_t dev, bool rmnm, const CodecAudio::MicLink& link) {
+bool CodecMic::begin(esp_codec_dev_handle_t dev, const CodecAudioConfig& cfg, const CodecAudio::MicLink& link) {
   if (!dev) return false;
   dev_ = dev;
   link_ = link;
+  const bool rmnm = cfg.rmnm_mics;
   rmnm_ = rmnm;
+  rmnm_slot_ = (cfg.rmnm_slot == 1 || cfg.rmnm_slot == 3) ? cfg.rmnm_slot : 0;
+  eq_.set(cfg.mic_eq, cfg.mic_eq_stages);
   if (rmnm) {
     raw_ = static_cast<int16_t*>(heap_caps_malloc(kMicChunk * 4 * sizeof(int16_t), MALLOC_CAP_8BIT));
     if (!raw_) return false;
@@ -287,6 +290,7 @@ void CodecMic::task(void* arg) {
     CodecMic* mic;
     bool power_up() {
       esp_codec_dev_sample_info_t fs = mic->link_.format;
+      mic->eq_.reset();  // no filter memory from the previous recording
       if (esp_codec_dev_open(mic->dev_, &fs) != ESP_CODEC_DEV_OK) {
         ESP_LOGW(TAG, "microphone did not start");
         return false;
@@ -307,7 +311,11 @@ void CodecMic::task(void* arg) {
       void* data = mic->rmnm_ ? static_cast<void*>(mic->raw_) : static_cast<void*>(chunk);
       const size_t bytes = mic->rmnm_ ? kMicChunk * 4 * sizeof(int16_t) : kMicChunk * sizeof(int16_t);
       if (esp_codec_dev_read(mic->dev_, data, bytes) != ESP_CODEC_DEV_OK) return false;
-      if (mic->rmnm_) hg::ws185_mono(mic->raw_, chunk, kMicChunk);
+      if (mic->rmnm_) {
+        if (mic->rmnm_slot_) hg::rmnm_slot_mono(mic->raw_, chunk, kMicChunk, mic->rmnm_slot_);
+        else hg::ws185_mono(mic->raw_, chunk, kMicChunk);
+      }
+      mic->eq_.process(chunk, kMicChunk);
       return true;
     }
     void deliver(const int16_t* chunk) { events::post(EventType::Mic, chunk, kMicChunk * sizeof(int16_t)); }
