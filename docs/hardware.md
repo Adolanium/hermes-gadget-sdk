@@ -888,6 +888,8 @@ The Bluetooth build keeps the touch interrupt active when the screen goes dark. 
 
 **Upgrading an existing watch requires one USB flash** including the new partition table. The 4 MB app slots replace the smaller slots in the old layout. An OTA update alone cannot change that layout. Back up the watch before flashing. Select **Keep settings** in the browser installer to retain Wi-Fi and pairing. Writing a full image at `0x0` erases both.
 
+**Before downgrading**, run `phone forget` on Bluetooth-capable firmware and confirm success. **Keep settings** preserves Bluetooth bonds in NVS. A factory reset on older firmware without Bluetooth can leave those bonds intact, allowing the old phone to reconnect after a later upgrade. If already downgraded, return to Bluetooth-capable firmware and confirm removal or wipe NVS, which also clears local settings. A local-only reset does not clear bonds.
+
 Two more hardware facts for anyone building on this board. The QMI8658 is mounted a quarter turn from the screen: its +x axis points to the screen's bottom, +y to its left and +z out of the back (checked by tilting the watch). The schematic's vibration motor is not fitted: there is a driver (an NPN from GPIO 18) and two pads, P1 (the AXP2101's ALDO3) and P2, for a motor.
 
 **Controls.** Hold the screen to talk, tap to answer "yes", swipe down to cancel; hold BOOT to talk as well. A short press of PWR is read from the AXP2101; holding PWR for 6 s turns the watch off in hardware.

@@ -493,7 +493,7 @@ Sanitized logs and diagnostics:
 
 The [phone app link](protocol.md#phone-app-over-bluetooth) is experimental on the AMOLED-2.06 and still needs the full checklist before release. The board also carries the [relay](protocol.md#relay-over-bluetooth); it is off on every other board. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
 
-To try it on a board, build it yourself with two changes, then flash over USB:
+Start with the board configuration below, check flash and RAM headroom, then flash over USB:
 
 1. In `firmware/esp32/main/board.cpp`, set `b.bluetooth = true;` in the board's section.
 2. Append these lines to `firmware/esp32/boards/<board>/sdkconfig.defaults`:
@@ -517,13 +517,16 @@ To try it on a board, build it yourself with two changes, then flash over USB:
 
    Without it the phone app link still works, but the relay never starts and the `link` setting acts as `wifi`.
 
+3. Check that the image fits both OTA slots with the required free space. If it does not, choose a partition table that fits the physical flash and enlarge both slots. Changing the table requires a USB upgrade. Back up first.
+4. Measure minimum free internal RAM during boot, Wi-Fi connection and voice turns. On the AMOLED-2.06 use the checked-in `partitions-16mb.csv` layout (4 MB app slots), `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y` with internal NimBLE allocation disabled, and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`. The previous internal-memory settings caused a boot crash. Use external allocation only on boards with PSRAM.
+
 Delete the generated `firmware/esp32/sdkconfig.<board>` before building, or the configuration check stops the build. A board with the flag but without these lines logs `this board enables Bluetooth, but the build has no NimBLE` and runs without the link.
 
 With no app yet, use a generic Bluetooth LE app such as nRF Connect or LightBlue. Check:
 
 1. **Boot:** the log shows `hg.phone: Bluetooth ready`. Record `diag` free memory with Bluetooth on and off.
 2. **Silence:** with no phone paired, the phone's scanner doesn't see the device.
-3. **Pairing:** **Phone app** in device settings shows the pairing screen and the device appears in the scanner. Writing to the command characteristic makes the phone ask for a code; the screen shows six digits; typing them pairs. A wrong code fails, and so does pairing after the two minutes are up or after CANCEL.
+3. **Pairing:** **Phone app** in device settings shows the pairing screen and the device appears in the scanner. Writing to the command characteristic makes the phone ask for a code; the screen shows six digits; typing them pairs. Disconnect immediately after both a successful and a failed attempt and verify the pairing screen closes. A wrong code fails, and so does pairing after the two minutes are up or after CANCEL.
 4. **Commands:** subscribe to the reply characteristic, write `status`, `get name`, `set volume 40` and `diag log`. Each reply arrives complete and ends with a `0x00` byte, including the long `diag log`.
 5. **Wi-Fi setup:** `set wifi_ssid` and `set wifi_pass` from the phone join a network.
 6. **Reconnect:** after a restart, the paired phone reconnects and sends commands without pairing again.
@@ -538,7 +541,7 @@ Use this report format:
 
 ```text
 Model / PCB revision:
-Firmware commit (with the two changes above):
+Firmware commit and board configuration:
 Phone model / OS / app used:
 Image size and free memory, Bluetooth on and off:
 Silence, pairing, wrong code, closed window:
@@ -552,7 +555,7 @@ One-hour run:
 Failed or untested steps:
 ```
 
-Attach the report to a pull request that makes the two changes for that board and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
+Attach the report to a pull request that includes the tested board configuration and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
 
 ### Bluetooth relay, first firmware (2026-12)
 

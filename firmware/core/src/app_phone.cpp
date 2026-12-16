@@ -23,6 +23,7 @@ bool App::start_phone_pairing() {
     update_model();
     return false;
   }
+  usb_bond_erase_failed_ = false;
   phone_pairing_ = true;
   phone_pair_until_ = now() + kPhonePairMs;
   phone_passkey_.clear();
