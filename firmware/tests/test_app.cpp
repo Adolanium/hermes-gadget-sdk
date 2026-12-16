@@ -42,7 +42,9 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
     dozing = d;
     ++doze_changes;
   }
+  int random_calls = 0;
   void random_bytes(uint8_t* out, size_t len) override {
+    ++random_calls;
     for (size_t i = 0; i < len; ++i) out[i] = static_cast<uint8_t>(i);
   }
   std::vector<std::string> logs;
@@ -393,6 +395,32 @@ TEST("app: first contact enrolls the key, later contact proves it with an HMAC")
   auth = r.fake.last("auth");
   CHECK(auth && !(*auth)["key"].is_string());
   CHECK_EQ((*auth)["mac"].as_string(), hg::proto::auth_mac(key.data(), key.size(), r.app.device_id(), "n2"));
+}
+
+TEST("app: console recovery defers a missing or invalid key until a healthy boot") {
+  for (const std::string stored : {"", "invalid!", "YQ=="}) {
+    Rig r;
+    if (!stored.empty()) r.fake.kv["device_key"] = stored;
+    const auto before = r.fake.get("device_key");
+    r.app.begin(false);
+    CHECK_EQ(r.fake.random_calls, 0);
+    CHECK(r.fake.get("device_key") == before);
+    CHECK(r.app.device_id().empty());
+    CHECK(r.app.console("set server ws://new:8765/gadget") == "@ok server");
+    r.app.on_network(true, "unexpected");
+    r.advance(1500);
+    CHECK_EQ(r.fake.connects, 0);
+
+    hg::App healthy(r.hal, Rig::touch_profile());
+    healthy.begin(true);
+    CHECK_EQ(r.fake.random_calls, 1);
+    CHECK(!healthy.device_id().empty());
+    CHECK(r.fake.get("device_key") != before);
+    hg::App recovery(r.hal, Rig::touch_profile());
+    recovery.begin(false);
+    CHECK_EQ(r.fake.random_calls, 1);
+    CHECK_EQ(recovery.device_id(), healthy.device_id());
+  }
 }
 
 TEST("app: the device key persists across restarts") {

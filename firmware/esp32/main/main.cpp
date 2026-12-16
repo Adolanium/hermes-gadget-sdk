@@ -789,7 +789,7 @@ extern "C" void app_main(void) {
     g_wifi.retry_now();
   };
 #endif
-  app.begin();
+  app.begin(g_wifi.radio());  // console recovery may have skipped radio startup
   g_sdlog.set_enabled(app.sd_log());  // the stored setting wins over the default
 #if !CONFIG_HG_BOARD_ESP32_CYD
   g_touch.set_wakes(app.touch_wake());
