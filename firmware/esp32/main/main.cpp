@@ -406,7 +406,9 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::Phone:
       if (ev.len == sizeof(hgp::PhoneSample)) {
         const auto* phone = reinterpret_cast<const hgp::PhoneSample*>(ev.data);
-        // Pairing outcomes close the app's window even if the phone already disconnected.
+        // A result can outlive the connection, but not the window that issued its passkey.
+        if (phone->kind != hgp::PhoneSample::Kind::Status &&
+            !hgp::PhoneLink::current_pairing(phone->window)) break;
         switch (phone->kind) {
           case hgp::PhoneSample::Kind::Passkey:
             if (hgp::PhoneLink::allows_command(ev.generation)) app.on_phone_passkey(phone->passkey);

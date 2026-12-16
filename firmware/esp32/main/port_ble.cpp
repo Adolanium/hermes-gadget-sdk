@@ -47,6 +47,7 @@ void PhoneLink::close_pairing() {}
 bool PhoneLink::forget() { return false; }
 bool PhoneLink::allows_command(uint32_t) { return false; }
 bool PhoneLink::current_generation(uint32_t) { return false; }
+bool PhoneLink::current_pairing(uint32_t) { return false; }
 void PhoneLink::set_name(const std::string&) {}
 
 #else
@@ -81,7 +82,8 @@ enum class EraseResult { Failed, Pairing, Cleared };
 std::atomic<EraseResult> g_erase_result{EraseResult::Failed};
 bool g_erase_failed = false;  // app task: a failed write may leave RAM and flash out of sync
 bool g_started = false;  // app task: begin() succeeded
-std::atomic<bool> g_synced{false}, g_pairing{false};
+std::atomic<bool> g_synced{false};
+uint32_t g_pairing_window = 0;  // host task, captured alongside g_pairing_conn
 std::atomic<uint16_t> g_conn{kNone};
 uint16_t g_pairing_conn = kNone;  // host task only: the connection shown a passkey
 uint8_t g_own_addr_type = 0;
@@ -104,7 +106,7 @@ int bonds() {
 }
 
 void post(PhoneSample::Kind kind, uint32_t passkey = 0) {
-  PhoneSample s{kind, passkey, 0, false};
+  PhoneSample s{kind, passkey, g_pairing_window, 0, false};
   if (kind == PhoneSample::Kind::Status) {
     s.paired = static_cast<uint8_t>(bonds());
     s.connected = g_conn.load() != kNone;
@@ -128,7 +130,7 @@ int on_gap(ble_gap_event* event, void*);
 void advertise() {
   if (!g_synced || g_access.revoked() || g_conn.load() != kNone) return;
   ble_gap_adv_stop();
-  const bool pairing = g_pairing.load();
+  const bool pairing = g_access.window() != 0;
   if (!pairing && bonds() == 0) return;
 
   std::string name;
@@ -220,14 +222,16 @@ int on_gap(ble_gap_event* event, void*) {
 
     case BLE_GAP_EVENT_PASSKEY_ACTION: {
       const uint16_t conn = event->passkey.conn_handle;
-      if (event->passkey.params.action != BLE_SM_IOACT_DISP || !g_pairing) {
-        ESP_LOGW(TAG, "pairing refused: %s", g_pairing ? "the phone asked for another method" : "pairing is closed");
+      const auto window = g_access.window();
+      if (event->passkey.params.action != BLE_SM_IOACT_DISP || !window) {
+        ESP_LOGW(TAG, "pairing refused: %s", window ? "the phone asked for another method" : "pairing is closed");
         ble_gap_terminate(conn, BLE_ERR_AUTH_FAIL);
         return 0;
       }
       ble_sm_io io = {};
       io.action = BLE_SM_IOACT_DISP;
       io.passkey = esp_random() % 1000000;
+      g_pairing_window = window;
       g_pairing_conn = conn;
       ble_sm_inject_io(conn, &io);
       post(PhoneSample::Kind::Passkey, io.passkey);
@@ -245,7 +249,7 @@ int on_gap(ble_gap_event* event, void*) {
       }
       // Pairing that finishes after the window closed (CANCEL while the phone
       // still asked for the code) isn't kept either.
-      const bool closed_too_soon = pairing_conn && !g_pairing;
+      const bool closed_too_soon = pairing_conn && !g_access.accepts_result(g_pairing_window);
       if (event->enc_change.status == 0 && d.sec_state.authenticated && d.sec_state.bonded && !closed_too_soon) {
         if (pairing_conn) {
           ESP_LOGI(TAG, "phone paired");
@@ -267,7 +271,7 @@ int on_gap(ble_gap_event* event, void*) {
 
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
       // A phone that forgot this device pairs again, but only while pairing is open.
-      if (!g_pairing) return BLE_GAP_REPEAT_PAIRING_IGNORE;
+      if (!g_access.window()) return BLE_GAP_REPEAT_PAIRING_IGNORE;
       ble_gap_conn_desc d;
       if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &d) == 0) ble_store_util_delete_peer(&d.peer_id_addr);
       return BLE_GAP_REPEAT_PAIRING_RETRY;
@@ -431,24 +435,24 @@ bool PhoneLink::open_pairing() {
     if (g_conn.load() != kNone || g_erase_result != EraseResult::Cleared) return false;
     g_access.resume_pairing();
   }
-  g_pairing = true;
+  g_access.open_window();
   ESP_LOGI(TAG, "pairing open");
   schedule(&g_update_ev);
   return true;
 }
 
 void PhoneLink::close_pairing() {
-  if (!g_started || !g_pairing.exchange(false)) return;
+  if (!g_started || !g_access.close_window()) return;
   ESP_LOGI(TAG, "pairing closed");
   schedule(&g_update_ev);
 }
 
+bool PhoneLink::current_pairing(uint32_t window) { return g_access.accepts_result(window); }
 bool PhoneLink::current_generation(uint32_t generation) { return g_access.current(generation); }
 bool PhoneLink::allows_command(uint32_t generation) { return g_access.allows(generation); }
 
 bool PhoneLink::forget() {
   g_access.revoke();
-  g_pairing = false;
   if (!g_started || !g_synced || g_erase_failed) return false;
   g_erase_result = EraseResult::Failed;
   schedule(&g_forget_ev);

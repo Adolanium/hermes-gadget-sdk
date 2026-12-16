@@ -5396,6 +5396,25 @@ TEST("phone: Wi-Fi setup, a question and failed pairing each end the window") {
   CHECK_EQ(r.app.model().hint, std::string("Phone pairing failed"));
 }
 
+TEST("phone: delayed pairing outcomes survive disconnect but cannot close a newer window") {
+  hg::PhoneAccess access;
+  access.open_window();
+  const auto first = access.window();
+  access.connection_changed();
+  CHECK(access.accepts_result(first));
+  access.open_window();  // USB reopened pairing before the old result was dispatched
+  const auto second = access.window();
+  CHECK(!access.accepts_result(first));
+  CHECK(access.accepts_result(second));
+  CHECK(access.close_window());
+  CHECK(!access.accepts_result(second));
+  access.open_window();
+  const auto third = access.window();
+  access.revoke();
+  CHECK(!access.accepts_result(third));
+  CHECK(!access.accepts_result(0));
+}
+
 TEST("phone: queued commands expire at forget and never survive connection reuse") {
   hg::PhoneAccess access;
   const auto ticket = access.generation();
