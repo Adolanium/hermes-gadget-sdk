@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import shutil
 import struct
 import sys
 import zipfile
@@ -27,6 +28,7 @@ def _load(name: str):
 check_config = _load("check_config")
 check_size = _load("check_size")
 package_release = _load("package_release")
+pio_checks = _load("pio_checks")
 stage_idf_build = _load("stage_idf_build")
 
 
@@ -133,6 +135,59 @@ def test_size_check_needs_an_app_partition(tmp_path):
     app = tmp_path / "app.bin"
     app.write_bytes(b"\0")
     assert check_size.main(["--app", str(app), "--partitions", str(table)]) == 2
+
+
+class _FakePioEnv:
+    def __init__(self, vars_map: dict[str, str]):
+        self._vars = vars_map
+
+    def subst(self, expr: str) -> str:
+        out = expr
+        for key, value in self._vars.items():
+            out = out.replace(f"${key}", value)
+        return out
+
+
+def test_pio_checks_lowers_size_floor_only_when_tailnet_is_enabled(tmp_path):
+    project = tmp_path / "esp32"
+    build = project / ".pio" / "build" / "amoled-175c"
+    build.mkdir(parents=True)
+    env = _FakePioEnv({
+        "PROJECT_DIR": str(project),
+        "BUILD_DIR": str(build),
+        "PIOENV": "amoled-175c",
+        "PYTHONEXE": sys.executable,
+    })
+
+    # No sdkconfig yet: keep the 10% floor.
+    cmd = pio_checks.size_check_command(str(build / "firmware.bin"), env)
+    assert "--min-free" not in cmd
+
+    # Unset / commented out: still keep the 10% floor.
+    sdkconfig = project / "sdkconfig.amoled-175c"
+    sdkconfig.write_text("# CONFIG_HG_TAILNET is not set\n", encoding="utf-8")
+    assert "--min-free" not in pio_checks.size_check_command(str(build / "firmware.bin"), env)
+
+    # Tailnet enabled in sdkconfig.<env>: pass --min-free 5.
+    sdkconfig.write_text("CONFIG_HG_TAILNET=y\n", encoding="utf-8")
+    cmd = pio_checks.size_check_command(str(build / "firmware.bin"), env)
+    assert cmd[-2:] == ["--min-free", "5"]
+
+    # End-to-end via _check_size: 7% free fails at default 10% and passes with --min-free 5.
+    (project / "tools").mkdir()
+    shutil.copyfile(TOOLS / "check_size.py", project / "tools" / "check_size.py")
+    table = build / "partitions.bin"
+    table.write_bytes(_table((0x00, 0x10, "ota_0", 1000 * 1024)))
+    app = build / "firmware.bin"
+    app.write_bytes(b"\0" * (930 * 1024))
+    assert pio_checks._check_size([str(app)], None, env) == 0
+    sdkconfig.write_text("# CONFIG_HG_TAILNET is not set\n", encoding="utf-8")
+    assert pio_checks._check_size([str(app)], None, env) == 1
+
+    # Fallback to $BUILD_DIR/sdkconfig when sdkconfig.<env> is absent.
+    sdkconfig.unlink()
+    (build / "sdkconfig").write_text("CONFIG_HG_TAILNET=y\n", encoding="utf-8")
+    assert pio_checks._check_size([str(app)], None, env) == 0
 
 
 # partitions.csv as built: (type, subtype, label, offset, size)
