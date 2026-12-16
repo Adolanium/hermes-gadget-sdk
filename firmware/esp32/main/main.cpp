@@ -1030,8 +1030,7 @@ extern "C" void app_main(void) {
       report_network(app);
       if (g_link.switch_if_wanted())
         app.on_transport_closed(g_link.active() == hg::LinkPath::Phone ? "leaving the phone for Wi-Fi" : "moving to the phone");
-      // The server the app connects to: the `server` setting, or the build's default. Not during a
-      // turn: arming does a blocking host-name lookup, and switching waits for the turn anyway.
+      // Only count reachability while idle. An active turn defers switching.
       g_probe.tick(g_policy.probe_allowed() && g_link.active() == hg::LinkPath::Phone && g_link.live() &&
                        g_wifi_up && !app.link_busy(),
                    g_system.now_ms(),
