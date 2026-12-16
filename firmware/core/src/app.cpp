@@ -2430,6 +2430,8 @@ void App::on_mic_samples(const int16_t* samples, size_t count) {
 }
 
 void App::submit_text(std::string_view text) {
+  // Capture and buffered retries own the mode and request ID until audio.end.
+  if (recording_unsent()) return;
   close_setup_screens();
   wake_display();
   if (settings_open()) close_settings();
@@ -3709,6 +3711,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     return "@ok " + key;
   }
   if (cmd == "say") {
+    if (recording_unsent()) return "@error recording in progress";
     submit_text(rest);
     return "@ok say";
   }
