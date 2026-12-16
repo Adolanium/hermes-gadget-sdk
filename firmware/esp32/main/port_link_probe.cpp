@@ -52,13 +52,19 @@ void WifiProbe::finish(bool reached, uint32_t now_ms, hg::LinkPolicy& policy) {
   policy.wifi_probe(reached, now_ms);
 }
 
+void WifiProbe::disarm(uint32_t now_ms, hg::LinkPolicy& policy) {
+  if (!armed_) return;
+  reset();
+  policy.wifi_probe(false, now_ms);
+  armed_ = false;
+  resolved_ = false;
+  // Let the worker finish without reusing its slot or accepting an answer
+  // from the previous network, even when the hostname hasn't changed.
+  discard_lookup_ = lookup.state != Lookup::Idle;
+}
+
 void WifiProbe::tick(bool armed, uint32_t now_ms, const std::function<std::string()>& server_url, hg::LinkPolicy& policy) {
-  if (!armed) {  // the address and the lookup's backoff stay for the next time
-    reset();
-    if (armed_) policy.wifi_probe(false, now_ms);  // require fresh evidence after a pause
-    armed_ = false;
-    return;
-  }
+  if (!armed) return disarm(now_ms, policy);
   if (!armed_) {
     armed_ = true;
     next_at_ = now_ms;
@@ -85,6 +91,10 @@ void WifiProbe::tick(bool armed, uint32_t now_ms, const std::function<std::strin
         port_ = port;
         if (lookup.state == Lookup::Done) {
           lookup.state = Lookup::Idle;
+          if (discard_lookup_) {
+            discard_lookup_ = false;
+            return;
+          }
           if (lookup.host == host) {
             resolved_ = lookup.found;
             if (resolved_) ipv4_ = lookup.address.s_addr;

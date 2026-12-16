@@ -1170,19 +1170,20 @@ class BleRelayTransport final : public hg::Transport {
 // While the phone carries the session and Wi-Fi is up: whether Hermes's host
 // accepts a TCP connection over Wi-Fi again (port_link_probe.cpp). Polled from
 // the app loop without waiting for DNS or TCP. A short-lived worker resolves
-// host names. The cached address and retry backoff survive pauses.
+// host names. Only the resolver retry backoff survives pauses.
 class WifiProbe {
  public:
   static constexpr uint32_t kEveryMs = 5000;
   static constexpr uint32_t kTimeoutMs = 3000;
   static constexpr uint32_t kLookupRetryMs = 30000;  // bound retries on an unhealthy resolver
   ~WifiProbe() { reset(); }
+  void disarm(uint32_t now_ms, hg::LinkPolicy& policy);
   void tick(bool armed, uint32_t now_ms, const std::function<std::string()>& server_url, hg::LinkPolicy& policy);
 
  private:
   void finish(bool reached, uint32_t now_ms, hg::LinkPolicy& policy);
   void reset();
-  bool armed_ = false, resolved_ = false, lookup_failed_ = false;
+  bool armed_ = false, resolved_ = false, lookup_failed_ = false, discard_lookup_ = false;
   int sock_ = -1;
   uint32_t next_at_ = 0, started_ = 0, lookup_failed_at_ = 0;
   std::string url_;

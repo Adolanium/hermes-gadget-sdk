@@ -436,6 +436,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       if (hgp::board_config().bluetooth) {
         g_wifi_up = false;
         g_wifi_detail = text ? text : "";
+        g_probe.disarm(g_system.now_ms(), g_policy);  // down and up can arrive between ticks
         g_policy.wifi_changed(false, g_system.now_ms());
         report_network(app);
       } else
@@ -452,6 +453,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       if (hgp::board_config().bluetooth) {
         g_wifi_up = false;
         g_wifi_detail = text ? text : "";
+        g_probe.disarm(g_system.now_ms(), g_policy);  // down and up can arrive between ticks
         g_policy.wifi_changed(false, g_system.now_ms());
         report_network(app);
       } else

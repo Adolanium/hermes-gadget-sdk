@@ -559,6 +559,10 @@ Failed or untested steps:
 
 Attach the report to a pull request that includes the tested board configuration and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
 
+### Bluetooth relay network change test
+
+With a working phone relay in `auto`, switch between two Wi-Fi networks where the same Hermes hostname resolves to different addresses. Keep the old address accepting TCP and the new one unreachable. Check that the watch asks the resolver again and stays on the phone when the resolver returns the new address. Repeat with the original lookup still in flight at disconnect. Restore the new endpoint and verify that only successful checks on the new network count toward switching back.
+
 ### Bluetooth relay, first firmware (2026-12)
 
 Waveshare ESP32-S3-Touch-AMOLED-2.06 at commit `0819555` (branch `ble-relay`). The phone was an iPhone running the GadgetBLESpike test app (Mercury branch `spike/gadget-ble`), already bonded to the watch. GadgetBLESpike reads the relay characteristic and opens the channel when the flag rises, but it doesn't speak the relay protocol. So each check stops at the watch's `open` frame.
