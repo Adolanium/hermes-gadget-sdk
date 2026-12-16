@@ -557,13 +557,13 @@ Found during the check, for a follow-up:
 
 ### Bluetooth relay, end to end (2026-12-15)
 
-Waveshare ESP32-S3-Touch-AMOLED-2.06 at firmware commit `c8eabdf` (branch `ble-relay`; build `e1fc39c6`), iPhone 17 Pro Max running Mercury at commit `154ce5b` (branch `gadget-relay`), Hermes with the gadget plugin at `8eb65f0`. GadgetBLESpike was removed first. The watch's Hermes address was a LAN IP over `ws://`.
+Waveshare ESP32-S3-Touch-AMOLED-2.06 at firmware commit `c8eabdf` (branch `ble-relay`; build `e1fc39c6`), iPhone 17 Pro Max running Mercury at commit `154ce5b` (branch `gadget-relay`), Hermes with the gadget plugin's Homebrew libopus fix (#375). GadgetBLESpike was removed first. The watch's Hermes address was a LAN IP over `ws://`.
 
 - **`link phone`, foreground:** `relay channel open`, then `hg: online (paired)`; `status.relay.active` true.
 - **Voice turn:** works. Three faults had to be fixed first, each found on this hardware:
   - **The first relayed mic frame reset the watch** (`stack overflow in task main`): `opus_encode` needs about 28 KB of stack and ran on the app task with about 15 KB free. Fixed in `c8eabdf` (an `hg-opus` task with a 48 KB PSRAM stack; a relayed turn peaked at about 24 KB of it).
   - **Replies skipped and the session timed out:** the phone could send only about 6 KB/s (one 512-byte SDU per round trip at the 30 ms interval). On each connect Hermes sends the face and thumbnails (100+ KB), and Mercury queued everything, pongs included, in one FIFO, so the watch's ping timeout ended every session before the pictures finished; the queue's tail then reached the next session mid-frame (`decode: bad frame from the phone`). Fixed in Mercury `154ce5b` (whole frames, pings and pongs first, a finished session's frames dropped) and firmware `c8eabdf` (4096-byte SDU: about 25 KB/s; the face sync now takes about 17 s, once).
-  - **Hermes sent PCM16** (48 KB/s at 24 kHz) because its standalone Python didn't find Homebrew's libopus: replies played at 0.52x real time with 82 underruns. Fixed in `8eb65f0`; with Opus (about 2.7 KB/s) replies play at 0.99x real time with 0 underruns.
+  - **Hermes sent PCM16** (48 KB/s at 24 kHz) because its standalone Python didn't find Homebrew's libopus: replies played at 0.52x real time with 82 underruns. Fixed in #375; with Opus (about 2.7 KB/s) replies play at 0.99x real time with 0 underruns.
 - **Encode time:** `encode_max_us` reached 42,368 µs for a 40 ms frame (usually under 27 ms). No recording lost a frame, but the encoder has no headroom at complexity 2.
 - **Memory:** internal free about 44 KB during relayed turns; `internal_min_free` 19,068 after the clean build's boot. PSRAM free about 3.5 MB.
 - **Phone locked 15 minutes, then a turn:** works, 0 underruns, about 10 s from the end of speech to the end of the reply.
