@@ -566,7 +566,7 @@ When Wi-Fi can't reach Hermes, the phone app opens the WebSocket for the device 
 
 **Pings.** Each side sends `ping` every 10 s and answers the other's with `pong`. When the fourth ping falls due with three still unanswered, about 40 s after the last `pong`, the device ends the session with `closed` and the reason `timeout`.
 
-**Choosing the link.** The `link` setting is `auto` (the default), `wifi` or `phone`; `wifi` and `phone` use only that link. With `auto` the device keeps Wi-Fi until it has been down, or its connection attempts have failed, for 10 s and a bonded phone is connected; then it connects through the phone. It goes back to Wi-Fi once its Wi-Fi can open a TCP connection to Hermes's host for 10 s. It never switches during a recording, a turn or playback. `status` includes the `relay` object on these boards:
+**Choosing the link.** The `link` setting is `auto` (the default), `wifi` or `phone`; `wifi` and `phone` use only that link. With `auto` the device keeps Wi-Fi until it has been down, or its connection attempts have failed, for 10 s and a bonded phone is connected; then it connects through the phone. It goes back to Wi-Fi once its Wi-Fi can open a TCP connection to Hermes's host for 10 s. It keeps the same link during a recording, a turn, playback or a firmware update. After a pause in reachability checks, the recovery interval starts again. `status` includes the `relay` object on these boards:
 
 ```json
 "relay": {"link": "auto", "active": false, "since_ms": 0, "last_error": "", "encode_max_us": 0}

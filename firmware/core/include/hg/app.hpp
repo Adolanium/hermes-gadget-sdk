@@ -317,9 +317,9 @@ class App {
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
   // reply has finished playing. The port keeps Wi-Fi at full power until it ends.
   bool in_turn() const { return mode_ != Mode::Idle; }
-  // Recording, waiting for or playing a reply, or holding an unsent recording:
-  // the port must not move the session to another link now.
-  bool link_busy() const { return in_turn() || speaking() || recording_held(); }
+  // Recording, waiting for or playing a reply, holding an unsent recording
+  // or updating firmware: keep the session on the same link.
+  bool link_busy() const { return in_turn() || speaking() || recording_held() || ota_ != Ota::Idle; }
   // Reporting a TALK press starts something no release can take back: the open
   // tap-mode recording is sent, or the question on screen is answered (a choice,
   // TALK picks). A board whose only OK key doubles as CANCEL asks this before it

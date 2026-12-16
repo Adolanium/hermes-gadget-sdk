@@ -31,6 +31,7 @@ void WifiProbe::finish(bool reached, uint32_t now_ms, hg::LinkPolicy& policy) {
 void WifiProbe::tick(bool armed, uint32_t now_ms, const std::function<std::string()>& server_url, hg::LinkPolicy& policy) {
   if (!armed) {  // the address and the lookup's backoff stay for the next time
     reset();
+    if (armed_) policy.wifi_probe(false, now_ms);  // require fresh evidence after a pause
     armed_ = false;
     return;
   }

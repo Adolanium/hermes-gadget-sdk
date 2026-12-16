@@ -141,6 +141,7 @@ bool post(EventType type, const void* data = nullptr, size_t len = 0, uint32_t g
 // post_copied() takes ev.data, and frees it (logged and counted) when the queue is full.
 uint8_t* copy(const void* data, size_t len);
 bool post_copied(const Event& ev);
+bool pending();
 bool receive(Event& out, TickType_t wait);
 void release(Event& ev);
 // {waiting, peak, depth, dropped} for `diag`: a full queue drops touches, keys and audio.
@@ -1086,11 +1087,11 @@ class BleRelayTransport final : public hg::Transport {
   bool send_binary(const uint8_t* data, size_t len) override;
   void close() override;
   uint32_t generation() const { return gen_.load(); }
-  // True once if the current session ended. Backs up the RelayClosed event, which
-  // a full event queue can drop; harmless when that event was delivered too.
+  // Drain payloads already in the queue before reporting a dropped close.
   bool take_lost() {
-    const uint32_t g = lost_.exchange(0);
-    return g && g == gen_.load();
+    uint32_t g = lost_.load();
+    if (!g || events::pending() || !lost_.compare_exchange_strong(g, 0)) return false;
+    return g == gen_.load();
   }
   bool session_open() const;
   std::string last_error() const;

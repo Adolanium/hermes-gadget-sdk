@@ -92,3 +92,21 @@ TEST("link transport: no switch while busy") {
   r.inputs.busy = true;
   CHECK(!r.link.switch_if_wanted());
 }
+
+TEST("link transport: a disappearing phone never starts a Wi-Fi session in phone mode") {
+  Rig r;
+  r.policy.set_mode(hg::LinkMode::Phone);
+  r.inputs.phone_ready = false;
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(!r.link.live());
+  CHECK(r.link.active() == hg::LinkPath::None);
+  CHECK(!r.link.send_text("x"));
+  CHECK(!r.link.send_binary(nullptr, 0));
+  r.link.close();
+  CHECK_EQ(r.wifi.connects, 0);
+  CHECK_EQ(r.wifi.texts, 0);
+  CHECK_EQ(r.wifi.closes, 0);
+  r.inputs.phone_ready = true;
+  r.link.connect("ws://h:1/g", "p");
+  CHECK_EQ(r.phone.connects, 1);
+}

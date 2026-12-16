@@ -54,10 +54,8 @@ class BleRelayTransport::Locked {
     made.swap(t_.pending_);
     lock_.unlock();
     for (const Event& ev : made) {
-      events::post_copied(ev);
-      // For take_lost(), should that post have been dropped. Only now: the app
-      // must not end the session before the frames queued ahead of the close.
-      if (ev.type == EventType::RelayClosed) t_.lost_ = ev.generation;
+      // A queued close must be delivered after earlier payloads, never by the fallback.
+      if (!events::post_copied(ev) && ev.type == EventType::RelayClosed) t_.lost_ = ev.generation;
     }
   }
   Locked(const Locked&) = delete;

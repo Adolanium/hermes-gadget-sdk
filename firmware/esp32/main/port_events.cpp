@@ -110,6 +110,8 @@ bool post(EventType type, const void* data, size_t len, uint32_t generation, Con
   return true;
 }
 
+bool pending() { return queue && uxQueueMessagesWaiting(queue) != 0; }
+
 bool post_copied(const Event& ev) { return enqueue(ev, pdMS_TO_TICKS(20)); }
 
 hg::json::Value stats() {

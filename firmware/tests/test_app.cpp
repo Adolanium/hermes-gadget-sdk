@@ -1353,12 +1353,15 @@ TEST("ota: an authorized image streams in, is checked, and the device restarts i
   CHECK(hello && (*hello)["caps"]["ota"]["max_size"].as_int() == 64 * 1024);
 
   OtaServer s(r, 40000);
+  CHECK(!r.app.link_busy());
   std::string nonce = s.offer();
+  CHECK(r.app.link_busy());
   CHECK(!nonce.empty());
   s.begin(nonce);
   const Value* ack = r.fake.last("ota.ack");
   CHECK(ack && (*ack)["offset"].as_int() == 0);
   CHECK(upd.open);
+  CHECK(r.app.link_busy());
   CHECK_EQ(r.app.screen(), hg::Screen::Updating);
   CHECK_EQ(r.app.model().progress_permille, int16_t(0));  // nothing received yet
   CHECK(r.app.model().detail.find("9.9.9: 0% of 40 KB") != std::string::npos);

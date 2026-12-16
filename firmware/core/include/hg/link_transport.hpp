@@ -17,8 +17,8 @@ class LinkTransport final : public Transport {
                 std::function<uint32_t()> clock);
 
   void connect(const std::string& url, const std::string& subprotocol) override;
-  bool send_text(std::string_view text) override { return target().send_text(text); }
-  bool send_binary(const uint8_t* data, size_t len) override { return target().send_binary(data, len); }
+  bool send_text(std::string_view text) override { return live_ && target().send_text(text); }
+  bool send_binary(const uint8_t* data, size_t len) override { return live_ && target().send_binary(data, len); }
   void close() override;
 
   // From the port: the active transport's session opened, or ended.

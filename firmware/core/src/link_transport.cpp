@@ -11,15 +11,17 @@ LinkTransport::LinkTransport(Transport& wifi, Transport& phone, LinkPolicy& poli
 void LinkTransport::connect(const std::string& url, const std::string& subprotocol) {
   if (live_) ended(!opened_);  // a reconnect over a session that never opened is a failure
   const LinkPath want = policy_.next(inputs_(), clock_());
-  active_ = want == LinkPath::None ? LinkPath::Wifi : want;
+  active_ = want;
+  if (active_ == LinkPath::None) return;
   live_ = true;
   opened_ = false;
   target().connect(url, subprotocol);
 }
 
 void LinkTransport::close() {
+  if (!live_) return;
   target().close();
-  if (live_) ended(true);
+  ended(true);
 }
 
 void LinkTransport::on_open() {
