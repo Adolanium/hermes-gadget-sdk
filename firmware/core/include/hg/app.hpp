@@ -315,7 +315,7 @@ class App {
   static constexpr uint32_t kRecordingWaitMs = 45000;
   bool dozing() const { return dozing_; }
   bool start_wifi_setup();
-  // After a tested join. A failed write may leave partial settings, so allow a retry.
+  // After a tested join. Apply the settings together only once every write succeeds.
   bool save_wifi_setup(const WifiCredentials& credentials);
   void close_wifi_setup();
   bool wifi_setup_open() const { return !wifi_setup_text_.empty(); }

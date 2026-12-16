@@ -1001,6 +1001,7 @@ class Wifi {
   httpd_handle_t http_ = nullptr;
   std::mutex setup_mutex_;
   std::string ap_name_, ap_password_, nonce_, setup_state_;
+  unsigned setup_attempt_ = 0;  // paired with nonce_, guarded with setup_state_ by setup_mutex_
   bool accepting_setup_ = false;
   bool save_failed_ = false, closing_ap_ = false;
   uint32_t retry_close_at_ = 0;
