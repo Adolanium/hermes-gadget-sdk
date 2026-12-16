@@ -379,7 +379,8 @@ class App {
 
   // Serial-console command (provisioning, bench automation). Returns the
   // response; machine-readable lines start with '@'.
-  std::string console(std::string_view line, bool usb = false);
+  std::function<bool(uint32_t)> phone_authorized;
+  std::string console(std::string_view line, bool usb = false, uint32_t phone_generation = 0);
   // Invoked after a setting changes through the console (e.g. Wi-Fi keys).
   // The `wifi` command reports a changed network list as "wifi_nets".
   std::function<void(std::string_view key)> on_setting_changed;
@@ -538,6 +539,7 @@ class App {
   void start_listening(bool hands_free);
   void finish_listening();
   void end_held_recording();
+  bool cancel_revoked_recording();
   void cancel_listening(std::string_view why);
   // The recording buffer (profile_.recording_alloc): see rec_ below.
   bool send_audio_start();
@@ -739,6 +741,7 @@ class App {
   json::Value phone_value() const;
   // Closes the Wi-Fi setup and phone pairing screens, for what takes the screen over.
   void close_setup_screens();
+  uint32_t phone_recording_ = 0;  // generation that started TALK, zero for local input
   bool talk_held_ = false;
   bool settings_chord_fired_ = false;
   uint32_t talk_down_at_ = 0;

@@ -62,6 +62,7 @@ void App::on_phone_paired(bool ok) {
 }
 
 void App::on_phone_status(int paired, bool connected) {
+  cancel_revoked_recording();
   phones_paired_ = paired < 0 ? 0 : paired;
   phone_connected_ = connected;
   if (settings_open()) update_model();
