@@ -34,6 +34,26 @@ TEST("link: phone mode uses the phone only") {
   CHECK(p.next(in(true, false), 0) == LinkPath::None);
 }
 
+TEST("link: direct-only sessions override a saved phone preference without changing it") {
+  LinkPolicy p;
+  p.set_mode(LinkMode::Phone);
+  auto state = in(true, true);
+  state.direct_only = true;
+  CHECK(p.effective_mode(state) == LinkMode::Wifi);
+  CHECK(p.next(state, 0) == LinkPath::Wifi);
+  CHECK(!p.should_switch(LinkPath::Wifi, state, 0));
+  state.wifi_up = false;
+  CHECK(!p.available(state, 60000));
+  state.phone_ready = false;
+  state.wifi_up = true;
+  CHECK(p.next(state, 60000) == LinkPath::Wifi);
+  state.direct_only = false;
+  CHECK(p.effective_mode(state) == LinkMode::Phone);
+  CHECK(!p.available(state, 60000));
+  state.phone_ready = true;
+  CHECK(p.next(state, 60000) == LinkPath::Phone);
+}
+
 TEST("link: auto starts on Wi-Fi even with a phone connected") {
   LinkPolicy p;
   CHECK(p.mode() == LinkMode::Auto);

@@ -21,6 +21,7 @@ struct LinkInputs {
   bool wifi_up = false;      // joined a network and has an address
   bool phone_ready = false;  // a bonded phone is connected over Bluetooth
   bool busy = false;         // recording, a turn, playback or a held recording
+  bool direct_only = false;  // token or firmware confirmation requires Wi-Fi
 };
 
 class LinkPolicy {
@@ -31,6 +32,7 @@ class LinkPolicy {
 
   void set_mode(LinkMode mode) { mode_ = mode; }
   LinkMode mode() const { return mode_; }
+  LinkMode effective_mode(const LinkInputs& in) const { return in.direct_only ? LinkMode::Wifi : mode_; }
 
   void wifi_changed(bool up, uint32_t now_ms);
   void session_opened(LinkPath link);

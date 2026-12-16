@@ -113,7 +113,8 @@ uint32_t g_relay_since = 0;
 hg::LinkInputs link_inputs() {
   hg::LinkInputs in;
   in.wifi_up = g_wifi_up;
-  in.phone_ready = g_relay.server_ready() && g_phone.ready() && g_app && g_app->relay_allowed();
+  in.direct_only = !g_app || !g_app->relay_allowed();
+  in.phone_ready = g_relay.server_ready() && g_phone.ready();
   in.busy = g_app && g_app->link_busy();
   return in;
 }
@@ -135,7 +136,7 @@ void report_network(hg::App& app) {
     return;
   }
   static const std::string kPhoneUnavailable = "phone unavailable";
-  const std::string& detail = g_policy.mode() == hg::LinkMode::Phone ? kPhoneUnavailable : g_wifi_detail;
+  const std::string& detail = g_policy.effective_mode(in) == hg::LinkMode::Phone ? kPhoneUnavailable : g_wifi_detail;
   if (g_net_reported == 0 && detail == g_net_detail) return;  // compared in place: no copy per loop pass
   g_net_reported = 0;
   g_net_detail = detail;
@@ -939,7 +940,7 @@ extern "C" void app_main(void) {
     app.relay_status = [] {
       hg::json::Value v = hg::json::Value::object();
       const bool active = g_link.active() == hg::LinkPath::Phone && g_link.opened();
-      v.set("link", hg::link_mode_name(g_policy.mode()))
+      v.set("link", hg::link_mode_name(g_policy.effective_mode(link_inputs())))
           .set("active", active)
           .set("since_ms", active ? static_cast<int64_t>(g_system.now_ms() - g_relay_since) : int64_t(0))
           .set("last_error", g_relay.last_error())

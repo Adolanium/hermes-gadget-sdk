@@ -442,6 +442,17 @@ TEST("relay: no token or firmware confirmation through a phone") {
   CHECK(!token.app.relay_allowed());
   CHECK(!token.fake.last("hello"));
   CHECK(!token.fake.last("auth"));
+  CHECK_EQ(token.app.console("set token", true), std::string("@ok token"));
+  CHECK(token.app.relay_allowed());
+
+  auto profile = Rig::touch_profile();
+  profile.default_access_token = "built-in";
+  Rig built_in(profile);
+  built_in.fake.kv["link"] = "phone";
+  built_in.app.begin();
+  CHECK(!built_in.app.relay_allowed());
+  CHECK_EQ(built_in.app.console("set token", true), std::string("@ok token"));
+  CHECK(!built_in.app.relay_allowed());  // clearing storage restores the built-in token
 
   FakeUpdater upd;
   upd.pending = true;
@@ -12394,7 +12405,12 @@ TEST("profile thumbnails: a board with UP and DOWN and room asks for them too; w
 TEST("app: the link setting takes auto, wifi or phone") {
   Rig r;
   r.app.begin();
-  CHECK_EQ(r.app.console("set link phone"), std::string("@ok link"));
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  for (auto cmd : {"set link phone", "set link wifi", "set link auto", "set link"})
+    CHECK_EQ(r.app.console(cmd, false, access.generation()), std::string("@error gateway configuration requires USB"));
+  CHECK(!r.fake.kv.count("link"));
+  CHECK_EQ(r.app.console("set link phone", true), std::string("@ok link"));
   CHECK(r.app.console("get link").find("phone") != std::string::npos);
   CHECK_EQ(r.app.console("set link bluetooth"), std::string("@error link must be auto, wifi or phone"));
   CHECK_EQ(r.app.console("set link auto"), std::string("@ok link"));

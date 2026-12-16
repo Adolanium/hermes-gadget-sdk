@@ -3617,7 +3617,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     std::string key = rest.substr(0, ks);
     if (!known_setting(key)) return "@error unknown key";
     if (phone_generation && cmd == "set" &&
-        (key == "server" || key == "token" || key == "tailnet" || key == "ts_key"))
+        (key == "server" || key == "token" || key == "tailnet" || key == "ts_key" || key == "link"))
       return "@error gateway configuration requires USB";
     if (phone_generation && cmd == "set" && (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_deep_sleep"))
       return "@error Wi-Fi configuration requires USB";

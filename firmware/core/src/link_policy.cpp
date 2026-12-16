@@ -73,7 +73,7 @@ bool LinkPolicy::wifi_fallen(uint32_t now_ms) const {
 }
 
 LinkPath LinkPolicy::next(const LinkInputs& in, uint32_t now_ms) const {
-  switch (mode_) {
+  switch (effective_mode(in)) {
     case LinkMode::Wifi: return in.wifi_up ? LinkPath::Wifi : LinkPath::None;
     case LinkMode::Phone: return in.phone_ready ? LinkPath::Phone : LinkPath::None;
     case LinkMode::Auto: break;
@@ -90,7 +90,7 @@ bool LinkPolicy::should_switch(LinkPath active, const LinkInputs& in, uint32_t n
 
 bool LinkPolicy::begin_switch(LinkPath active, const LinkInputs& in, uint32_t now_ms) {
   if (!should_switch(active, in, now_ms)) return false;
-  if (mode_ == LinkMode::Auto && active == LinkPath::Phone &&
+  if (effective_mode(in) == LinkMode::Auto && active == LinkPath::Phone &&
       wifi_good_ && now_ms - wifi_good_since_ >= kSwitchMs) {
     // TCP may work where the Hermes handshake fails. Do not drop a
     // working relay for the same evidence twice on this Wi-Fi connection.

@@ -565,6 +565,8 @@ Attach the report to a pull request that includes the tested board configuration
 
 ### Bluetooth relay network change test
 
+With a token configured and a bonded phone connected, check that Bluetooth rejects `set link phone`. Save it over USB and restart. Verify that `get link` reports `phone`, `status.relay.link` reports `wifi` and Hermes connects directly. Disconnect Wi-Fi and confirm the watch stays offline. Restore Wi-Fi and confirm it reconnects directly. Repeat with a built-in token.
+
 With a working phone relay in `auto`, switch between two Wi-Fi networks where the same Hermes hostname resolves to different addresses. Keep the old address accepting TCP and the new one unreachable. Check that the watch asks the resolver again and stays on the phone when the resolver returns the new address. Repeat with the original lookup still in flight at disconnect. Restore the new endpoint and verify that only successful checks on the new network count toward switching back.
 
 ### Bluetooth relay, first firmware (2026-12)
