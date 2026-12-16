@@ -121,7 +121,11 @@ def select(project: Path, base: str | None, files: list[str] | None = None) -> d
         files = _git("diff", "--name-only", f"{base}...HEAD").split()
     if any(ALL_PATHS.match(f) for f in files):
         return result(set(every))
-    by_symbol = {b["symbol"]: name for name, b in every.items() if b["symbol"]}
+    # Revisions can share a board symbol but require different firmware images.
+    by_symbol: dict[str, set[str]] = {}
+    for name, board in every.items():
+        if board["symbol"]:
+            by_symbol.setdefault(board["symbol"], set()).add(name)
     by_dir = {b["dir"]: name for name, b in every.items()}
     picked: set[str] = set()
     shared = False
@@ -156,7 +160,7 @@ def select(project: Path, base: str | None, files: list[str] | None = None) -> d
                 shared = True
                 continue
             named = symbols[number - 1] if symbols else set(SYMBOL.findall(lines[number - 1]))
-            known = {by_symbol[s] for s in named or () if s in by_symbol}
+            known = {name for symbol in named or () for name in by_symbol.get(symbol, ())}
             if known:
                 picked |= known
             else:

@@ -1459,19 +1459,35 @@ Pins, expander sequences and panel timing follow M5Stack's own board support pac
 
 The backlight is switched on and off, not dimmed. With ESP-IDF 6.1.1 on this ESP32-P4 rev v1.3, `ledc_channel_config()` stopped the boot with a store access fault in `ledc_hal_clear_left_off_fade_param` (MTVAL 0x500d34xx), writing LEDC gamma RAM. `LcdConfig::backlight_onoff` drives the pin as a plain GPIO instead, and **Brightness** above zero means on.
 
-Build with `idf.py` (no PlatformIO env). Read the chip revision with `esptool chip-id` first and pick the matching profile:
+Both profiles use `partitions-16mb.csv` (4 MB app slots). The rev 3 image reports the board name `m5stack-tab5-rev3`, so each revision gets its own updates. These experimental builds require `idf.py` and are absent from the browser installer.
+
+Before the first install, connect the USB-C console, set `PORT` to its serial device, and save the 16 MB factory image. Check the chip revision before choosing a build. Opening the console resets the P4.
 
 ```bash
 cd firmware/esp32
+esptool --port "$PORT" chip-id
+esptool --port "$PORT" read-flash 0 ALL tab5-factory.bin
+```
+
+Once the backup succeeds, run **only the block for your chip revision**.
+
+**Rev 1.x**
+
+```bash
 idf.py -B build/m5stack-tab5 -D SDKCONFIG=build/m5stack-tab5/sdkconfig \
     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stack-tab5/sdkconfig.defaults" \
     set-target esp32p4 build
-idf.py -B build/m5stack-tab5 -p <port> flash monitor
+idf.py -B build/m5stack-tab5 -p "$PORT" flash monitor
 ```
 
-For a rev 3.x chip, use `m5stack-tab5-rev3` in all three places (`build/m5stack-tab5-rev3`, its `sdkconfig` and `boards/m5stack-tab5-rev3/sdkconfig.defaults`). The console is the USB-C port (USB Serial/JTAG); opening it resets the P4.
+**Rev 3.x**
 
-Both profiles use `partitions-16mb.csv` (4 MB app slots). Back up the factory flash before the first install (`esptool read-flash 0 ALL tab5-factory.bin`, 16 MB). The rev 3 image reports the board name `m5stack-tab5-rev3`, so an update for one chip revision is never offered to the other. Releases don't include this board, so the browser installer doesn't list it.
+```bash
+idf.py -B build/m5stack-tab5-rev3 -D SDKCONFIG=build/m5stack-tab5-rev3/sdkconfig \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stack-tab5-rev3/sdkconfig.defaults" \
+    set-target esp32p4 build
+idf.py -B build/m5stack-tab5-rev3 -p "$PORT" flash monitor
+```
 
 Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware, pairing and voice turns worked; the microSD slot, the clock and OTA are not verified, and `m5stack-tab5-rev3` was built but not run. See the [partial physical report](hardware-validation.md#m5stack-tab5-partial-physical-report).
 
