@@ -61,7 +61,7 @@ DISPLAY_SCHEMA = {
             "id": {"type": "string",
                    "description": "Optional name for this card. A later card with the same id replaces it in place."},
             "seconds": {"type": "integer", "description": "How long to show it; 0 keeps it until dismissed. Default 20."},
-            "device": _DEVICE_PARAM,
+            "gadget": _DEVICE_PARAM,
         },
         "required": [],
     },
@@ -81,7 +81,7 @@ ASK_SCHEMA = {
                         "description": "2 to 6 short answers, one line each."},
             "seconds": {"type": "integer",
                         "description": "How long to wait for the answer, up to 300. Default 60."},
-            "device": _DEVICE_PARAM,
+            "gadget": _DEVICE_PARAM,
         },
         "required": ["question", "options"],
     },
@@ -98,7 +98,7 @@ ACTION_SCHEMA = {
         "properties": {
             "action": {"type": "string", "description": "Action name as listed by the device."},
             "args": {"type": "object", "description": "Arguments matching the action's parameter schema."},
-            "device": _DEVICE_PARAM,
+            "gadget": _DEVICE_PARAM,
         },
         "required": ["action"],
     },
@@ -117,7 +117,7 @@ SPEAK_SCHEMA = {
         "type": "object",
         "properties": {
             "text": {"type": "string", "description": "What to say."},
-            "device": _DEVICE_PARAM,
+            "gadget": _DEVICE_PARAM,
         },
         "required": ["text"],
     },
@@ -141,7 +141,7 @@ PLAY_SCHEMA = {
                        "description": "Loudness of this playback, 1-100 percent of the source's level. Default 100. "
                                       "The speaker's own volume is the device's speaker.volume action."},
             "title": {"type": "string", "description": "Optional short name shown on the screen."},
-            "device": _DEVICE_PARAM,
+            "gadget": _DEVICE_PARAM,
         },
         "required": [],
     },
@@ -173,7 +173,7 @@ WIDGET_SCHEMA = {
             "state": {"type": "string", "enum": ["ok", "warn", "bad"], "description": "Colours it green, yellow or red."},
             "ttl_s": {"type": "number", "description": "Seconds until it disappears unless set again. Give one "
                                                        "for data that goes stale."},
-            "device": {"type": "string", "description": "Gadget name or device id. Omit for every gadget."},
+            "gadget": {"type": "string", "description": "Gadget name or device id. Omit for every gadget."},
         },
         "required": [],
     },
@@ -197,7 +197,7 @@ INTERPRET_SCHEMA = {
                                "speaks first comes first. Omit when stopping.",
             },
             "stop": {"type": "boolean", "description": "true leaves interpreter mode."},
-            "device": _DEVICE_PARAM,
+            "gadget": _DEVICE_PARAM,
         },
         "required": [],
     },
@@ -254,7 +254,7 @@ def _resolve(adapter, ref: str | None):
         return sessions[0], None
     if not sessions:
         return None, "no gadget is connected"
-    return None, "several gadgets are connected; pass device: " + ", ".join(s.name for s in sessions)
+    return None, "several gadgets are connected; pass gadget: " + ", ".join(s.name for s in sessions)
 
 
 def _row_cols(session) -> int | None:
@@ -284,7 +284,7 @@ def gadget_display(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("device"))
+    session, err = _resolve(adapter, args.get("gadget"))
     if err:
         return _error(err)
     if (err := _usable(session)):
@@ -340,7 +340,7 @@ def gadget_ask(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("device"))
+    session, err = _resolve(adapter, args.get("gadget"))
     if err:
         return _error(err)
     if (err := _usable(session)):
@@ -399,7 +399,7 @@ def gadget_action(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("device"))
+    session, err = _resolve(adapter, args.get("gadget"))
     if err:
         return _error(err)
     if session is None:
@@ -439,7 +439,7 @@ def gadget_speak(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("device"))
+    session, err = _resolve(adapter, args.get("gadget"))
     if err:
         return _error(err)
     if (err := _usable(session)):
@@ -475,7 +475,7 @@ def gadget_play(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("device"))
+    session, err = _resolve(adapter, args.get("gadget"))
     if err:
         return _error(err)
     if (err := _usable(session)):
@@ -527,7 +527,7 @@ def gadget_widget(args: dict, **_kw) -> str:
     if store is None:
         return _error("the gadget dashboard is turned off (platforms.gadget.extra.dashboard)")
     device, where = None, "every gadget"
-    ref = str(args.get("device") or "").strip()
+    ref = str(args.get("gadget") or "").strip()
     if ref:  # an enrolled gadget, connected or not: it gets the widget when it next connects
         known = adapter.hub.store.devices()
         matches = [d for d, rec in known.items() if d == ref or (rec.get("name") or "").lower() == ref.lower()]
@@ -571,7 +571,7 @@ def gadget_interpret(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("device"))
+    session, err = _resolve(adapter, args.get("gadget"))
     if err:
         return _error(err)
     if (err := _usable(session)):
