@@ -56,7 +56,7 @@ platforms:
 
 `battery_log: true` writes each paired device's battery readings to `<hermes home>/plugin-data/gadget/battery/<device id>.csv`: a row every 30 seconds, and at once when the power source changes, with the time, `battery_mv`, `battery_percent`, `charging`, `external_power` and `battery_present`. Devices that report no battery voltage or percentage add nothing. A file that reaches 8 MB moves to `<device id>.1.csv`, replacing the previous one. Use a log of a full discharge, from a full charge to shutdown with USB unplugged, to check or fit a board's voltage-to-percent estimate. It is off by default and the gateway needs a restart after changing it.
 
-`opus_bitrate` (24000 by default) sends spoken replies as Opus to devices whose firmware decodes it (`caps.speaker.formats`). It needs libopus on the Hermes host (`libopus0` on Debian and Ubuntu, `opus` on Arch and Homebrew), loaded through ctypes with no Python package; without it, or with `opus_bitrate: 0`, replies go out as PCM16 as before. At 24 kbps a reply takes about a tenth of PCM16's 256 kbps, which keeps playback smooth on a phone hotspot or a slow Wi-Fi link.
+`opus_bitrate` (24000 by default) sends spoken replies as Opus to devices whose firmware decodes it (`caps.speaker.formats`). It needs libopus on the Hermes host (`libopus0` on Debian and Ubuntu, `opus` on Arch and Homebrew), loaded through ctypes with no Python package; without it, or with `opus_bitrate: 0`, replies go out as PCM16 as before. On macOS, if the loader cannot find libopus by name, the plugin also checks the Homebrew library directories under `/opt/homebrew` and `/usr/local`. At 24 kbps a reply takes about a tenth of PCM16's 256 kbps, which keeps playback smooth on a phone hotspot or a slow Wi-Fi link.
 
 Secrets go in `~/.hermes/.env`, following Hermes's rule that `.env` is only for secrets:
 
@@ -195,7 +195,7 @@ In interpreter mode a gadget translates between two languages instead of answeri
 
 **No agent turn.** The person holding the gadget may be a stranger, so the adapter makes no `MessageEvent` for what they say. It runs the three steps itself, with Hermes's own services:
 
-1. **Speech-to-text.** `tools.transcription_tools.transcribe_audio`, the function the gateway uses for voice messages, with the recording's language fixed through the `pre_transcription` hook, as for [`stt_language`](#fix-the-language-of-gadget-speech). The recording is deleted when it returns.
+1. **Speech-to-text.** The gateway’s `transcribe_audio` function from `speech.transcription.transcriber` (or `tools.transcription_tools` on earlier Hermes versions), with the recording's language fixed through the `pre_transcription` hook, as for [`stt_language`](#fix-the-language-of-gadget-speech). The recording is deleted when it returns.
 2. **Translation.** `ctx.llm.complete(...)`, Hermes's completion API for plugins (`agent/plugin_llm.py`), on the model the profile is configured with. The request is two messages: a system prompt that asks for the translation and nothing else, and the text with its direction. The API takes messages only; it has no parameter for tools.
 3. **Speech.** `tools.tts_tool.text_to_speech_tool`, as for a message sent outside a turn, played to the device.
 

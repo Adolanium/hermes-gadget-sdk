@@ -149,9 +149,9 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(raw or b"{}")
             messages = body.get("messages") or []
             summary.update(model=body.get("model"), tools=sorted(t.get("function", {}).get("name", "") for t in body.get("tools") or []),
-                           user=_last_user_text(messages)[-200:], interpreter=is_interpreting(messages),
+                           user=_last_user_text(messages), interpreter=is_interpreting(messages),
                            # the conversation so far, to check what a chat's history holds
-                           history=" | ".join(_text_of(m) for m in messages if m.get("role") != "system")[-4000:])
+                           history=" | ".join(_text_of(m) for m in messages if m.get("role") != "system"))
         elif path.endswith("/audio/transcriptions"):
             summary.update(language=_form_field(raw, "language"))
         self._record(summary)
@@ -174,8 +174,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json(404, {"error": {"message": f"unsupported path {path}"}})
 
     def _record(self, summary: dict) -> None:
+        # A context note can follow the user's words. Truncating here can hide both
+        # the turn under test and an earlier message the interpreter must never see.
         Handler.requests_log.append(summary)
         if Handler.log_file:
+            if "user" in summary:
+                summary = dict(summary, user=summary["user"][-200:], history=summary["history"][-4000:])
             with open(Handler.log_file, "a", encoding="utf-8") as f:
                 f.write(json.dumps(summary) + "\n")
 
