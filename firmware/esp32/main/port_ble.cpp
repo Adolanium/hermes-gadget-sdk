@@ -16,6 +16,7 @@
 #include <cstring>
 #include <mutex>
 
+#include "hg/phone_access.hpp"
 #include "esp_random.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
@@ -43,7 +44,8 @@ bool PhoneLink::begin(const std::string&) {
 }
 bool PhoneLink::open_pairing() { return false; }
 void PhoneLink::close_pairing() {}
-void PhoneLink::forget() {}
+bool PhoneLink::forget() { return false; }
+bool PhoneLink::allows_command(uint32_t) { return false; }
 void PhoneLink::set_name(const std::string&) {}
 
 #else
@@ -65,12 +67,17 @@ ble_gatt_svc_def g_svcs[2];
 uint16_t g_reply_handle = 0;
 
 struct Line {
+  uint32_t generation;
   uint16_t conn;
   uint16_t len;
   char text[kMaxLine + 1];
 };
 QueueHandle_t g_lines = nullptr;
 
+hg::PhoneAccess g_access;
+SemaphoreHandle_t g_erased = nullptr;
+std::atomic<bool> g_erase_ok{false};
+bool g_erase_failed = false;  // app task: a failed write may leave RAM and flash out of sync
 bool g_started = false;  // app task: begin() succeeded
 std::atomic<bool> g_synced{false}, g_pairing{false};
 std::atomic<uint16_t> g_conn{kNone};
@@ -100,12 +107,13 @@ void post(PhoneSample::Kind kind, uint32_t passkey = 0) {
     s.paired = static_cast<uint8_t>(bonds());
     s.connected = g_conn.load() != kNone;
   }
-  events::post(EventType::Phone, &s, sizeof(s));
+  events::post(EventType::Phone, &s, sizeof(s), g_access.generation());
 }
 
 // A connection the console may be used from: encrypted with a paired phone's
 // passkey-authenticated keys.
 bool trusted(uint16_t conn) {
+  if (g_access.revoked() || conn != g_conn.load()) return false;
   ble_gap_conn_desc d;
   return ble_gap_conn_find(conn, &d) == 0 && d.sec_state.encrypted && d.sec_state.authenticated &&
          d.sec_state.bonded;
@@ -116,7 +124,7 @@ int on_gap(ble_gap_event* event, void*);
 // Host task. Advertises fast while pairing is open, slowly (about once a second)
 // for a paired phone to reconnect, and not at all otherwise. One phone at a time.
 void advertise() {
-  if (!g_synced || g_conn.load() != kNone) return;
+  if (!g_synced || g_access.revoked() || g_conn.load() != kNone) return;
   ble_gap_adv_stop();
   const bool pairing = g_pairing.load();
   if (!pairing && bonds() == 0) return;
@@ -152,15 +160,20 @@ void on_update(ble_npl_event*) { advertise(); }
 
 void on_drop(ble_npl_event*) {
   const uint16_t conn = g_conn.load();
-  if (conn != kNone) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
+  if (g_access.revoked() && conn != kNone) ble_gap_terminate(conn, BLE_ERR_REM_USER_CONN_TERM);
 }
 
 void on_forget(ble_npl_event*) {
-  ble_store_clear();
-  ESP_LOGI(TAG, "paired phones removed");
-  post(PhoneSample::Kind::Status);
-  if (g_conn.load() != kNone) ble_npl_callout_reset(&g_drop, ble_npl_time_ms_to_ticks32(kForgetDropMs));
-  else advertise();
+  ble_gap_adv_stop();
+  int peers = -1, local = -1;
+  // A pairing still in flight can write new keys after the erase. Never
+  // acknowledge it as complete. The owner can retry after disconnecting.
+  g_erase_ok = g_pairing_conn == kNone && ble_store_clear() == 0 &&
+               ble_store_util_count(BLE_STORE_OBJ_TYPE_PEER_SEC, &peers) == 0 && peers == 0 &&
+               ble_store_util_count(BLE_STORE_OBJ_TYPE_OUR_SEC, &local) == 0 && local == 0;
+  if (g_conn.load() != kNone && ble_npl_callout_reset(&g_drop, ble_npl_time_ms_to_ticks32(kForgetDropMs)) != 0)
+    on_drop(nullptr);
+  xSemaphoreGive(g_erased);
 }
 
 void schedule(ble_npl_event* event) { ble_npl_eventq_put(nimble_port_get_dflt_eventq(), event); }
@@ -172,12 +185,19 @@ int on_gap(ble_gap_event* event, void*) {
         advertise();
         return 0;
       }
+      if (g_access.revoked()) {
+        ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        return 0;
+      }
+      g_access.connection_changed();
       g_conn = event->connect.conn_handle;
       ESP_LOGI(TAG, "phone connected");
       post(PhoneSample::Kind::Status);
       return 0;
 
     case BLE_GAP_EVENT_DISCONNECT:
+      ble_npl_callout_stop(&g_drop);
+      g_access.connection_changed();
       g_conn = kNone;
       if (g_pairing_conn == event->disconnect.conn.conn_handle) {
         g_pairing_conn = kNone;
@@ -251,6 +271,7 @@ int on_access(uint16_t conn, uint16_t, ble_gatt_access_ctxt* ctxt, void*) {
   if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_UNLIKELY;
   if (!trusted(conn)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
   Line line;
+  line.generation = g_access.generation();
   line.conn = conn;
   uint16_t len = OS_MBUF_PKTLEN(ctxt->om);
   if (len == 0 || len > kMaxLine) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
@@ -264,13 +285,15 @@ int on_access(uint16_t conn, uint16_t, ble_gatt_access_ctxt* ctxt, void*) {
 
 // Notifies `reply` and a closing NUL in pieces that fit the link's MTU, waiting
 // for buffers when NimBLE runs out.
-void send_reply(uint16_t conn, std::string reply) {
+void send_reply(uint16_t conn, uint32_t generation, std::string reply) {
   reply.push_back('\0');
-  const size_t chunk = ble_att_mtu(conn) > 3 ? ble_att_mtu(conn) - 3 : 20;
+  const uint16_t mtu = ble_att_mtu(conn);
+  const size_t chunk = mtu > 3 ? mtu - 3 : 20;
   for (size_t at = 0; at < reply.size();) {
     const size_t n = std::min(chunk, reply.size() - at);
     int rc = BLE_HS_ENOMEM;
     for (int tries = 0; tries < 200 && rc == BLE_HS_ENOMEM; ++tries) {
+      if (generation != g_access.generation() || conn != g_conn.load()) return;
       os_mbuf* om = ble_hs_mbuf_from_flat(reply.data() + at, static_cast<uint16_t>(n));
       rc = om ? ble_gatts_notify_custom(conn, g_reply_handle, om) : BLE_HS_ENOMEM;  // frees om either way
       if (rc == BLE_HS_ENOMEM) vTaskDelay(pdMS_TO_TICKS(10));
@@ -287,10 +310,11 @@ void worker(void*) {
   Line line;
   for (;;) {
     if (xQueueReceive(g_lines, &line, portMAX_DELAY) != pdTRUE) continue;
+    if (!g_access.allows(line.generation)) continue;
     // The same path as the serial console (port_console.cpp).
     ConsoleRequest* req = ConsoleRequest::create();
     std::string reply;
-    if (!events::post(EventType::Console, line.text, line.len, 0, req)) {
+    if (!events::post(EventType::Console, line.text, line.len, line.generation, req)) {
       req->release();  // nobody will answer: drop the app task's share too
       reply = "@error device busy";
     } else if (!req->wait(kReplyWaitMs)) {
@@ -299,7 +323,8 @@ void worker(void*) {
       reply = req->reply();
     }
     req->release();
-    if (line.conn == g_conn.load()) send_reply(line.conn, std::move(reply));
+    // The final reply may leave after revocation, but only on this connection.
+    send_reply(line.conn, line.generation, std::move(reply));
   }
 }
 
@@ -312,6 +337,8 @@ void on_sync() {
 }
 
 void on_reset(int reason) {
+  g_access.connection_changed();
+  g_conn = kNone;
   g_synced = false;
   ESP_LOGW(TAG, "Bluetooth host reset (%d)", reason);
 }
@@ -328,6 +355,8 @@ bool PhoneLink::begin(const std::string& name) {
     std::lock_guard<std::mutex> lock(g_name_mutex);
     g_name = name;
   }
+  g_erased = xSemaphoreCreateBinary();
+  if (!g_erased) return false;
   g_lines = xQueueCreate(2, sizeof(Line));
   if (!g_lines || xTaskCreate(worker, "hg_phone", 4096, nullptr, 4, nullptr) != pdPASS) {
     ESP_LOGE(TAG, "out of memory for the phone link");
@@ -379,7 +408,7 @@ bool PhoneLink::begin(const std::string& name) {
   ble_store_config_init();
   ble_npl_event_init(&g_update_ev, on_update, nullptr);
   ble_npl_event_init(&g_forget_ev, on_forget, nullptr);
-  ble_npl_callout_init(&g_drop, nimble_port_get_dflt_eventq(), on_drop, nullptr);
+  if (ble_npl_callout_init(&g_drop, nimble_port_get_dflt_eventq(), on_drop, nullptr) != 0) return false;
   nimble_port_freertos_init(host_task);
   g_started = true;
   ESP_LOGI(TAG, "Bluetooth ready");
@@ -387,7 +416,11 @@ bool PhoneLink::begin(const std::string& name) {
 }
 
 bool PhoneLink::open_pairing() {
-  if (!g_started || !g_synced) return false;
+  if (!g_started || !g_synced || g_erase_failed) return false;
+  if (g_access.revoked()) {
+    if (g_conn.load() != kNone || !g_erase_ok) return false;
+    g_access.resume_pairing();
+  }
   g_pairing = true;
   ESP_LOGI(TAG, "pairing open");
   schedule(&g_update_ev);
@@ -400,8 +433,18 @@ void PhoneLink::close_pairing() {
   schedule(&g_update_ev);
 }
 
-void PhoneLink::forget() {
-  if (g_started) schedule(&g_forget_ev);
+bool PhoneLink::allows_command(uint32_t generation) { return g_access.allows(generation); }
+
+bool PhoneLink::forget() {
+  g_access.revoke();
+  g_pairing = false;
+  if (!g_started || !g_synced || g_erase_failed) return false;
+  g_erase_ok = false;
+  schedule(&g_forget_ev);
+  // The app is the only caller. A timed-out completion must never satisfy
+  // another request, nor can an empty RAM store prove a failed NVS erase.
+  g_erase_failed = xSemaphoreTake(g_erased, pdMS_TO_TICKS(1500)) != pdTRUE || !g_erase_ok;
+  return !g_erase_failed;
 }
 
 void PhoneLink::set_name(const std::string& name) {

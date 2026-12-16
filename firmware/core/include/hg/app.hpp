@@ -368,7 +368,7 @@ class App {
   // These run on the app task. on_phone_pair returns false when Bluetooth can't start.
   std::function<bool()> on_phone_pair;
   std::function<void()> on_phone_pair_close;
-  std::function<void()> on_phone_forget;  // removes every paired phone
+  std::function<bool()> on_phone_forget;  // true after the host confirms bond removal
   // Factory reset: drops the device's tailnet identity. False when the port couldn't do that.
   std::function<bool()> on_tailnet_forget;
 

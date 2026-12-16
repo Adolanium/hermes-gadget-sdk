@@ -3474,7 +3474,8 @@ std::string App::console(std::string_view raw) {
     if (rest == "pair close") { close_phone_pairing(); return "@ok phone pairing closed"; }
     if (rest == "forget") {
       close_phone_pairing();
-      if (on_phone_forget) on_phone_forget();
+      if (!on_phone_forget || !on_phone_forget())
+        return "@error phone forget: bond removal unconfirmed; restart and retry over USB";
       on_phone_status(0, false);
       return "@ok phone forget";
     }
@@ -3648,6 +3649,11 @@ std::string App::console(std::string_view raw) {
   }
   if (cmd == "forget-key" || cmd == "factory-reset") {
     if (!hal_.storage) return "@error no storage";
+    if (cmd == "factory-reset" && on_phone_forget) {
+      close_phone_pairing();
+      if (!on_phone_forget()) return "@error factory-reset: bond removal unconfirmed; restart and retry over USB";
+      on_phone_status(0, false);
+    }
     hal_.storage->erase("device_key");
     if (cmd == "factory-reset") {
       for (const char* k : kSettingKeys) hal_.storage->erase(setting_storage_key(k));
@@ -3655,7 +3661,6 @@ std::string App::console(std::string_view raw) {
       for (const auto& k : profile_.extra_settings) hal_.storage->erase(k);
       hal_.storage->erase("wifi_nets");
       hal_.storage->erase("wifi_fast");  // where the last access point was (drivers/wifi_fast.hpp)
-      if (on_phone_forget) on_phone_forget();
       for (const char* k : kTailnetKeys) hal_.storage->erase(k);
       if (on_tailnet_forget && !on_tailnet_forget())
         return "@error " + cmd + ": the tailnet identity couldn't be scheduled for erasing; the rest is erased. Run it again";

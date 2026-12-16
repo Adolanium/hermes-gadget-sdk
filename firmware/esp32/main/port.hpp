@@ -1009,7 +1009,8 @@ class PhoneLink {
   bool begin(const std::string& name);
   bool open_pairing();
   void close_pairing();
-  void forget();  // removes every paired phone and drops a connected one
+  bool forget();  // waits for the host to confirm the erase
+  static bool allows_command(uint32_t generation);
   void set_name(const std::string& name);
 };
 

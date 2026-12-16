@@ -10,6 +10,7 @@
 #include "hg/app.hpp"
 #include "hg/crypto.hpp"
 #include "hg/font.hpp"
+#include "hg/phone_access.hpp"
 #include "hg/protocol.hpp"
 #include "hg/qr.hpp"
 #include "hg/setup.hpp"
@@ -5164,11 +5165,11 @@ namespace {
 // The port's side of phone pairing, as the hooks see it.
 struct FakePhone {
   int pair_calls = 0, close_calls = 0, forget_calls = 0;
-  bool can_pair = true;
+  bool can_pair = true, can_forget = true;
   void attach(hg::App& app) {
     app.on_phone_pair = [this] { ++pair_calls; return can_pair; };
     app.on_phone_pair_close = [this] { ++close_calls; };
-    app.on_phone_forget = [this] { ++forget_calls; };
+    app.on_phone_forget = [this] { ++forget_calls; return can_forget; };
   }
 };
 
@@ -5282,6 +5283,38 @@ TEST("phone: Wi-Fi setup, a question and failed pairing each end the window") {
   r.app.on_phone_paired(false);
   CHECK(!r.app.phone_pairing_open());
   CHECK_EQ(r.app.model().hint, std::string("Phone pairing failed"));
+}
+
+TEST("phone: queued commands expire at forget and never survive connection reuse") {
+  hg::PhoneAccess access;
+  const auto ticket = access.generation();
+  CHECK(!access.allows(0));
+  CHECK(access.allows(ticket));
+  access.revoke();
+  CHECK(!access.allows(ticket));
+  access.connection_changed();
+  CHECK(!access.allows(access.generation()));
+  access.resume_pairing();
+  CHECK(!access.allows(ticket));
+  const auto next = access.generation();
+  CHECK(access.allows(next));
+  access.connection_changed();
+  CHECK(!access.allows(next));
+}
+
+TEST("phone: an unconfirmed bond erase fails both console commands and leaves reset settings intact") {
+  Rig r;
+  FakePhone phone;
+  phone.attach(r.app);
+  phone.can_forget = false;
+  r.app.begin();
+  r.app.on_phone_status(2, true);
+  const auto before = r.fake.kv;
+  CHECK(r.app.console("phone forget").find("@error phone forget") == 0);
+  CHECK(r.app.console("phone").find(R"("paired":2)") != std::string::npos);
+  CHECK(r.app.console("factory-reset").find("@error factory-reset") == 0);
+  CHECK(r.fake.kv == before);
+  CHECK_EQ(phone.forget_calls, 2);
 }
 
 TEST("phone: Bluetooth that won't start leaves no window; forget and factory-reset remove phones") {

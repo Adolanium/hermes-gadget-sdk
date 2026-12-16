@@ -373,7 +373,10 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       app.on_mic_samples(reinterpret_cast<const int16_t*>(ev.data), ev.len / sizeof(int16_t));
       break;
     case EventType::Console:
-      ev.console->answer(app.console(std::string_view(text ? text : "", ev.len)));
+      if (ev.generation && !hgp::PhoneLink::allows_command(ev.generation))
+        ev.console->answer("@error phone disconnected");
+      else
+        ev.console->answer(app.console(std::string_view(text ? text : "", ev.len)));
       break;
     case EventType::Touch:
       if (g_gestures && ev.len == sizeof(hgp::TouchSample)) {
@@ -401,6 +404,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       }
       break;
     case EventType::Phone:
+      if (!hgp::PhoneLink::allows_command(ev.generation)) break;
       if (ev.len == sizeof(hgp::PhoneSample)) {
         const auto* phone = reinterpret_cast<const hgp::PhoneSample*>(ev.data);
         switch (phone->kind) {
@@ -732,10 +736,11 @@ extern "C" void app_main(void) {
 #endif
   };
 #if !CONFIG_HG_BOARD_ESP32_CYD
+  // A failed Bluetooth startup cannot vouch for factory-reset erasing bonds.
+  if (board.bluetooth) app.on_phone_forget = [] { return g_phone.forget(); };
   if (board.bluetooth && g_phone.begin(device_name())) {
     app.on_phone_pair = [] { return g_phone.open_pairing(); };
     app.on_phone_pair_close = [] { g_phone.close_pairing(); };
-    app.on_phone_forget = [] { g_phone.forget(); };
   }
   if (profile.tailnet) {
     g_tailnet.begin(app, device_name());
