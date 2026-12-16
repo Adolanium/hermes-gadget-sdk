@@ -86,6 +86,16 @@ def check(resolve: Callable[[str], object] = importlib.import_module) -> None:
             "update the plugin (hermes plugins install) or run that Hermes.")
 
 
+def transcriber():
+    """Load speech support only for interpreter mode, on either side of the Hermes module move."""
+    try:
+        return importlib.import_module("speech.transcription.transcriber")
+    except ModuleNotFoundError as exc:
+        if exc.name not in {"speech", "speech.transcription", "speech.transcription.transcriber"}:
+            raise  # The new module exists but one of its own dependencies is missing.
+        return importlib.import_module("tools.transcription_tools")
+
+
 # Hermes's limit for a command approval (approvals.timeout, 300 s by default). It is optional: a
 # Hermes without the function, or the standalone development server, gets the default.
 APPROVAL_TIMEOUT_DEFAULT_S = 300

@@ -195,7 +195,7 @@ In interpreter mode a gadget translates between two languages instead of answeri
 
 **No agent turn.** The person holding the gadget may be a stranger, so the adapter makes no `MessageEvent` for what they say. It runs the three steps itself, with Hermes's own services:
 
-1. **Speech-to-text.** `tools.transcription_tools.transcribe_audio`, the function the gateway uses for voice messages, with the recording's language fixed through the `pre_transcription` hook, as for [`stt_language`](#fix-the-language-of-gadget-speech). The recording is deleted when it returns.
+1. **Speech-to-text.** The gateway’s `transcribe_audio` function from `speech.transcription.transcriber` (or `tools.transcription_tools` on earlier Hermes versions), with the recording's language fixed through the `pre_transcription` hook, as for [`stt_language`](#fix-the-language-of-gadget-speech). The recording is deleted when it returns.
 2. **Translation.** `ctx.llm.complete(...)`, Hermes's completion API for plugins (`agent/plugin_llm.py`), on the model the profile is configured with. The request is two messages: a system prompt that asks for the translation and nothing else, and the text with its direction. The API takes messages only; it has no parameter for tools.
 3. **Speech.** `tools.tts_tool.text_to_speech_tool`, as for a message sent outside a turn, played to the device.
 
