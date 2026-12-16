@@ -10057,6 +10057,39 @@ TEST("recording buffer: set aside only when about 1 MB of PSRAM stays free after
   CHECK(b.fake.mic_on);
 }
 
+TEST("phone: a delayed cancel cannot stop a submitted successor turn") {
+  Rig r(buffered_profile());
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  r.bring_online(true);
+  const auto ticket = access.generation();
+  CHECK_EQ(r.app.console("talk", false, ticket), std::string("@ok talk"));
+  const char* queued = "cancel";
+  Speech sp;
+  sp.talk(r, 12);
+  CHECK_EQ(r.app.console("release", false, ticket), std::string("@ok release"));
+  CHECK(r.fake.last("audio.end") != nullptr);
+  r.server(R"({"type":"turn.start","turn":"first"})");
+  r.server(R"({"type":"turn.end","turn":"first","outcome":"success"})");
+  r.advance(500);
+  r.app.on_button(hg::Button::Talk, true);
+  sp.talk(r, 12);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(count_type(r, "audio.end"), size_t(2));
+  const auto cancels = count_type(r, "cancel");
+  auto reject = [&] {
+    CHECK_EQ(r.app.console(queued, false, ticket), std::string("@error no active phone recording"));
+    CHECK_EQ(count_type(r, "cancel"), cancels);
+    CHECK(r.app.in_turn());
+  };
+  reject();
+  r.server(R"({"type":"turn.start","turn":"second"})");
+  r.server(R"({"type":"reply.delta","turn":"second","text":"Still here"})");
+  reject();
+  CHECK_EQ(r.app.console("cancel", true), std::string("@ok cancel"));
+  CHECK_EQ(count_type(r, "cancel"), cancels + 1);
+}
+
 TEST("phone: queued commands cannot replace a wearer capture or a pending upload") {
   Rig r(buffered_profile());
   hg::PhoneAccess access;

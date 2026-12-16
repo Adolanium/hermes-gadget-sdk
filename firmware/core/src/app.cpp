@@ -3505,6 +3505,9 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     // existing phone recording may still finish while a question waits.
     const bool question = !prompt_id_.empty() || !choice_id_.empty();
     const bool owns_capture = mode_ == Mode::Listening && phone_recording_ == phone_generation;
+    // A queued cancel has no Hermes turn ID. It may stop this phone's
+    // live capture, but must never become a generic cancel after handoff.
+    if (cmd == "cancel" && !owns_capture) return "@error no active phone recording";
     const bool finishing_voice = owns_capture && (cmd == "release" || (cmd == "talk" && hands_free_));
     const bool read_only = cmd == "help" || cmd == "status" || cmd == "get" || cmd == "diag" ||
                            (cmd == "phone" && rest.empty()) ||
