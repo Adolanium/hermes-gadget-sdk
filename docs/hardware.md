@@ -1522,19 +1522,23 @@ The side button is BOOT (GPIO 35). The profile reads no buttons: hold the screen
 
 The image is built for ESP32-P4 rev 1.x only (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3`, the chip on the unit tested): read the revision with `esptool chip-id` first. A rev 3.x panel needs its own profile, which does not exist yet; this image does not boot on it.
 
-Build with `idf.py` (no PlatformIO env):
+The board uses `partitions-16mb.csv` and leaves the rest of the 32 MB flash unused. This experimental build requires `idf.py` and is absent from the browser installer.
+
+Set `PORT` to the CH343 USB-UART device (UART0, 115200 baud). Save the 32 MB factory image before you flash the panel. The backup takes about eight minutes at 921600 baud.
 
 ```bash
 cd firmware/esp32
+esptool --port "$PORT" --baud 921600 read-flash 0 ALL p4-86-factory.bin
+```
+
+Once the backup succeeds, build and flash the rev 1.x image from the same directory.
+
+```bash
 idf.py -B build/ws-p4-86-panel -D SDKCONFIG=build/ws-p4-86-panel/sdkconfig \
     -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ws-p4-86-panel/sdkconfig.defaults" \
     set-target esp32p4 build
-idf.py -B build/ws-p4-86-panel -p <port> flash monitor
+idf.py -B build/ws-p4-86-panel -p "$PORT" flash monitor
 ```
-
-The port is the board's CH343 USB-UART (UART0, 115200 baud), which is also the console.
-
-It uses `partitions-16mb.csv` and leaves the rest of the 32 MB flash unused. Back up the factory flash first (`esptool read-flash 0 ALL p4-86-factory.bin`, 32 MB, about eight minutes at 921600 baud). Releases don't include this board, so the browser installer doesn't list it.
 
 Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware and pairing work; the relay base, Ethernet, RS485, the microSD slot and OTA are not supported or not verified. See the [partial physical report](hardware-validation.md#waveshare-esp32-p4-86-panel-partial-physical-report).
 
