@@ -55,8 +55,8 @@ struct RgbPanelConfig {
 
 // MIPI-DSI panel controller. Only meaningful when bus.type == Type::Dsi.
 // St7123 uses Espressif esp_lcd_st7123 1.0.2 and that component's default init.
-// No board selects it yet.
-enum class DsiController { Ek79007, Jd9365, St7123 };
+// St7121 uses esp_lcd_st7121 1.0.1 and its default init (M5Stack Tab5, 2026 glass).
+enum class DsiController { Ek79007, Jd9365, St7123, St7121 };
 
 // A MIPI-DSI panel: a serial bus on dedicated SoC pins (no GPIO numbers), a
 // PHY that needs its own internal LDO rail, and a DPI clock. The CrowPanel and
@@ -119,6 +119,10 @@ struct LcdConfig {
   // The port reserves that band from an early constructor and the UI draws the
   // screen in bands of that size (Display::framebuffer_rows).
   uint16_t frame_rows = 0;
+  // Drive the backlight pin as a plain on/off GPIO instead of LEDC PWM (DsiDisplay).
+  // ESP-IDF 6.1's LEDC driver faults writing the gamma RAM on an ESP32-P4 v1.3
+  // (Store access fault in ledc_hal_clear_left_off_fade_param, M5Stack Tab5).
+  bool backlight_onoff = false;
 };
 
 struct I2sMicConfig {
@@ -212,7 +216,8 @@ struct CodecAudioConfig {
 };
 
 // Capacitive touch on the I2C bus: hold to talk, tap, swipe down to cancel.
-enum class TouchController { Cst9217, Box3, Ft5x06, Cst816, Gt911, Spd2010, Axs5106 };
+// St7123: the ST7123/ST7121 panels' built-in touch at 0x55 (M5Stack Tab5).
+enum class TouchController { Cst9217, Box3, Ft5x06, Cst816, Gt911, Spd2010, Axs5106, St7123 };
 
 struct TouchConfig {
   bool enabled = false;
@@ -424,6 +429,9 @@ struct BoardConfig {
   bool cores3 = false;
   bool sticks3 = false;  // the M5PM1 switches the LCD rail and the speaker amplifier
   bool stopwatch = false;  // M5IOE1 supplies/resets/amplifier and the M5PM1 (StopWatchBoard)
+  // M5Stack Tab5: two PI4IOE5V6416 expanders power the C6, release the LCD reset and
+  // switch the speaker amplifier (port_tab5.cpp). Brought up before Wi-Fi.
+  bool tab5 = false;
   // A phone companion app over Bluetooth LE (port_ble.cpp). Experimental: needs
   // the Bluetooth lines in the board's sdkconfig.defaults and stays off until the
   // board passes the checks in docs/hardware-validation.md#bluetooth.
