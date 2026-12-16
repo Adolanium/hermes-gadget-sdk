@@ -3496,6 +3496,7 @@ std::string App::console(std::string_view raw, bool usb) {
       close_phone_pairing();
       if (!on_phone_forget || !on_phone_forget())
         return "@error phone forget: bond removal unconfirmed; restart and retry over USB";
+      usb_bond_erase_failed_ = false;
       on_phone_status(0, false);
       return "@ok phone forget";
     }
@@ -3678,18 +3679,21 @@ std::string App::console(std::string_view raw, bool usb) {
   if (cmd == "forget-key" || cmd == "factory-reset") {
     const bool local = line == "factory-reset local";
     if (cmd == "factory-reset" && !rest.empty() && !local) return "@error usage: factory-reset [local]";
-    // A Bluetooth board installs forget even on startup failure, but pair only after startup.
-    const bool unavailable = on_phone_forget && !on_phone_pair;
-    if (local && (!usb || !unavailable))
-      return "@error factory-reset local requires USB and unavailable Bluetooth";
+    // The host can fail after startup. Require a failed USB reset on this boot,
+    // which also revokes phone access before local credentials can be erased.
+    if (local && (!usb || !on_phone_forget || !usb_bond_erase_failed_))
+      return "@error factory-reset local requires a failed USB bond erase";
     if (!hal_.storage) return "@error no storage";
     if (cmd == "factory-reset" && on_phone_forget && !local) {
       close_phone_pairing();
       if (!on_phone_forget()) {
-        if (usb && unavailable)
+        if (usb) {
+          usb_bond_erase_failed_ = true;
           return "@error factory-reset: bonds unconfirmed; use factory-reset local to erase only local settings";
+        }
         return "@error factory-reset: bond removal unconfirmed; restart and retry over USB";
       }
+      usb_bond_erase_failed_ = false;
       on_phone_status(0, false);
     }
     if (cmd == "factory-reset" && !hal_.storage->erase_checked("wifi_undo"))

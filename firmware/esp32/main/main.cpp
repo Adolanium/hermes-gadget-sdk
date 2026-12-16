@@ -406,15 +406,18 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::Phone:
       if (ev.len == sizeof(hgp::PhoneSample)) {
         const auto* phone = reinterpret_cast<const hgp::PhoneSample*>(ev.data);
-        // A revoked connection can still report its own disconnect.
-        const bool disconnected = phone->kind == hgp::PhoneSample::Kind::Status && !phone->connected;
-        if (disconnected ? !hgp::PhoneLink::current_generation(ev.generation)
-                         : !hgp::PhoneLink::allows_command(ev.generation)) break;
+        // Pairing outcomes close the app's window even if the phone already disconnected.
         switch (phone->kind) {
-          case hgp::PhoneSample::Kind::Passkey: app.on_phone_passkey(phone->passkey); break;
+          case hgp::PhoneSample::Kind::Passkey:
+            if (hgp::PhoneLink::allows_command(ev.generation)) app.on_phone_passkey(phone->passkey);
+            break;
           case hgp::PhoneSample::Kind::Paired: app.on_phone_paired(true); break;
           case hgp::PhoneSample::Kind::Failed: app.on_phone_paired(false); break;
-          case hgp::PhoneSample::Kind::Status: app.on_phone_status(phone->paired, phone->connected); break;
+          case hgp::PhoneSample::Kind::Status:
+            if (phone->connected ? hgp::PhoneLink::allows_command(ev.generation)
+                                 : hgp::PhoneLink::current_generation(ev.generation))
+              app.on_phone_status(phone->paired, phone->connected);
+            break;
         }
       }
       break;

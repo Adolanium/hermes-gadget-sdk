@@ -5432,6 +5432,38 @@ TEST("phone: an unconfirmed bond erase fails both console commands and leaves re
   CHECK_EQ(phone.forget_calls, 2);
 }
 
+TEST("phone: USB recovery remains available after the host fails at runtime") {
+  Rig r;
+  FakePhone phone;
+  phone.attach(r.app);
+  r.app.begin();
+  r.fake.kv["wifi_pass"] = "saved";
+  phone.can_forget = false;
+  CHECK(r.app.console("factory-reset").find("@error") == 0);
+  CHECK(r.app.console("factory-reset local", true).find("requires a failed USB") != std::string::npos);
+  CHECK(r.app.console("factory-reset", true).find("use factory-reset local") != std::string::npos);
+  CHECK(r.app.console("factory-reset local").find("@error") == 0);
+  CHECK(r.fake.kv.count("wifi_pass"));
+  CHECK(r.app.console("factory-reset local", true).find("local settings erased") != std::string::npos);
+  CHECK(!r.fake.kv.count("wifi_pass"));
+  phone.can_forget = true;
+  CHECK(r.app.console("phone forget") == "@ok phone forget");
+  CHECK(r.app.console("factory-reset local", true).find("requires a failed USB") != std::string::npos);
+}
+
+TEST("phone: disconnect before pairing result closes the window for either outcome") {
+  for (bool paired : {true, false}) {
+    Rig r;
+    FakePhone phone;
+    phone.attach(r.app);
+    r.app.begin();
+    CHECK(r.app.start_phone_pairing());
+    r.app.on_phone_status(paired ? 1 : 0, false);
+    r.app.on_phone_paired(paired);
+    CHECK(!r.app.phone_pairing_open());
+  }
+}
+
 TEST("phone: failed Bluetooth startup permits explicit USB-only local recovery") {
   Rig r;
   FakePhone phone;

@@ -239,7 +239,10 @@ int on_gap(ble_gap_event* event, void*) {
       const bool pairing_conn = conn == g_pairing_conn;
       if (pairing_conn) g_pairing_conn = kNone;
       ble_gap_conn_desc d;
-      if (ble_gap_conn_find(conn, &d) != 0) return 0;
+      if (ble_gap_conn_find(conn, &d) != 0) {
+        if (pairing_conn) post(PhoneSample::Kind::Failed);
+        return 0;
+      }
       // Pairing that finishes after the window closed (CANCEL while the phone
       // still asked for the code) isn't kept either.
       const bool closed_too_soon = pairing_conn && !g_pairing;
