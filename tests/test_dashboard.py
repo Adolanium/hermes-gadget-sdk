@@ -652,17 +652,36 @@ def test_the_widget_tool_sets_and_clears_widgets_and_wakes_the_dashboard(widget_
     assert done == {"success": True, "device": "every gadget", "widget": "weather", "shows": "Rain by 5",
                     "connected_gadgets_showing_it": ["Kitchen"]}  # the Desk draws no dashboard
     assert adapter.woken == 1
-    call({"action": "set", "name": "oven", "kind": "progress", "percent": 40, "state": "warn", "device": "kitchen"})
-    call({"name": "cal", "kind": "list", "items": ["09:00 Standup"], "device": DESK})
+    call({"action": "set", "name": "oven", "kind": "progress", "percent": 40, "state": "warn", "gadget": "kitchen"})
+    call({"name": "cal", "kind": "list", "items": ["09:00 Standup"], "gadget": DESK})
     assert [w["id"] for w in adapter._tiles.widgets(KITCHEN)] == ["weather", "oven"]
     assert [w["id"] for w in adapter._tiles.widgets(DESK)] == ["weather", "cal"]
-    listed = call({"action": "list", "device": "Kitchen"})
+    listed = call({"action": "list", "gadget": "Kitchen"})
     assert listed["device"] == "Kitchen" and [w["id"] for w in listed["widgets"]] == ["weather", "oven"]
 
     assert call({"action": "clear", "name": "oven"})["cleared"] is False  # set for the kitchen only
-    assert call({"action": "clear", "name": "oven", "device": "Kitchen"})["cleared"] is True
+    assert call({"action": "clear", "name": "oven", "gadget": "Kitchen"})["cleared"] is True
     assert call({"action": "clear"})["cleared"] is True  # every widget set for every gadget
     assert adapter._tiles.widgets(KITCHEN) == [] and [w["id"] for w in adapter._tiles.widgets(DESK)] == ["cal"]
+
+
+@pytest.mark.parametrize("selector", ["device", "gadget"])
+def test_named_widget_set_and_clear_leave_shared_rows_alone(widget_tool, selector):
+    call, adapter = widget_tool
+    call({"name": "weather", "kind": "headline", "title": "Rain"})
+    call({"name": "oven", "kind": "headline", "title": "Dinner", selector: "Kitchen"})
+    assert [w["id"] for w in adapter._tiles.widgets(DESK)] == ["weather"]
+    assert [w["id"] for w in adapter._tiles.widgets(KITCHEN)] == ["weather", "oven"]
+    assert call({"action": "clear", "gadget": "Kitchen"})["cleared"] is True
+    for device in (KITCHEN, DESK):
+        assert [w["id"] for w in adapter._tiles.widgets(device)] == ["weather"]
+
+
+def test_a_legacy_target_never_broadcasts_a_private_widget(widget_tool):
+    call, adapter = widget_tool
+    call({"name": "oven", "kind": "headline", "title": "Dinner", "device": "Kitchen"})
+    assert [w["id"] for w in adapter._tiles.widgets(KITCHEN)] == ["oven"]
+    assert adapter._tiles.widgets(DESK) == []
 
 
 def test_the_widget_tool_explains_what_it_refuses(widget_tool, monkeypatch):
@@ -676,7 +695,7 @@ def test_the_widget_tool_explains_what_it_refuses(widget_tool, monkeypatch):
                        ({"name": "x", "kind": "list", "items": list("abcde")}, "holds 4 items"),
                        ({"name": "x", "kind": "value", "value": "1", "ttl_s": -5}, "ttl must be"),
                        ({"name": "x", "kind": "value", "value": "1", "ttl_s": "soon"}, "ttl must be"),
-                       ({"name": "x", "kind": "value", "value": "1", "device": "attic"}, "no single gadget"),
+                       ({"name": "x", "kind": "value", "value": "1", "gadget": "attic"}, "no single gadget"),
                        ({"action": "shuffle"}, "action must be")):
         answer = call(args)
         assert answer["success"] is False and said in answer["error"], args

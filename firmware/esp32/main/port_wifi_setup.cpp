@@ -3,11 +3,13 @@
 #include <cstring>
 #include <cstdio>
 
+#include "esp_log.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "lwip/inet.h"
 #include "sdkconfig.h"
@@ -85,13 +87,20 @@ void Wifi::setup_status(std::string status) {
 }
 
 std::string Wifi::start_setup() {
+  if (closing_ap_) return {};
   if (!http_) {
     esp_netif_ip_info_t station{};
     auto* sta = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
     if (sta && esp_netif_get_ip_info(sta, &station) == ESP_OK && station.ip.addr &&
         (station.ip.addr & station.netmask.addr) == (inet_addr("192.168.4.1") & station.netmask.addr)) return {};
     uint8_t mac[6];
-    if (esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP) != ESP_OK) return {};
+    // The ESP32-P4 has no radio and no SoftAP MAC of its own: esp_read_mac fails there
+    // ("mac type is incorrect"). Ask the Wi-Fi coprocessor, then fall back to the base MAC.
+    if (esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP) != ESP_OK && esp_wifi_get_mac(WIFI_IF_AP, mac) != ESP_OK &&
+        esp_wifi_get_mac(WIFI_IF_STA, mac) != ESP_OK && esp_efuse_mac_get_default(mac) != ESP_OK) {
+      ESP_LOGE("hg.wifi", "Wi-Fi setup: no MAC address to name the setup network");
+      return {};
+    }
     char name[24];
     std::snprintf(name, sizeof(name), "Hermes-%02X%02X", mac[4], mac[5]);
     {
@@ -99,6 +108,7 @@ std::string Wifi::start_setup() {
       ap_name_ = name;
       ap_password_ = random_hex(8);
       nonce_ = random_hex(16);
+      setup_attempt_ = 0;
       setup_state_ = "ready";
       accepting_setup_ = true;
     }
@@ -111,6 +121,7 @@ std::string Wifi::start_setup() {
     wifi.ap.channel = 1;
     wifi.ap.pmf_cfg.capable = true;
     if (esp_wifi_set_mode(WIFI_MODE_APSTA) != ESP_OK || esp_wifi_set_config(WIFI_IF_AP, &wifi) != ESP_OK) {
+      ESP_LOGE("hg.wifi", "Wi-Fi setup: the access point could not be configured");
       stop_setup(); return {};
     }
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
@@ -153,7 +164,18 @@ void Wifi::stop_setup() {
     accepting_setup_ = false;
   }
   if (http_) { httpd_stop(http_); http_ = nullptr; }
-  esp_wifi_set_mode(WIFI_MODE_STA);
+  // The HTTP server is gone. Keep retrying in tick() if the radio is slow to switch.
+  esp_err_t mode_err = ESP_FAIL;
+  for (int attempt = 0; attempt < 3 && mode_err != ESP_OK; ++attempt) {
+    if (attempt) vTaskDelay(pdMS_TO_TICKS(100));
+    mode_err = esp_wifi_set_mode(WIFI_MODE_STA);
+  }
+  closing_ap_ = mode_err != ESP_OK;
+  if (closing_ap_) {
+    retry_close_at_ = static_cast<uint32_t>(esp_timer_get_time() / 1000) + 2000;
+    ESP_LOGE("hg.wifi", "Wi-Fi setup: could not leave AP+STA mode (%s); the setup network may stay up",
+             esp_err_to_name(mode_err));
+  }
   {
     std::lock_guard<std::mutex> lock(setup_mutex_);
     nonce_.clear();
@@ -161,7 +183,10 @@ void Wifi::stop_setup() {
     setup_state_.clear();
   }
   close_at_ = 0;
-  if (joining_) reconfigure();
+  if (joining_ || save_failed_) {
+    save_failed_ = false;
+    reconfigure();
+  }
 }
 
 esp_err_t Wifi::setup_http(httpd_req_t* req) {
@@ -180,15 +205,15 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
     auto result = hg::json::Value::object();
     {
       std::lock_guard<std::mutex> lock(self->setup_mutex_);
-      result.set("nonce", self->nonce_).set("state", self->setup_state_);
+      result.set("nonce", self->nonce_).set("state", self->setup_state_).set("attempt", self->setup_attempt_);
     }
-    result.set("ssid", self->storage_->get("wifi_ssid").value_or(CONFIG_HG_DEFAULT_WIFI_SSID));
-    result.set("server", self->storage_->get("server").value_or(CONFIG_HG_DEFAULT_SERVER_URL));
+    result.set("ssid", hg::WifiNetworks::read_setting(*self->storage_, "wifi_ssid").value_or(CONFIG_HG_DEFAULT_WIFI_SSID));
+    result.set("server", hg::WifiNetworks::read_setting(*self->storage_, "server").value_or(CONFIG_HG_DEFAULT_SERVER_URL));
     if (TailnetLink::supported()) {
       // Whether the board can reach Hermes over a tailnet, as the settings stand; never the key.
       auto tailnet = hg::json::Value::object();
-      tailnet.set("on", self->storage_->get("tailnet").value_or("off") == "on")
-          .set("key", !self->storage_->get("ts_key").value_or("").empty());
+      tailnet.set("on", hg::WifiNetworks::read_setting(*self->storage_, "tailnet").value_or("off") == "on")
+          .set("key", !hg::WifiNetworks::read_setting(*self->storage_, "ts_key").value_or("").empty());
       result.set("tailnet", tailnet);
     }
     httpd_resp_set_type(req, "application/json");
@@ -208,6 +233,7 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
     if (size <= 0) return error_response(req, "408 Request Timeout", "Request timed out. Try again.");
     received += static_cast<size_t>(size);
   }
+  unsigned attempt;
   hg::WifiCredentials credentials;
   std::string error;
   {
@@ -218,9 +244,13 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
       return error_response(req, "503 Service Unavailable", "Device busy. Try again.");
     self->accepting_setup_ = false;
     self->setup_state_ = "joining";
+    // A failed join or save lets a different phone submit before the first polls again.
+    attempt = ++self->setup_attempt_;
   }
+  auto result = hg::json::Value::object();
+  result.set("state", "joining").set("attempt", attempt);
   httpd_resp_set_type(req, "application/json");
-  return httpd_resp_sendstr(req, "{\"state\":\"joining\"}");
+  return httpd_resp_sendstr(req, result.dump().c_str());
 }
 
 }  // namespace hgp

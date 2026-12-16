@@ -219,7 +219,7 @@ void App::log(LogLevel level, std::string_view msg) {
 
 std::string App::setting(std::string_view key, std::string_view fallback) const {
   if (hal_.storage) {
-    if (auto v = hal_.storage->get(setting_storage_key(key))) return *v;
+    if (auto v = WifiNetworks::read_setting(*hal_.storage, setting_storage_key(key))) return *v;
   }
   return std::string(fallback);
 }
@@ -303,6 +303,8 @@ void App::begin() {
     log(LogLevel::Info, "generated a new device key");
   }
   device_id_ = proto::device_id_for_key(key_.data(), key_.size());
+  if (hal_.storage && !WifiNetworks::recover(*hal_.storage))
+    log(LogLevel::Warn, "Wi-Fi settings recovery pending; keeping the previous configuration");
   load_settings();
   agent_profile_ = setting("profile", "default");  // shown until Hermes confirms it; not a console setting
 
@@ -794,6 +796,7 @@ void App::h_welcome(const json::Value& m) {
   set_agent_roster(m["profiles"]);
   if (m["profile"].is_string()) set_agent_profile(m["profile"].as_string());
   profile_pending_.clear();  // the welcome says which profile answers
+  set_agent_name(m);
   // A freshly installed firmware has reached Hermes, so it can take the next update: keep it.
   if (hal_.updater && hal_.updater->pending_verify()) {
     hal_.updater->confirm();
@@ -815,6 +818,16 @@ void App::set_agent_roster(const json::Value& profiles) {
     for (const auto& p : agent_profiles_) offered = offered || p.id == thumb_slots_[i].id;
     if (!paired_ || !offered) drop_thumb(i);
   }
+}
+
+// The name the greeting uses in place of "Hermes": only from a paired welcome or `paired`, which say it
+// again each time, so an unpaired device and a renamed or unnamed profile go back to "Hermes".
+void App::set_agent_name(const json::Value& m) {
+  std::string_view name = paired_ ? m["name"].str_or("") : std::string_view();
+  size_t n = std::min<size_t>(name.size(), 24);
+  // At most 24 bytes, cut before a character, not inside one.
+  while (n < name.size() && n > 0 && (static_cast<unsigned char>(name[n]) & 0xC0) == 0x80) --n;
+  agent_name_.assign(name.substr(0, n));
 }
 
 // Hermes's offered profiles changed while the device is connected (one created, deleted or taken off the
@@ -1187,8 +1200,9 @@ void App::h_pairing(const json::Value& m) {
   unpaired_reason_.clear();
 }
 
-void App::h_paired(const json::Value&) {
+void App::h_paired(const json::Value& m) {
   paired_ = true;
+  set_agent_name(m);
   pairing_code_.clear();
   pairing_command_.clear();
   unpaired_reason_.clear();
@@ -1199,6 +1213,7 @@ void App::h_unpaired(const json::Value& m) {
   paired_ = false;
   interpret_off();
   unpaired_reason_ = m["reason"].as_string();
+  agent_name_.clear();
   if (unpaired_reason_ == "routed") {  // no code can let it in: drop one shown before
     pairing_code_.clear();
     pairing_command_.clear();
@@ -3281,8 +3296,13 @@ void App::update_model() {
     m.hero = !showing_reply;
     if (m.hero) {
       const bool switching = agent_profiles_.size() > 1;
-      m.headline = switching && agent_profile_ != "default" ? tr(Msg::ProfileGreeting, {agent_profile_name()})
-                                                            : std::string(tr(Msg::HiImHermes));
+      // Another profile by its name; the default one by its own name, when Hermes gives it one.
+      if (switching && agent_profile_ != "default")
+        m.headline = tr(Msg::ProfileGreeting, {agent_profile_name()});
+      else if (!agent_name_.empty())
+        m.headline = tr(Msg::ProfileGreeting, {agent_name_});
+      else
+        m.headline = std::string(tr(Msg::HiImHermes));
       m.detail = tr(reply_.empty() || !profile_.has_scroll_buttons ? Msg::AskMeAnything : Msg::UpShowsLastReply);
       const bool sessions = dashboard_ready_ && can_open_dashboard() && reply_.empty();
       if (sessions)
@@ -3482,7 +3502,12 @@ std::string App::console(std::string_view raw) {
     return "@error usage: phone [pair [close] | forget]";
   }
   if (cmd == "wifi-setup") {
-    if (rest == "close") { close_wifi_setup(); return "@ok Wi-Fi setup closed"; }
+    if (rest == "close") {
+      close_wifi_setup();
+      if (wifi_setup_closing && wifi_setup_closing())
+        return "@error setup network still closing; retrying, restart the device if it stays up";
+      return "@ok Wi-Fi setup closed";
+    }
     return start_wifi_setup() ? "@ok " + wifi_setup_text_ : "@error Wi-Fi setup unavailable";
   }
   if (cmd == "wifi") return wifi_command(rest);
@@ -3576,8 +3601,11 @@ std::string App::console(std::string_view raw) {
     if (key == "language" && !value.empty() && value != "auto" && !i18n::parse(value))
       return "@error language must be one of:" + language_codes();
     if (!hal_.storage) return "@error no storage";
-    if (value.empty()) hal_.storage->erase(setting_storage_key(key));
-    else if (!hal_.storage->set(setting_storage_key(key), value)) return "@error could not save " + key;
+    if ((key == "wifi_ssid" || key == "wifi_pass" || key == "server" || key == "ts_key" || key == "tailnet") &&
+        !WifiNetworks::recover(*hal_.storage)) return "@error Wi-Fi settings recovery pending";
+    if (value.empty()) {
+      if (!hal_.storage->erase_checked(setting_storage_key(key))) return "@error could not clear " + key;
+    } else if (!hal_.storage->set(setting_storage_key(key), value)) return "@error could not save " + key;
     load_settings();
     if (key == "wifi_ssid" || key == "wifi_pass") {
       // These keys hold the first saved network: bring the list in line.
@@ -3654,6 +3682,8 @@ std::string App::console(std::string_view raw) {
       if (!on_phone_forget()) return "@error factory-reset: bond removal unconfirmed; restart and retry over USB";
       on_phone_status(0, false);
     }
+    if (cmd == "factory-reset" && !hal_.storage->erase_checked("wifi_undo"))
+      return "@error could not clear Wi-Fi recovery settings";
     hal_.storage->erase("device_key");
     if (cmd == "factory-reset") {
       for (const char* k : kSettingKeys) hal_.storage->erase(setting_storage_key(k));
