@@ -373,7 +373,10 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       app.on_mic_samples(reinterpret_cast<const int16_t*>(ev.data), ev.len / sizeof(int16_t));
       break;
     case EventType::Console:
-      ev.console->answer(app.console(std::string_view(text ? text : "", ev.len)));
+      if (ev.generation && !hgp::PhoneLink::allows_command(ev.generation))
+        ev.console->answer("@error phone disconnected");
+      else
+        ev.console->answer(app.console(std::string_view(text ? text : "", ev.len), ev.generation == 0, ev.generation));
       break;
     case EventType::Touch:
       if (g_gestures && ev.len == sizeof(hgp::TouchSample)) {
@@ -403,11 +406,20 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::Phone:
       if (ev.len == sizeof(hgp::PhoneSample)) {
         const auto* phone = reinterpret_cast<const hgp::PhoneSample*>(ev.data);
+        // A result can outlive the connection, but not the window that issued its passkey.
+        if (phone->kind != hgp::PhoneSample::Kind::Status &&
+            !hgp::PhoneLink::current_pairing(phone->window)) break;
         switch (phone->kind) {
-          case hgp::PhoneSample::Kind::Passkey: app.on_phone_passkey(phone->passkey); break;
+          case hgp::PhoneSample::Kind::Passkey:
+            if (hgp::PhoneLink::allows_command(ev.generation)) app.on_phone_passkey(phone->passkey);
+            break;
           case hgp::PhoneSample::Kind::Paired: app.on_phone_paired(true); break;
           case hgp::PhoneSample::Kind::Failed: app.on_phone_paired(false); break;
-          case hgp::PhoneSample::Kind::Status: app.on_phone_status(phone->paired, phone->connected); break;
+          case hgp::PhoneSample::Kind::Status:
+            if (phone->connected ? hgp::PhoneLink::allows_command(ev.generation)
+                                 : hgp::PhoneLink::current_generation(ev.generation))
+              app.on_phone_status(phone->paired, phone->connected);
+            break;
         }
       }
       break;
@@ -744,11 +756,19 @@ extern "C" void app_main(void) {
 #endif
   };
 #if !CONFIG_HG_BOARD_ESP32_CYD
-  if (board.bluetooth && g_phone.begin(device_name())) {
-    app.on_phone_pair = [] { return g_phone.open_pairing(); };
-    app.on_phone_pair_close = [] { g_phone.close_pairing(); };
-    app.on_phone_forget = [] { g_phone.forget(); };
-  }
+  if (board.bluetooth) app.phone_authorized = hgp::PhoneLink::allows_command;
+  // A failed Bluetooth startup cannot vouch for factory-reset erasing bonds.
+  if (board.bluetooth) app.on_phone_forget = [] { return g_phone.forget(); };
+  // Older rollback images cannot enforce pending bond decisions. Leave
+  // the store untouched until this image is confirmed by the bootloader.
+  bool phone_deferred = board.bluetooth && g_updater.pending_verify();
+  auto start_phone = [&] {
+    if (g_phone.begin(device_name())) {
+      app.on_phone_pair = [] { return g_phone.open_pairing(); };
+      app.on_phone_pair_close = [] { g_phone.close_pairing(); };
+    }
+  };
+  if (board.bluetooth && !phone_deferred) start_phone();
   if (profile.tailnet) {
     g_tailnet.begin(app, device_name());
     app.on_tailnet_forget = [] { return g_tailnet.forget(); };
@@ -828,6 +848,11 @@ extern "C" void app_main(void) {
 #endif
     g_wifi.tick(app, g_system.now_ms());
 #if !CONFIG_HG_BOARD_ESP32_CYD
+    if (phone_deferred && !g_updater.pending_verify()) {
+      phone_deferred = false;
+      start_phone();
+    }
+    if (board.bluetooth && hgp::PhoneLink::take_pairing_interruption()) app.on_phone_paired(false);
     g_tailnet.tick(g_system.now_ms());
 #endif
     if (g_gestures) g_gestures->tick(g_system.now_ms());
