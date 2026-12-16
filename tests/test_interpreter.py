@@ -1628,7 +1628,7 @@ def test_only_the_turn_that_started_the_mode_on_this_gadget_finishes_its_reply(g
     # Asked in another chat while the gadget's own turn runs: that turn is not the one let through.
     env.update(HERMES_SESSION_PLATFORM="telegram", HERMES_SESSION_CHAT_ID="12345")
     adapter._turns[device_id] = "owners-turn-on-the-gadget"
-    assert call({"languages": ["es", "en"], "device": device_id})["success"]
+    assert call({"languages": ["es", "en"], "gadget": device_id})["success"]
     assert gadget.run(adapter.send(device_id, "Your balance is 2,400.")).success
     sim.run_for(0.4)
     assert "Your balance is 2,400." not in _replies(sim)

@@ -26,7 +26,7 @@ ASK_MAX_S = 300       # ...and at most: Hermes's own approval timeout
 QR_MAX_BYTES = 287    # the longest text any gadget draws as a code
 ROW_INDENT_COLS = 2   # a list row or an answer starts after a bullet: that much of text_cols is not its own
 
-_DEVICE_PARAM = {
+_GADGET_PARAM = {
     "type": "string",
     "description": "Gadget name or device id. Omit to use the gadget the user is talking through "
                    "(or the only connected gadget).",
@@ -61,7 +61,7 @@ DISPLAY_SCHEMA = {
             "id": {"type": "string",
                    "description": "Optional name for this card. A later card with the same id replaces it in place."},
             "seconds": {"type": "integer", "description": "How long to show it; 0 keeps it until dismissed. Default 20."},
-            "gadget": _DEVICE_PARAM,
+            "gadget": _GADGET_PARAM,
         },
         "required": [],
     },
@@ -81,7 +81,7 @@ ASK_SCHEMA = {
                         "description": "2 to 6 short answers, one line each."},
             "seconds": {"type": "integer",
                         "description": "How long to wait for the answer, up to 300. Default 60."},
-            "gadget": _DEVICE_PARAM,
+            "gadget": _GADGET_PARAM,
         },
         "required": ["question", "options"],
     },
@@ -98,7 +98,7 @@ ACTION_SCHEMA = {
         "properties": {
             "action": {"type": "string", "description": "Action name as listed by the device."},
             "args": {"type": "object", "description": "Arguments matching the action's parameter schema."},
-            "gadget": _DEVICE_PARAM,
+            "gadget": _GADGET_PARAM,
         },
         "required": ["action"],
     },
@@ -117,7 +117,7 @@ SPEAK_SCHEMA = {
         "type": "object",
         "properties": {
             "text": {"type": "string", "description": "What to say."},
-            "gadget": _DEVICE_PARAM,
+            "gadget": _GADGET_PARAM,
         },
         "required": ["text"],
     },
@@ -141,7 +141,7 @@ PLAY_SCHEMA = {
                        "description": "Loudness of this playback, 1-100 percent of the source's level. Default 100. "
                                       "The speaker's own volume is the device's speaker.volume action."},
             "title": {"type": "string", "description": "Optional short name shown on the screen."},
-            "gadget": _DEVICE_PARAM,
+            "gadget": _GADGET_PARAM,
         },
         "required": [],
     },
@@ -197,7 +197,7 @@ INTERPRET_SCHEMA = {
                                "speaks first comes first. Omit when stopping.",
             },
             "stop": {"type": "boolean", "description": "true leaves interpreter mode."},
-            "gadget": _DEVICE_PARAM,
+            "gadget": _GADGET_PARAM,
         },
         "required": [],
     },
@@ -230,6 +230,12 @@ def _run(adapter, coro, timeout: float | None = None) -> Any:
         # on screen is withdrawn.
         future.cancel()
         raise
+
+
+def _target(args: dict) -> str | None:
+    # Only advertise gadget. A saved call may still reach us with the old key
+    # on Hermes builds that forward it. Never widen a named widget to every screen.
+    return args.get("gadget") or args.get("device")
 
 
 def _resolve(adapter, ref: str | None):
@@ -284,7 +290,7 @@ def gadget_display(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("gadget"))
+    session, err = _resolve(adapter, _target(args))
     if err:
         return _error(err)
     if (err := _usable(session)):
@@ -340,7 +346,7 @@ def gadget_ask(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("gadget"))
+    session, err = _resolve(adapter, _target(args))
     if err:
         return _error(err)
     if (err := _usable(session)):
@@ -399,7 +405,7 @@ def gadget_action(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("gadget"))
+    session, err = _resolve(adapter, _target(args))
     if err:
         return _error(err)
     if session is None:
@@ -439,7 +445,7 @@ def gadget_speak(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("gadget"))
+    session, err = _resolve(adapter, _target(args))
     if err:
         return _error(err)
     if (err := _usable(session)):
@@ -475,7 +481,7 @@ def gadget_play(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("gadget"))
+    session, err = _resolve(adapter, _target(args))
     if err:
         return _error(err)
     if (err := _usable(session)):
@@ -527,7 +533,7 @@ def gadget_widget(args: dict, **_kw) -> str:
     if store is None:
         return _error("the gadget dashboard is turned off (platforms.gadget.extra.dashboard)")
     device, where = None, "every gadget"
-    ref = str(args.get("gadget") or "").strip()
+    ref = str(_target(args) or "").strip()
     if ref:  # an enrolled gadget, connected or not: it gets the widget when it next connects
         known = adapter.hub.store.devices()
         matches = [d for d, rec in known.items() if d == ref or (rec.get("name") or "").lower() == ref.lower()]
@@ -571,7 +577,7 @@ def gadget_interpret(args: dict, **_kw) -> str:
     adapter = _adapter()
     if adapter is None:
         return _error("gadget hub is not running in this process")
-    session, err = _resolve(adapter, args.get("gadget"))
+    session, err = _resolve(adapter, _target(args))
     if err:
         return _error(err)
     if (err := _usable(session)):

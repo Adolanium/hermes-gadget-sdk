@@ -285,6 +285,8 @@ Hermes asks before destructive commands (`/new`, `/undo`), costly model switches
 
 Hermes keeps the core tool schema narrow. Plugin tools are therefore deferred behind its tool-search bridge (`tool_search` / `tool_describe` / `tool_call`), and their names and descriptions appear in the bridge's manifest. A model invokes `gadget_action` through `tool_call`, and the end-to-end test exercises exactly that. The per-device context names the available actions so the model knows they exist.
 
+To target a specific gadget, pass its name or id as `gadget`, for example `gadget_speak` with `{"gadget": "Kitchen", "text": "Dinner is ready."}`. Earlier Hermes builds reserve the input `device` for choosing where a tool runs. Update saved calls to use `gadget`. Tool results still identify the target as `device`.
+
 The eight tools:
 
 | Tool | What it does |
@@ -322,7 +324,7 @@ The tool refuses a device without a speaker, one waiting for pairing, one in int
 | `stop` | `true` stops what `gadget_play` is playing |
 | `volume` | 1 to 100: the level of this playback, as a percentage of the source's own. The speaker's volume is still the device's `speaker.volume` action |
 | `title` | A short name for the notice on the screen; the file name or the host otherwise |
-| `device` | Which gadget, as for the other tools |
+| `gadget` | Which gadget, as for the other tools |
 
 How it plays:
 
@@ -351,7 +353,7 @@ What it may open:
 | `kind` | `value`, `progress`, `list` or `headline` |
 | `label`, `value`, `unit`, `percent`, `items`, `title`, `text`, `state` | The widget's fields, as in the [protocol](protocol.md#widgets) |
 | `ttl_s` | Seconds until the widget disappears unless it is set again |
-| `device` | A gadget's name or id, connected or not. Without it the widget is for every gadget |
+| `gadget` | A gadget's name or id, connected or not. Without it the widget is for every gadget |
 
 - The tool does not take the screen and does not wait for a device: the gateway sends the changed dashboard to connected gadgets at once, and to the others when they connect or their screens light up.
 - The limits are the CLI's: eight widgets for a gadget, counting the shared ones with its own, four list items, and text cut to the device's line. A widget for every gadget is refused when it would give any gadget a ninth, and the error names that gadget, so a shared widget never displaces a gadget's own. `ttl_s` is a positive number of seconds.
