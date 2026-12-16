@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import ctypes.util
 import logging
+import sys
 from typing import Optional
 
 log = logging.getLogger(__name__)
@@ -28,7 +29,11 @@ def _load() -> Optional[ctypes.CDLL]:
     if _tried:
         return _lib
     _tried = True
-    for name in (ctypes.util.find_library("opus"), "libopus.so.0", "libopus.dylib", "opus.dll"):
+    # Homebrew's folders last: a standalone Python (Hermes's own) doesn't search them.
+    names = (ctypes.util.find_library("opus"), "libopus.so.0", "libopus.dylib", "opus.dll")
+    if sys.platform == "darwin":
+        names += ("/opt/homebrew/lib/libopus.dylib", "/usr/local/lib/libopus.dylib")
+    for name in names:
         if not name:
             continue
         try:
