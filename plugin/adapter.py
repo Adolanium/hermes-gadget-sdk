@@ -1305,9 +1305,9 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             return ("this Hermes gives plugins no model access (ctx.llm), which interpreter mode translates "
                     "with; update Hermes")
         try:
-            from tools.transcription_tools import transcribe_audio
             from tools.tts_tool import text_to_speech_tool  # noqa: F401
 
+            transcribe_audio = compat.transcriber().transcribe_audio
             if "source" not in inspect.signature(transcribe_audio).parameters:
                 raise ImportError("transcribe_audio takes no source")
         except Exception as exc:
@@ -1589,7 +1589,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         The recording may be a stranger's voice and no turn refers to it, so it is not kept: the
         worker that writes the file also deletes it, once the transcription has returned. That
         holds when this task is cancelled or times out meanwhile, since the worker runs on."""
-        from tools.transcription_tools import transcribe_audio
+        transcribe_audio = compat.transcriber().transcribe_audio
 
         def work() -> dict:
             fd, path = tempfile.mkstemp(prefix="gadget_interpret_", suffix=".wav")
