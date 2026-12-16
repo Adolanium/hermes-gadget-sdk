@@ -36,6 +36,7 @@ class LinkPolicy {
   void session_opened(LinkPath link);
   void session_failed(LinkPath link, uint32_t now_ms);
   // While the phone carries the session: whether Hermes's host accepted a TCP connection over Wi-Fi.
+  bool probe_allowed() const { return mode_ == LinkMode::Auto && !probe_spent_; }
   void wifi_probe(bool reached, uint32_t now_ms);
 
   LinkPath next(const LinkInputs& in, uint32_t now_ms) const;
@@ -51,6 +52,7 @@ class LinkPolicy {
   LinkMode mode_ = LinkMode::Auto;
   bool wifi_bad_ = false;  // Wi-Fi down, or its last attempt failed, since wifi_bad_since_
   uint32_t wifi_bad_since_ = 0;
+  bool probe_spent_ = false;  // one automatic recovery until Wi-Fi disconnects or a WebSocket opens
   bool wifi_good_ = false;  // the Wi-Fi check has succeeded since wifi_good_since_
   uint32_t wifi_good_since_ = 0;
   bool phone_failed_ = false;  // the last phone attempt failed; try Wi-Fi once before it again

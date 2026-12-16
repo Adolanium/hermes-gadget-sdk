@@ -42,6 +42,14 @@ void ble_relay_on_sync() {
   if (g_self) g_self->on_sync();
 }
 
+void ble_relay_on_reset() {
+  if (g_self) g_self->on_reset();
+}
+
+void ble_relay_revoke() {
+  if (g_self) g_self->revoke();
+}
+
 // RelayLink's events fire under mutex_, which the app task (the queue's reader)
 // may be waiting for: posting there could stall both. They are copied into
 // pending_ instead and posted, in order, once the lock is released. Each task
@@ -54,9 +62,25 @@ class BleRelayTransport::Locked {
     std::vector<Event> made;
     made.swap(t_.pending_);
     lock_.unlock();
-    for (const Event& ev : made) {
-      // A queued close must be delivered after earlier payloads, never by the fallback.
-      if (!events::post_copied(ev) && ev.type == EventType::RelayClosed) t_.lost_ = ev.generation;
+    bool missed_open = false;
+    uint32_t generation = 0;
+    for (Event& ev : made) {
+      if (missed_open && ev.type != EventType::RelayClosed) {
+        events::release(ev);  // payload from a session the app never saw open
+        continue;
+      }
+      if (events::post_copied(ev)) continue;
+      if (ev.type == EventType::RelayClosed) t_.lost_ = ev.generation;
+      if (ev.type == EventType::RelayOpen) {
+        missed_open = true;
+        generation = ev.generation;
+      }
+    }
+    if (missed_open) {
+      Locked lock(t_);
+      // The app may have reconnected while the queue was full. A close in the
+      // same batch already ended the link, so close() then does nothing.
+      if (generation == t_.gen_.load()) t_.link_->close("peer", "app missed relay open");
     }
   }
   Locked(const Locked&) = delete;
@@ -70,11 +94,15 @@ class BleRelayTransport::Locked {
 bool BleRelayTransport::begin(PhoneLink& phone, hg::AudioEncoder* encoder, uint32_t mic_rate) {
   phone_ = &phone;
   // In PSRAM where there is some: internal RAM is short on the Bluetooth boards.
-  tx_ = xQueueCreateWithCaps(kTxItems, sizeof(Chunk), MALLOC_CAP_SPIRAM);
-  if (!tx_) tx_ = xQueueCreate(kTxItems, sizeof(Chunk));
   rx_ = static_cast<uint8_t*>(heap_caps_malloc(kSdu, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!rx_) rx_ = static_cast<uint8_t*>(malloc(kSdu));
-  if (!tx_ || !rx_) {
+  if (rx_) {
+    tx_ = xQueueCreateWithCaps(kTxItems, sizeof(Chunk), MALLOC_CAP_SPIRAM);
+    if (!tx_) tx_ = xQueueCreate(kTxItems, sizeof(Chunk));
+  }
+  if (!tx_) {
+    heap_caps_free(rx_);
+    rx_ = nullptr;
     ESP_LOGE(TAG, "out of memory for the relay");
     return false;
   }
@@ -118,8 +146,31 @@ void BleRelayTransport::on_sync() {
     npl_ready_ = true;
   }
   const int rc = ble_l2cap_create_server(kRelayPsm, kSdu, &BleRelayTransport::on_l2cap, this);
-  if (rc == 0) ESP_LOGI(TAG, "relay channel server on PSM 0x%04x", kRelayPsm);
+  // A host reset can retain the server. Never count somebody else's PSM on first sync.
+  registered_ = rc == 0 || (registered_ && rc == BLE_HS_EALREADY);
+  server_ready_ = registered_;
+  if (registered_) ESP_LOGI(TAG, "relay channel server on PSM 0x%04x", kRelayPsm);
   else ESP_LOGE(TAG, "relay channel server didn't start (%d)", rc);
+}
+
+void BleRelayTransport::on_reset() {
+  server_ready_ = false;
+  blocked_ = true;
+  chan_ = nullptr;  // the reset invalidated it, so do not call disconnect
+  ++epoch_;
+  drop_chunks();
+  Locked lock(*this);
+  if (wanted_.exchange(false)) lost_ = gen_.load();  // still waiting for a channel
+  phone_->set_relay_wanted(false);
+  link_->channel_lost();
+}
+
+void BleRelayTransport::revoke() {
+  // Do not hold the link mutex across NimBLE. Once this barrier returns, no
+  // further queued SDU can enter the stack, including a stalled chunk's tail.
+  blocked_ = true;
+  std::lock_guard<std::mutex> barrier(send_mutex_);
+  ++epoch_;
 }
 
 void BleRelayTransport::connect(const std::string& url, const std::string& subprotocol) {
@@ -132,6 +183,11 @@ void BleRelayTransport::connect(const std::string& url, const std::string& subpr
   Locked lock(*this);
   if (link_->active()) link_->close("peer", "device reconnecting");
   ++gen_;
+  if (!server_ready() || !phone_->ready()) {
+    lost_ = gen_.load();
+    return;
+  }
+  blocked_ = false;
   url_ = url;
   subprotocol_ = subprotocol;
   // A late opened/closed has no session id. Only CONNECTED on a fresh channel
@@ -150,7 +206,7 @@ bool BleRelayTransport::send_text(std::string_view text) {
 bool BleRelayTransport::send_binary(const uint8_t* data, size_t len) {
   if (!link_) return false;
   Locked lock(*this);
-  return link_->send_binary(data, len);  // packs 40 ms mic frames as Opus on this (the app) task
+  return link_->send_binary(data, len);  // waits for the Opus worker on mic frames
 }
 
 void BleRelayTransport::close() {
@@ -180,7 +236,7 @@ std::string BleRelayTransport::last_error() const {
 // npl event is a FreeRTOS queue send that can't fill (each event is queued once).
 bool BleRelayTransport::enqueue(const uint8_t* data, size_t len, bool bulk) {
   const uint32_t epoch = epoch_.load();  // before chan_: a channel opening between them makes the tag stale
-  if (!tx_ || !chan_.load() || !len) return false;
+  if (blocked_ || !tx_ || !chan_.load() || !len) return false;
   if (uxQueueSpacesAvailable(tx_) <= kTxReserved + (bulk ? kTxBulkReserve : 0)) return false;
   auto* copy = static_cast<uint8_t*>(heap_caps_malloc(len, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   if (!copy) copy = static_cast<uint8_t*>(malloc(len));
@@ -211,7 +267,7 @@ void BleRelayTransport::pump() {
       at_ = 0;
     }
     ble_l2cap_chan* chan = chan_.load();
-    if (!chan || cur_.epoch != epoch_.load() || at_ >= cur_.len) {
+    if (blocked_ || !chan || cur_.epoch != epoch_.load() || at_ >= cur_.len) {
       // Done, or for a channel that has since closed.
       heap_caps_free(cur_.data);
       cur_ = {};
@@ -220,7 +276,16 @@ void BleRelayTransport::pump() {
     const size_t n = std::min<size_t>(peer_sdu_.load(), cur_.len - at_);
     os_mbuf* om = ble_hs_mbuf_from_flat(cur_.data + at_, static_cast<uint16_t>(n));
     // No buffer free yet (om null) or EBUSY: the data is still ours, so the retry is safe.
-    const int rc = om ? ble_l2cap_send(chan, om) : BLE_HS_EBUSY;
+    int rc = BLE_HS_EBUSY;
+    if (om) {
+      std::lock_guard<std::mutex> gate(send_mutex_);
+      if (blocked_ || cur_.epoch != epoch_.load() || !phone_->ready()) {
+        os_mbuf_free_chain(om);
+        drop_chunks();
+        return;
+      }
+      rc = ble_l2cap_send(chan, om);
+    }
     if (rc == 0 || rc == BLE_HS_ESTALLED) {
       at_ += n;
       starved_ = false;
@@ -307,7 +372,7 @@ int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
   auto* self = static_cast<BleRelayTransport*>(arg);
   switch (event->type) {
     case BLE_L2CAP_EVENT_COC_ACCEPT: {
-      if (!phone_trusted(event->accept.conn_handle)) return BLE_HS_EAUTHEN;  // only a bonded phone
+      if (!self->server_ready() || self->blocked_ || !phone_trusted(event->accept.conn_handle)) return BLE_HS_EAUTHEN;
       if (!self->wanted_.load() || self->chan_.load()) return BLE_HS_ENOMEM;  // one channel at a time
       // recv_ready keeps the buffer even when it fails (ENOENT), so it is never freed here.
       os_mbuf* rx = os_msys_get_pkthdr(kSdu, 0);
@@ -316,7 +381,7 @@ int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
     }
     case BLE_L2CAP_EVENT_COC_CONNECTED: {
       if (event->connect.status != 0) return 0;
-      if (self->chan_.load() || !self->wanted_.load()) {
+      if (self->blocked_ || !self->phone_->ready() || self->chan_.load() || !self->wanted_.load()) {
         ble_l2cap_disconnect(event->connect.chan);
         return 0;
       }
@@ -388,6 +453,8 @@ int BleRelayTransport::on_l2cap(ble_l2cap_event* event, void* arg) {
 
 namespace hgp {
 void ble_relay_on_sync() {}
+void ble_relay_on_reset() {}
+void ble_relay_revoke() {}
 bool BleRelayTransport::begin(PhoneLink&, hg::AudioEncoder*, uint32_t) { return false; }
 void BleRelayTransport::connect(const std::string&, const std::string&) {
   static const char kWhy[] = "relay unavailable";
@@ -400,6 +467,8 @@ void BleRelayTransport::close() { ++gen_; }
 bool BleRelayTransport::session_open() const { return false; }
 std::string BleRelayTransport::last_error() const { return {}; }
 void BleRelayTransport::on_sync() {}
+void BleRelayTransport::on_reset() {}
+void BleRelayTransport::revoke() {}
 }  // namespace hgp
 
 #endif

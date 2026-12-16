@@ -592,7 +592,9 @@ Waveshare ESP32-S3-Touch-AMOLED-2.06 at firmware commit `c8eabdf` (branch `ble-r
 - **Kill Mercury mid-relay (`link phone`):** within 70 ms `relay channel closed`, `phone disconnected (531)`, `network down: phone unavailable`. Reopening Mercury: phone connected, and online through it 4.6 s later.
 - **Auto switching** (watch blocked in UniFi, iPhone on Wi-Fi): online through the phone 11 s after Wi-Fi was lost; a turn there played at 0.99x. After unblocking, the watch rejoined Wi-Fi and left the phone 10.2 s later, while idle (`leaving the phone for Wi-Fi (idle)`), online over Wi-Fi 4.7 s after that. No switch during a turn.
 
-Not fixed, for a follow-up:
+Follow-up on `643dec7`: with a notification every five seconds, the contributor reported one 13-minute locked-phone run with a voice turn and no drops. Longer runs remain unverified.
+
+Observations on `c8eabdf`:
 - **While the phone is locked the channel drops about every 40 s** (`relay peer: channel closed`, 23 times in 15 minutes) and reopens about a second later, when the watch's flag wakes Mercury. Turns work, but a reply that spans a drop is cut off. Likely iOS suspending Mercury once its background task runs out.
 - **The face sync competes with a turn** on the first connect: about 17 s of picture data before audio gets the link.
 - **Mic Opus at complexity 2 is near real time** on the ESP32-S3 (see encode time).

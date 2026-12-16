@@ -32,6 +32,7 @@ class LinkTransport final : public Transport {
 
   LinkPath active() const { return active_; }
   bool live() const { return live_; }
+  bool opened() const { return live_ && opened_; }
 
  private:
   Transport& target() { return active_ == LinkPath::Phone ? phone_ : wifi_; }

@@ -375,6 +375,7 @@ void on_sync() {
 }
 
 void on_reset(int reason) {
+  ble_relay_on_reset();
   g_trusted = false;
   g_access.connection_changed();
   g_conn = kNone;
@@ -486,6 +487,7 @@ bool PhoneLink::current_generation(uint32_t generation) { return g_access.curren
 bool PhoneLink::allows_command(uint32_t generation) { return g_access.allows(generation); }
 
 bool PhoneLink::forget() {
+  ble_relay_revoke();
   g_access.revoke();
   g_trusted = false;
   g_pairing = false;

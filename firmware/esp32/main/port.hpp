@@ -857,8 +857,7 @@ class OpusSpeakerDecoder final : public hg::AudioDecoder {
 };
 
 // Opus mic audio for the phone relay (port_opus.cpp): mono, VoIP, 24 kbps VBR.
-// It encodes on the app task (inside Transport::send_binary), whose stack
-// CONFIG_ESP_MAIN_TASK_STACK_SIZE sizes for libopus's alloca scratch.
+// The app task waits for the hg-opus worker, whose stack holds libopus's alloca scratch.
 class OpusMicEncoder final : public hg::AudioEncoder {
  public:
   ~OpusMicEncoder() override;
@@ -1060,6 +1059,8 @@ constexpr uint16_t kRelayPsm = 0x0081;
 bool phone_trusted(uint16_t conn);
 // Starts the relay's L2CAP server; port_ble.cpp calls it from NimBLE's sync (port_ble_relay.cpp).
 void ble_relay_on_sync();
+void ble_relay_on_reset();  // NimBLE host task
+void ble_relay_revoke();    // app task, before revoking the bond and waiting for the host
 
 // A phone companion app over Bluetooth LE, on boards with BoardConfig::bluetooth
 // (port_ble.cpp; docs/protocol.md#phone-app-over-bluetooth). The phone writes a
@@ -1113,7 +1114,10 @@ class BleRelayTransport final : public hg::Transport {
   }
   bool session_open() const;
   std::string last_error() const;
+  bool server_ready() const { return server_ready_.load(); }
   void on_sync();  // NimBLE host task
+  void on_reset();
+  void revoke();   // app task
 
  private:
   // NimBLE gives the phone credits for one SDU (SDU / MPS) and returns them only once
@@ -1144,9 +1148,13 @@ class BleRelayTransport final : public hg::Transport {
   std::atomic<uint32_t> gen_{0};
   std::atomic<uint32_t> lost_{0};  // the generation whose session ended (0: none)
   std::atomic<bool> wanted_{false};
+  std::atomic<bool> server_ready_{false};
+  std::atomic<bool> blocked_{true};  // only a new trusted connect reopens transmission
+  std::mutex send_mutex_;  // revoke waits for at most one in-flight NimBLE send
   std::string url_, subprotocol_;
   // NimBLE host task only.
   bool npl_ready_ = false;
+  bool registered_ = false;  // our PSM may survive a host reset
   Chunk cur_{};  // being sent; data is null when there is none
   size_t at_ = 0;
   bool stalled_ = false;  // an SDU waits for credits; TX_UNSTALLED resumes

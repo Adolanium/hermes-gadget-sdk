@@ -113,7 +113,7 @@ uint32_t g_relay_since = 0;
 hg::LinkInputs link_inputs() {
   hg::LinkInputs in;
   in.wifi_up = g_wifi_up;
-  in.phone_ready = g_phone.ready() && g_app && g_app->relay_allowed();
+  in.phone_ready = g_relay.server_ready() && g_phone.ready() && g_app && g_app->relay_allowed();
   in.busy = g_app && g_app->link_busy();
   return in;
 }
@@ -900,18 +900,18 @@ extern "C" void app_main(void) {
     return erased;
   };
   // The relay first: NimBLE's sync, which PhoneLink::begin sets off, starts its channel server.
-  const bool relay = board.bluetooth && g_relay.begin(g_phone, relay_encoder(), profile.mic_rate);
+  if (board.bluetooth) g_relay.begin(g_phone, relay_encoder(), profile.mic_rate);
   if (board.bluetooth && g_phone.begin(device_name())) {
     app.on_phone_pair = [] { return g_phone.open_pairing(); };
     app.on_phone_pair_close = [] { g_phone.close_pairing(); };
-    g_relay_ready = relay;
+    g_relay_ready = g_relay.server_ready();
   }
   if (board.bluetooth) {
     g_policy.set_mode(link_mode());  // Wi-Fi only when Bluetooth or the relay didn't start: behave as before
     // Always on a Bluetooth board, so status has `relay` even when Bluetooth failed.
     app.relay_status = [] {
       hg::json::Value v = hg::json::Value::object();
-      const bool active = g_link.active() == hg::LinkPath::Phone && g_relay.session_open();
+      const bool active = g_link.active() == hg::LinkPath::Phone && g_link.opened();
       v.set("link", hg::link_mode_name(g_policy.mode()))
           .set("active", active)
           .set("since_ms", active ? static_cast<int64_t>(g_system.now_ms() - g_relay_since) : int64_t(0))
@@ -1009,13 +1009,20 @@ extern "C" void app_main(void) {
     }
 #if !CONFIG_HG_BOARD_ESP32_CYD
     if (board.bluetooth) {
+      // NimBLE starts the channel server asynchronously and can reset it.
+      const bool ready = g_relay.server_ready();
+      if (ready != g_relay_ready) {
+        g_relay_ready = ready;
+        g_policy.set_mode(link_mode());
+      }
       // The phone arriving, or Wi-Fi failing for 10 s, can change availability without an event.
       report_network(app);
       if (g_link.switch_if_wanted())
         app.on_transport_closed(g_link.active() == hg::LinkPath::Phone ? "leaving the phone for Wi-Fi" : "moving to the phone");
       // The server the app connects to: the `server` setting, or the build's default. Not during a
       // turn: arming does a blocking host-name lookup, and switching waits for the turn anyway.
-      g_probe.tick(g_link.active() == hg::LinkPath::Phone && g_link.live() && g_wifi_up && !(g_app && g_app->link_busy()),
+      g_probe.tick(g_policy.probe_allowed() && g_link.active() == hg::LinkPath::Phone && g_link.live() &&
+                       g_wifi_up && !app.link_busy(),
                    g_system.now_ms(),
                    [] { return g_app ? g_app->server_url() : std::string(); }, g_policy);
     }

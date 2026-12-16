@@ -167,3 +167,47 @@ TEST("link transport: manual reconnect keeps the phone but a peer failure tries 
   r.link.connect("ws://h:1/g", "p");
   CHECK_EQ(r.wifi.connects, 1);
 }
+
+TEST("link transport: a blocked Wi-Fi upgrade cannot repeatedly displace the phone") {
+  Rig r;
+  open_phone(r);
+  CHECK(r.link.opened());
+  r.policy.wifi_probe(true, r.now);
+  r.now += 10000;
+  CHECK(r.link.switch_if_wanted());
+  CHECK(!r.link.opened());
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(!r.link.opened());
+  r.link.on_closed();  // TCP worked, but the WebSocket upgrade failed
+  r.now += 10000;
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(r.link.relayed());
+  r.link.on_open();
+  CHECK(!r.policy.probe_allowed());
+  for (int i = 0; i < 3; ++i) {
+    r.policy.wifi_probe(true, r.now);  // even a late positive result cannot switch
+    r.now += 10000;
+    CHECK(!r.link.switch_if_wanted());
+  }
+  CHECK_EQ(r.phone.closes, 1);
+  r.policy.wifi_changed(false, r.now);
+  r.policy.wifi_changed(true, r.now);
+  CHECK(r.policy.probe_allowed());
+  r.policy.wifi_probe(true, r.now);
+  CHECK(!r.link.switch_if_wanted());
+  r.now += 10000;
+  CHECK(r.link.switch_if_wanted());
+}
+
+TEST("link transport: a real Wi-Fi session rearms future automatic recovery") {
+  Rig r;
+  open_phone(r);
+  r.policy.wifi_probe(true, r.now);
+  r.now += 10000;
+  CHECK(r.link.switch_if_wanted());
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(!r.policy.probe_allowed());
+  r.link.on_open();
+  CHECK(r.policy.probe_allowed());
+  CHECK(r.link.opened());
+}

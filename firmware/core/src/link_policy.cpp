@@ -28,6 +28,7 @@ const char* link_path_name(LinkPath link) {
 
 void LinkPolicy::wifi_changed(bool up, uint32_t now_ms) {
   if (up) return;  // up isn't proof Hermes is reachable; a session or the check says so
+  probe_spent_ = false;
   if (!wifi_bad_) {
     wifi_bad_ = true;
     wifi_bad_since_ = now_ms;
@@ -37,6 +38,7 @@ void LinkPolicy::wifi_changed(bool up, uint32_t now_ms) {
 
 void LinkPolicy::session_opened(LinkPath link) {
   if (link == LinkPath::Wifi) {
+    probe_spent_ = false;
     wifi_bad_ = false;
     wifi_good_ = false;
   }
@@ -58,7 +60,7 @@ void LinkPolicy::session_failed(LinkPath link, uint32_t now_ms) {
 }
 
 void LinkPolicy::wifi_probe(bool reached, uint32_t now_ms) {
-  if (!reached) {
+  if (!reached || !probe_allowed()) {
     wifi_good_ = false;
     return;
   }
@@ -93,6 +95,9 @@ bool LinkPolicy::begin_switch(LinkPath active, const LinkInputs& in, uint32_t no
   if (!should_switch(active, in, now_ms)) return false;
   if (mode_ == LinkMode::Auto && active == LinkPath::Phone &&
       wifi_good_ && now_ms - wifi_good_since_ >= kSwitchMs) {
+    // TCP may work where the WebSocket upgrade is blocked. Do not drop a
+    // working relay for the same evidence twice on this Wi-Fi connection.
+    probe_spent_ = true;
     // Closing the phone disarms the probe before the app reconnects. Retire the
     // old failure now. A fresh Wi-Fi loss or timeout starts its own interval.
     wifi_bad_ = false;
