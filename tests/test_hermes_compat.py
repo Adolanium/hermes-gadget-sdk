@@ -124,3 +124,28 @@ def test_the_checked_out_hermes_is_compatible():
 def test_approval_timeout_falls_back_to_the_default_without_hermes(monkeypatch):
     monkeypatch.setitem(sys.modules, "gateway.platforms.base", None)  # its import now fails
     assert compat.approval_timeout_s() == 300
+
+
+def test_transcriber_prefers_the_current_module_and_supports_older_hermes(monkeypatch):
+    current, legacy = object(), object()
+    modules = {"speech.transcription.transcriber": current, "tools.transcription_tools": legacy}
+
+    def load(name):
+        if name not in modules:
+            raise ModuleNotFoundError(name="speech")
+        return modules[name]
+
+    monkeypatch.setattr(compat, "importlib", types.SimpleNamespace(import_module=load))
+    assert compat.transcriber() is current
+    del modules["speech.transcription.transcriber"]
+    assert compat.transcriber() is legacy
+
+
+def test_transcriber_does_not_hide_a_missing_speech_dependency(monkeypatch):
+    def load(name):
+        assert name == "speech.transcription.transcriber"
+        raise ModuleNotFoundError("missing backend", name="backend")
+
+    monkeypatch.setattr(compat, "importlib", types.SimpleNamespace(import_module=load))
+    with pytest.raises(ModuleNotFoundError, match="missing backend"):
+        compat.transcriber()
