@@ -237,7 +237,7 @@ Select **Back to Hermes** to leave.
 |---|---|
 | Speaker volume | Change volume in steps of 10 percent, or set it with the slider on a touchscreen |
 | Screen brightness | Choose 10, 25, 50, 75, or 100 percent when the display supports it, or set it with the slider on a touchscreen (5 to 100 percent) |
-| Talk mode | Choose hold-to-talk or tap-to-talk with silence detection |
+| Talk mode | Choose hold-to-talk or tap-to-talk with silence detection. This StickS3 build waits two seconds after speech; press Talk again to send immediately. |
 | Touch to talk | Touchscreens with a TALK button (BOOT on most): choose whether holding or tapping the screen talks; on by default |
 | Hermes profile | Choose the Hermes profile in the profile grid (touchscreens, and boards with UP and DOWN), or switch to the next one; shown only when Hermes offers more than one |
 | Profiles per page | Touchscreens and boards with UP and DOWN: choose how many profiles a page of the profile grid holds (2 x 2, 2 x 3, 3 x 3 or 4 x 4); shown only when Hermes offers more than one |

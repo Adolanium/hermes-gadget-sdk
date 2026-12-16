@@ -23,3 +23,12 @@ CONFIG_LWIP_TCP_WND_DEFAULT=32768
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
 CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+
+# Tailnet (docs/hardware-validation.md#tailnet).
+CONFIG_HG_TAILNET=y
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_LWIP_SO_RCVBUF=y
+# Internal RAM: the relay's always-open TLS buffers in PSRAM.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# The relay's TLS handshake (about 3 s of CPU) on core 1, so the screen doesn't freeze.
+CONFIG_ML_TASK_DERP_CORE=1

@@ -1128,6 +1128,10 @@ BoardConfig make() {
   b.buttons = {11, 12, -1, -1};
   b.talk_label = "KEY1";
   b.cancel_label = "KEY2";
+  // Tap mode ended dictation on a breath or an "umm" after 900 ms; two seconds lets a
+  // speaker pause mid-thought. A second tap still ends the recording at once.
+  b.codec.vad_end_silence_ms = 2000;
+  b.tailnet = true;
   return b;
 }
 #elif CONFIG_HG_BOARD_STOPWATCH

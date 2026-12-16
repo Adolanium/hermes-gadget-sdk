@@ -2089,6 +2089,7 @@ void App::start_listening(bool hands_free) {
   Vad::Config vc;
   vc.sample_rate = profile_.mic_rate;
   vc.min_threshold = profile_.vad_min_rms;  // the board's microphone level
+  vc.end_silence_ms = profile_.vad_end_silence_ms;
   vad_.reset(vc);
   vad_held_ = false;  // a new utterance starts undecided, whatever the last key did
   rec_on_ = rec_.ready();

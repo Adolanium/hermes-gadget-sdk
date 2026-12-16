@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- StickS3 Tap-to-Talk waits two seconds after speech before sending so a natural pause does not cut off dictation. Press Talk again to send immediately. Other boards retain their existing timeout.
+- Experimental tailnet builds avoid a reboot when ESP-IDF handles a WireGuard interface changing link state. Thanks to @canibal for reproducing and testing the fix on the StickS3. (#364)
+
 - Experimental PlatformIO tailnet builds (`CONFIG_HG_TAILNET=y` in `sdkconfig`) pass `--min-free 5` to `tools/check_size.py`, unblocking `pio run` and `-t upload` on boards like the AMOLED-1.75C (~7% slot free) while shipped non-tailnet builds keep the 10% floor. (#329) [Tailnet](docs/hardware-validation.md#tailnet)
 - A `/new` typed within 15 s of holding CANCEL is no longer answered by the hold's automatic yes. The hold arms that yes for Hermes's "Confirm /new", but on a busy session Hermes runs the hold's `/new` without asking, so the yes stayed armed and answered a typed `/new` instead: the conversation was reset with no question on the screen. A message typed after the hold now ends that window.
 
@@ -62,6 +65,7 @@ Hardware ports remain experimental until a complete physical report is recorded 
 ### Contributors
 
 Thanks to [@GottZ](https://github.com/GottZ) for German, Chinese and Japanese, the profile grid on keyboard boards, the back key and the CANCEL-hold switch, HGIMG1 update images and the CardputerZero port; [Nick J Lange (@NickJLange)](https://github.com/NickJLange) for `gadget_speak` and forwarding speech a busy gadget couldn't play; [@ai-ag2026](https://github.com/ai-ag2026) for binding a gadget's answer to its approval; [@nsyring](https://github.com/nsyring) for the touch list in questions; [Antonio Lourenco (@tozes)](https://github.com/tozes) for TailTiny 3.2.0; [@anzhen9](https://github.com/anzhen9) for the ESP-SparkBot, finding the unpinned PlatformIO platform and the Hermes dispatch test fix; [@iam1maker](https://github.com/iam1maker) for the AI Passport; [@alanzoppa](https://github.com/alanzoppa) for the AMOLED-1.75 microphone supply; and [@AbeerVaishnav13](https://github.com/AbeerVaishnav13) and [@craftyshaun](https://github.com/craftyshaun) for the ESP-Mosaico and ESP32-S3-BOX-3 reports.
+- StickS3 Tap-to-Talk waits two seconds after speech before sending so a natural pause does not cut off dictation. Press Talk again to send immediately. Other boards retain their existing timeout.
 
 ## 0.6.0
 
