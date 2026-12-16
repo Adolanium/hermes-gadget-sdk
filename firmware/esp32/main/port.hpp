@@ -1080,6 +1080,7 @@ class PhoneLink {
   static bool allows_command(uint32_t generation);
   static bool current_generation(uint32_t generation);
   static bool current_pairing(uint32_t window);
+  static bool take_pairing_interruption();
   void set_name(const std::string& name);
   // A bonded phone is connected over an encrypted, authenticated link.
   bool ready() const;

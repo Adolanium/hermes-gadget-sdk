@@ -136,3 +136,18 @@ TEST("link: a Wi-Fi session that fails after the check succeeded goes back to th
   CHECK(p.next(in(true, true), 40999) == LinkPath::Wifi);
   CHECK(p.next(in(true, true), 41000) == LinkPath::Phone);
 }
+
+TEST("link: a new association invalidates evidence and spent trials even without a down event") {
+  LinkPolicy p;
+  p.session_failed(LinkPath::Wifi, 0);
+  p.wifi_probe(true, 10000);
+  p.wifi_changed(true, 19999);
+  CHECK(!p.should_switch(LinkPath::Phone, in(true, true), 20000));
+  p.wifi_probe(true, 20000);
+  CHECK(p.begin_switch(LinkPath::Phone, in(true, true), 30000));
+  p.session_failed(LinkPath::Wifi, 30001);
+  CHECK(!p.probe_allowed());
+  p.wifi_changed(true, 40001);
+  CHECK(p.probe_allowed());
+  CHECK(!p.should_switch(LinkPath::Phone, in(true, true), 40001));
+}

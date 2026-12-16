@@ -50,6 +50,7 @@ bool PhoneLink::forget() { return false; }
 bool PhoneLink::allows_command(uint32_t) { return false; }
 bool PhoneLink::current_generation(uint32_t) { return false; }
 bool PhoneLink::current_pairing(uint32_t) { return false; }
+bool PhoneLink::take_pairing_interruption() { return false; }
 void PhoneLink::set_name(const std::string&) {}
 bool PhoneLink::ready() const { return false; }
 void PhoneLink::set_relay_wanted(bool) {}
@@ -569,6 +570,7 @@ void PhoneLink::close_pairing() {
   schedule(&g_update_ev);
 }
 
+bool PhoneLink::take_pairing_interruption() { return g_access.take_interruption(); }
 bool PhoneLink::current_pairing(uint32_t window) { return g_access.accepts_result(window); }
 bool PhoneLink::current_generation(uint32_t generation) { return g_access.current(generation); }
 bool PhoneLink::allows_command(uint32_t generation) { return g_access.allows(generation); }

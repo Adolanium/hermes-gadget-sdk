@@ -157,16 +157,19 @@ void EspUpdater::restart() {
 
 void EspUpdater::confirm() {
   if (!pending_) return;
+  const esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "can't mark the new firmware valid: %s", esp_err_to_name(err));
+    return;  // keep probation and its timer until persistent confirmation
+  }
   if (rollback_timer_) {
     auto timer = static_cast<esp_timer_handle_t>(rollback_timer_);
     esp_timer_stop(timer);
     esp_timer_delete(timer);
     rollback_timer_ = nullptr;
   }
-  esp_err_t err = esp_ota_mark_app_valid_cancel_rollback();
   pending_ = false;
-  if (err == ESP_OK) ESP_LOGI(TAG, "kept the new firmware");
-  else ESP_LOGE(TAG, "can't mark the new firmware valid: %s", esp_err_to_name(err));
+  ESP_LOGI(TAG, "kept the new firmware");
 }
 
 hg::json::Value EspUpdater::describe() const {

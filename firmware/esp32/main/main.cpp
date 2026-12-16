@@ -419,9 +419,16 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       if (!g_wifi.connected(app)) break;
 #if !CONFIG_HG_BOARD_ESP32_CYD
       if (hgp::board_config().bluetooth) {
+        // A dropped disconnect must not carry TCP evidence or a spent
+        // recovery trial to a new association. Ignore same-link renewals.
+        static uint32_t association = 0;
+        if (!g_wifi_up || association != ev.generation) {
+          association = ev.generation;
+          g_probe.disarm(g_system.now_ms(), g_policy);
+          g_policy.wifi_changed(true, g_system.now_ms());
+        }
         g_wifi_up = true;
         g_wifi_detail = text ? text : "";
-        g_policy.wifi_changed(true, g_system.now_ms());
         report_network(app);
       } else
 #endif
@@ -912,15 +919,22 @@ extern "C" void app_main(void) {
     }
     return erased;
   };
-  // The relay first: NimBLE's sync, which PhoneLink::begin sets off, starts its channel server.
-  if (board.bluetooth) g_relay.begin(g_phone, relay_encoder(), profile.mic_rate);
-  if (board.bluetooth && g_phone.begin(device_name())) {
-    app.on_phone_pair = [] { return g_phone.open_pairing(); };
-    app.on_phone_pair_close = [] { g_phone.close_pairing(); };
-    g_relay_ready = g_relay.server_ready();
-  }
+  // Keep probation on direct Wi-Fi even when the saved preference is
+  // phone-only. Older rollback images cannot enforce pending bond decisions.
+  bool phone_deferred = board.bluetooth && g_updater.pending_verify();
+  auto start_phone = [&] {
+    // NimBLE sync starts the channel server, so prepare the relay first.
+    g_relay.begin(g_phone, relay_encoder(), profile.mic_rate);
+    if (g_phone.begin(device_name())) {
+      app.on_phone_pair = [] { return g_phone.open_pairing(); };
+      app.on_phone_pair_close = [] { g_phone.close_pairing(); };
+      g_relay_ready = g_relay.server_ready();
+    }
+    g_policy.set_mode(link_mode());
+  };
+  if (board.bluetooth && !phone_deferred) start_phone();
   if (board.bluetooth) {
-    g_policy.set_mode(link_mode());  // Wi-Fi only when Bluetooth or the relay didn't start: behave as before
+    if (phone_deferred) g_policy.set_mode(hg::LinkMode::Wifi);
     // Always on a Bluetooth board, so status has `relay` even when Bluetooth failed.
     app.relay_status = [] {
       hg::json::Value v = hg::json::Value::object();
@@ -1045,6 +1059,11 @@ extern "C" void app_main(void) {
 #endif
     g_wifi.tick(app, g_system.now_ms());
 #if !CONFIG_HG_BOARD_ESP32_CYD
+    if (phone_deferred && !g_updater.pending_verify()) {
+      phone_deferred = false;
+      start_phone();
+    }
+    if (board.bluetooth && hgp::PhoneLink::take_pairing_interruption()) app.on_phone_paired(false);
     g_tailnet.tick(g_system.now_ms());
 #endif
     if (g_gestures) g_gestures->tick(g_system.now_ms());

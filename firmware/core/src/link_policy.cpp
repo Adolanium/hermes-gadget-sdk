@@ -27,13 +27,13 @@ const char* link_path_name(LinkPath link) {
 }
 
 void LinkPolicy::wifi_changed(bool up, uint32_t now_ms) {
-  if (up) return;  // up isn't proof Hermes is reachable; a session or the check says so
-  probe_spent_ = false;
+  // Either edge starts a fresh trial, even if the down event was lost.
+  probe_spent_ = wifi_good_ = false;
+  if (up) return;  // association alone is not evidence of reachability
   if (!wifi_bad_) {
     wifi_bad_ = true;
     wifi_bad_since_ = now_ms;
   }
-  wifi_good_ = false;
 }
 
 void LinkPolicy::session_opened(LinkPath link) {

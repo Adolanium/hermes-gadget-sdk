@@ -817,7 +817,8 @@ void App::h_welcome(const json::Value& m) {
   // A freshly installed firmware has reached Hermes, so it can take the next update: keep it.
   if (hal_.updater && hal_.updater->pending_verify() && !hal_.transport->relayed()) {
     hal_.updater->confirm();
-    log(LogLevel::Info, "new firmware " + profile_.firmware + " reached Hermes; keeping it");
+    if (!hal_.updater->pending_verify())
+      log(LogLevel::Info, "new firmware " + profile_.firmware + " reached Hermes; keeping it");
   }
 }
 
@@ -3522,6 +3523,17 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
   std::string cmd = line.substr(0, sp);
   std::string rest = sp == std::string::npos ? std::string() : trim(std::string_view(line).substr(sp + 1));
 
+  if (phone_generation) {
+    if (cmd == "forget-key" || cmd == "factory-reset") return "@error reset requires USB";
+    if (cmd == "settings" || (cmd == "phone" && (rest == "pair" || rest == "pair close")))
+      return "@error setup requires the watch or USB";
+    if (cmd == "wifi" && !rest.empty() && rest != "list") return "@error Wi-Fi configuration requires USB";
+    // A release alone selects the highlighted menu item, including the grid's Settings gear.
+    if ((settings_open() || profile_picker_open() || wifi_setup_open() || phone_pairing_) &&
+        (cmd == "talk" || cmd == "release" || cmd == "cancel" || cmd == "say" || cmd == "camera"))
+      return "@error local controls in use";
+  }
+
   if (cmd == "help") {
     std::string keys;
     for (const char* k : kSettingKeys) keys += std::string(" ") + k;
@@ -3597,6 +3609,8 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     if (phone_generation && cmd == "set" &&
         (key == "server" || key == "token" || key == "tailnet" || key == "ts_key"))
       return "@error gateway configuration requires USB";
+    if (phone_generation && cmd == "set" && (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_deep_sleep"))
+      return "@error Wi-Fi configuration requires USB";
     if (cmd == "get") {
       std::string v = setting(key);
       json::Value out = json::Value::object();
@@ -3693,9 +3707,14 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
   if (phone_generation && (cmd == "talk" || cmd == "release") &&
       mode_ == Mode::Listening && phone_recording_ != phone_generation)
     return "@error recording started locally";
+  if (phone_generation && (cmd == "talk" || cmd == "release" || cmd == "cancel") &&
+      (talk_held_ || cancel_held_ || settings_chord_fired_))
+    return "@error local controls in use";
   if (cmd == "talk") {
     const bool listening = mode_ == Mode::Listening;
-    on_button(Button::Talk, true);
+    // Never arm a physical double press or leave half of the TALK+CANCEL setup chord held.
+    on_button(Button::Talk, true, phone_generation != 0);
+    if (phone_generation) talk_held_ = false;
     if (!listening && mode_ == Mode::Listening) phone_recording_ = phone_generation;
     return "@ok talk";
   }
@@ -3741,6 +3760,8 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
   if (cmd == "forget-key" || cmd == "factory-reset") {
     const bool local = line == "factory-reset local";
     if (cmd == "factory-reset" && !rest.empty() && !local) return "@error usage: factory-reset [local]";
+    if (cmd == "factory-reset" && on_phone_forget && hal_.updater && hal_.updater->pending_verify())
+      return "@error factory-reset: confirm the firmware update before resetting";
     // The host can fail after startup. Require a failed USB reset on this boot,
     // which also revokes phone access before local credentials can be erased.
     if (local && (!usb || !on_phone_forget || !usb_bond_erase_failed_))
