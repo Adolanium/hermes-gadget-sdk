@@ -1,7 +1,61 @@
+if("$ENV{HG_BMGR_BOOTSTRAP}" STREQUAL "1")
+    idf_component_register()
+    return()
+endif()
+
 if(NOT CMAKE_SCRIPT_MODE_FILE)
     file(READ "${CMAKE_CURRENT_LIST_DIR}/wifi_setup.html" HG_WIFI_SETUP_HTML)
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/wifi_setup.html")
     configure_file(wifi_setup_page.hpp.in wifi_setup_page.hpp @ONLY)
+endif()
+
+if("$ENV{HG_USE_BMGR}" STREQUAL "1")
+    # ESP-IDF names the dependency component after its directory, bmgr/deps.
+    idf_component_register(
+        SRCS
+            "main.cpp"
+            "port_bmgr.cpp"
+            "port_bmgr_buttons.cpp"
+            "port_bmgr_codec.cpp"
+            "port_console.cpp"
+            "port_diag.cpp"
+            "port_events.cpp"
+            "port_ota.cpp"
+            "port_opus.cpp"
+            "port_storage.cpp"
+            "port_system.cpp"
+            "port_time.cpp"
+            "port_wifi.cpp"
+            "port_wifi_setup.cpp"
+            "port_ws.cpp"
+            "../../drivers/pcf85063.cpp"
+            "../../drivers/rx8130.cpp"
+        INCLUDE_DIRS "." "../../drivers" "${CMAKE_CURRENT_BINARY_DIR}"
+        REQUIRES core gen_bmgr_codes deps
+        PRIV_REQUIRES
+            app_update
+            console
+            esp_app_format
+            esp_driver_gpio
+            esp_driver_i2c
+            esp_driver_i2s
+            esp_event
+            esp_http_server
+            esp_lcd
+            esp_lcd_co5300
+            esp_netif
+            esp_partition
+            esp_pm
+            esp_psram
+            esp_timer
+            esp_wifi
+            espcoredump
+            esp_websocket_client
+            mbedtls
+            nvs_flash
+    )
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=ESP_LOG_DEBUG)
+    return()
 endif()
 
 set(HG_P4_SOURCES)
@@ -90,6 +144,7 @@ idf_component_register(
     # ESP-IDF 6.x dropped I2S, LEDC and the DAC from that catch-all, so name them
     # too; all three components exist in 5.x as well, where this is a no-op.
     PRIV_REQUIRES
+        legacy_codec
         app_update
         bt
         driver

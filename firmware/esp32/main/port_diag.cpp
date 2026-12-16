@@ -23,6 +23,9 @@
 #include "i2c_scan.hpp"
 #include "log_ring.hpp"
 #include "sdkconfig.h"
+#if CONFIG_HG_USE_BMGR
+#include "port_bmgr.hpp"
+#endif
 
 namespace hgp::diag {
 namespace {
@@ -128,7 +131,12 @@ hg::json::Value wifi() {
 // dead or unpowered chip from a driver problem.
 hg::json::Value i2c_scan() {
   hg::json::Value found = hg::json::Value::array();
-  if (!g_parts.i2c) return found;
+#if CONFIG_HG_USE_BMGR
+  const auto bus = bmgr_i2c("i2c_master");
+#else
+  const auto bus = g_parts.i2c;
+#endif
+  if (!bus) return found;
   struct Ops {
     i2c_master_bus_handle_t bus;
     hg::i2c_scan::Probe probe(uint16_t addr) {
@@ -140,7 +148,7 @@ hg::json::Value i2c_scan() {
       return err == ESP_ERR_TIMEOUT ? hg::i2c_scan::Probe::Timeout : hg::i2c_scan::Probe::Nack;
     }
     void pause() { vTaskDelay(pdMS_TO_TICKS(20)); }
-  } ops{g_parts.i2c};
+  } ops{bus};
   for (const std::string& entry : hg::i2c_scan::scan(ops)) found.push(entry);
   return found;
 }
@@ -318,6 +326,7 @@ void report(hg::json::Value& r) {
       .set("rtc", g_parts.rtc);
   r.set("wifi", wifi()).set("parts", parts).set("i2c", i2c_scan());
   r.set("stacks", stacks(r));
+#if !CONFIG_HG_USE_BMGR
   if (g_parts.motion) {
     int16_t x = 0, y = 0, z = 0;
     g_parts.motion->latest(x, y, z);
@@ -325,6 +334,7 @@ void report(hg::json::Value& r) {
     motion.set("x", x).set("y", y).set("z", z);
     r.set("motion", motion);
   }
+#endif
   if (g_parts.time) r.set("time", g_parts.time->diag());
 }
 

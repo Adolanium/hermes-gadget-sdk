@@ -271,4 +271,48 @@ menu "Hermes Gadget"
             default -1
     endmenu
 
+    menu "ESP Board Manager (experimental opt-in)"
+        config HG_USE_BMGR
+            bool "Use ESP Board Manager"
+            default n
+            help
+                Build ESP-Mosaico with -DHG_USE_BMGR=1 and its bmgr.defaults.
+
+        if HG_USE_BMGR
+            config HG_BOARD_NAME
+                string "Firmware board name"
+                default "esp-mosaico"
+            config HG_DISPLAY_EMISSIVE
+                bool "Emissive display"
+                default y
+            config HG_DISPLAY_CORNER_INSET
+                int "Top bar corner inset (pixels)"
+                range 0 255
+                default 0
+            config HG_DISPLAY_FONT_SCALE
+                int "Display font scale multiplier"
+                range 1 4
+                default 1
+            config HG_DISPLAY_MASCOT_PX
+                int "Maximum mascot size (pixels, 0 for automatic)"
+                range 0 480
+                default 0
+            config HG_TOUCH_PPI
+                int "Touch pixels per inch"
+                default 314
+            config HG_TALK_LABEL
+                string "TALK control label"
+                default "Function"
+            config HG_CANCEL_LABEL
+                string "CANCEL control label"
+                default "Swipe down"
+            config HG_MIC_GAIN_DB
+                int "Microphone gain (dB)"
+                default 36
+            config HG_SPEAKER_PA_RUNTIME
+                bool "Enable the speaker amplifier only during playback"
+                default n
+        endif
+    endmenu
+
 endmenu

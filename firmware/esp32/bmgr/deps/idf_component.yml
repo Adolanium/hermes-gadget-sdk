@@ -1,0 +1,14 @@
+dependencies:
+  idf: ">=6.1.0"
+  espressif/esp_board_manager:
+    version: "0.7.6"
+    require: public
+  espressif/esp_boards:
+    version: "^0.7.3"
+    require: public
+  espressif/esp_codec_dev:
+    version: "^2.0.0-beta4"
+    require: public
+  espressif/esp_lcd_touch:
+    version: "^1"
+    require: public

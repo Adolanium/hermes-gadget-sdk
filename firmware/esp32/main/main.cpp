@@ -1,8 +1,12 @@
 // Hermes Gadget firmware entry point: wires the ESP32 drivers to the portable
 // core (hg::App) and runs the app loop on the main task.
 #include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
+#if CONFIG_HG_USE_BMGR
+#include "port_bmgr.hpp"
+#else
 #include "port_cardputer.hpp"
 #include "port_sdlog.hpp"
+#endif
 
 #include <cstring>
 #include <utility>
@@ -52,6 +56,16 @@ bool enable_p4_vdd_io_rail() {
 hgp::EspSystem g_system;
 hgp::NvsStorage g_storage;
 hgp::WsTransport g_transport;
+#if CONFIG_HG_USE_BMGR
+hgp::BmgrDisplay g_display;
+hgp::BmgrTouch g_touch;
+hgp::BmgrButtons g_buttons;
+hgp::CodecAudio g_codec;
+hgp::CodecMic g_codec_mic;
+hgp::CodecSpeaker g_codec_speaker;
+hgp::OpusSpeakerDecoder g_opus;
+hgp::Wifi g_wifi;
+#else
 hgp::SpiDisplay g_display;
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
 hg::CardputerCompose g_compose(g_display);
@@ -94,6 +108,7 @@ hgp::SdLogger g_sdlog;
 #if CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B
 hgp::CameraCapture g_camera;
 #endif
+#endif
 hgp::TimePort g_time;
 hgp::EspUpdater g_updater;
 hg::TouchGestures* g_gestures = nullptr;
@@ -113,7 +128,7 @@ void apply_touch_cancel() {
 }
 
 // The name a phone sees: the `name` setting, as hg::App uses it.
-#if !CONFIG_HG_BOARD_ESP32_CYD  // the CYD has no Bluetooth phone link
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD  // the CYD has no Bluetooth phone link
 std::string device_name() {
   auto v = g_storage.get("name");
   return v && !v->empty() ? *v : std::string(CONFIG_HG_DEFAULT_NAME);
@@ -129,6 +144,7 @@ void init_nvs() {
   ESP_ERROR_CHECK(err);
 }
 
+#if !CONFIG_HG_USE_BMGR
 // Example device action: a plain status LED the agent can switch with "led.set".
 void add_status_led(hg::App& app, int gpio) {
   if (gpio < 0) return;
@@ -327,6 +343,7 @@ void keep_pins_through_sleep(const hgp::BoardConfig& b) {
   for (const hgp::PowerRail& rail : b.power_rails)
     if (rail.gpio >= 0) gpio_sleep_sel_dis(static_cast<gpio_num_t>(rail.gpio));
 }
+#endif
 
 void dispatch(hg::App& app, hgp::Event& ev) {
   using hgp::EventType;
@@ -341,14 +358,14 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       if (!g_wifi.connected(app)) break;
       app.on_network(true, text ? text : "");
       g_time.set_network(true);
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_up();
 #endif
       break;
     case EventType::NetDown:
       app.on_network(false, text ? text : "");
       g_time.set_network(false);
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_down();
 #endif
       break;
@@ -356,7 +373,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       g_wifi.disconnected();
       app.on_network(false, text ? text : "");
       g_time.set_network(false);
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_down();
 #endif
       break;
@@ -425,7 +442,16 @@ extern "C" void app_main(void) {
   init_nvs();
   hgp::events::init();
   ESP_ERROR_CHECK(g_storage.begin() ? ESP_OK : ESP_FAIL);
+#if CONFIG_HG_USE_BMGR
+  // Apply the hardware revision before acquiring any BMGR device or bus.
+  ESP_ERROR_CHECK(esp_board_manager_prepare());
+  const char* board_name = hgp::board_tag() + 8;
+  constexpr bool tab5_ready = true;
+  constexpr bool light_sleep = false;
+#else
   const hgp::BoardConfig& board = hgp::board_config();
+  const char* board_name = board.name;
+  const bool light_sleep = board.light_sleep;
   // SD log mirror: starts disabled and syncs to the stored sd_log setting
   // below (off by default), so no file appears until it is switched on.
   // Boards without a slot stay silent.
@@ -452,8 +478,9 @@ extern "C" void app_main(void) {
   constexpr bool tab5_ready = true;
   (void)tab5_ready;
 #endif
+#endif
   const char* version = esp_app_get_description()->version;
-  ESP_LOGI(TAG, "Hermes Gadget %s on %s", version, board.name);
+  ESP_LOGI(TAG, "Hermes Gadget %s on %s", version, board_name);
 #if CONFIG_SPIRAM
 #if CONFIG_SPIRAM_MODE_OCT
   constexpr const char* kPsramMode = "octal";
@@ -474,10 +501,10 @@ extern "C" void app_main(void) {
   esp_pm_config_t pm = {};
   pm.max_freq_mhz = CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ;
   pm.min_freq_mhz = 80;
-  pm.light_sleep_enable = board.light_sleep && g_system.enable_doze();
+  pm.light_sleep_enable = light_sleep && g_system.enable_doze();
   if (esp_pm_configure(&pm) != ESP_OK) ESP_LOGW(TAG, "power management unavailable; the CPU stays at full speed");
 #endif
-  g_updater.expect_board(board.name);
+  g_updater.expect_board(board_name);
   g_updater.start();  // a new firmware on probation starts its clock now
 
   // Wi-Fi first: the radio is the entropy source for the device key. Without the Tab5's
@@ -488,12 +515,32 @@ extern "C" void app_main(void) {
   hal.system = &g_system;
   hal.transport = &g_transport;
   hal.storage = &g_storage;
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
   if (latch_power) hal.power = &g_latch_power;
   if (latch_power && board.latch_power.usb_external_power)
     g_wifi.on_battery = [] { return g_latch_power.external_power() == std::optional<bool>(false); };
 #endif
   if (g_updater.capacity()) hal.updater = &g_updater;
+#if CONFIG_HG_USE_BMGR
+  if (g_display.begin()) hal.display = &g_display;
+  const bool touch = hal.display && g_touch.begin(g_display.info());
+  g_buttons.begin();
+  g_codec.begin();
+  if (g_codec_mic.begin(g_codec.in(), g_codec.rx())) hal.mic = &g_codec_mic;
+  if (g_codec_speaker.begin(g_codec.out())) {
+    hal.speaker = &g_codec_speaker;
+    hal.speaker_decoder = &g_opus;
+  }
+  g_time.begin({}, nullptr, g_storage);
+  hgp::diag::Parts parts;
+  parts.display = g_display.controller_name();
+  parts.mic = hal.mic ? "es8311" : "none";
+  parts.speaker = hal.speaker ? "es8311" : "none";
+  parts.touch = touch;
+  parts.key = g_buttons.has_talk();
+  parts.touch_input = touch ? &g_touch : nullptr;
+  parts.time = &g_time;
+#else
 #if CONFIG_HG_BOARD_ESP32_CYD
   // The CYD's peripherals are the panel, the BOOT key and a PDM microphone on
   // the 4-pin header: no I2C bus, expander, codec, touch controller or PMIC to
@@ -643,11 +690,12 @@ extern "C" void app_main(void) {
   parts.key = keyboard;
 #endif
   g_buttons.begin(board.buttons, board.buttons_adc);
+#endif
   hgp::diag::set_parts(parts);
   hgp::diag::log_boot_summary();
 
   hg::DeviceProfile profile;
-  profile.board = board.name;
+  profile.board = board_name;
   profile.firmware = version;
 #if CONFIG_HG_FRAME_STATS
   profile.frame_stats = true;
@@ -682,6 +730,20 @@ extern "C" void app_main(void) {
 #endif
   profile.default_server_url = CONFIG_HG_DEFAULT_SERVER_URL;
   profile.default_access_token = CONFIG_HG_DEFAULT_ACCESS_TOKEN;
+#if CONFIG_HG_USE_BMGR
+  profile.has_cancel_button = touch;
+  profile.wake_key = profile.talk_key = g_buttons.has_talk();
+  profile.talk_label = CONFIG_HG_TALK_LABEL;
+  profile.cancel_label = CONFIG_HG_CANCEL_LABEL;
+  if (touch) {
+    profile.touch_screen = true;
+    profile.touch_ppi = CONFIG_HG_TOUCH_PPI;
+    profile.extra_settings = {"touch_cancel"};
+  }
+  profile.extra_settings.push_back("timezone");
+  if (hal.mic) profile.mic_rate = hgp::CodecAudio::kRate;
+  if (hal.speaker) profile.speaker_rate = hgp::CodecAudio::kRate;
+#else
   const hgp::AdcButtonConfig& ladder = board.buttons_adc;
   profile.has_cancel_button = board.buttons.cancel >= 0 || touch ||
                               (ladder.enabled && ladder.cancel_long_press >= 0 && ladder.has_role(hgp::ButtonRole::Talk));
@@ -715,6 +777,7 @@ extern "C" void app_main(void) {
   profile.tailnet = hgp::TailnetLink::supported();
   profile.sd_log = board.sd.enabled;
 #endif
+#endif
 
 #if CONFIG_HG_BOARD_ESP32_CYD || CONFIG_HG_BOARD_AI_PASSPORT
   // From the heap, so the early framebuffer can take the one large contiguous
@@ -726,9 +789,11 @@ extern "C" void app_main(void) {
   static hg::TouchGestures gestures(app);
   if (profile.touch_screen) g_gestures = &gestures;
   apply_touch_cancel();
+#if !CONFIG_HG_USE_BMGR
   add_status_led(app, board.status_led);
 #if CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B || CONFIG_HG_BOARD_CORES3
   add_camera_action(app, i2c_bus);
+#endif
 #endif
   app.on_setting_changed = [](std::string_view key) {
     if (key == "wifi_ssid" || key == "wifi_pass") app.close_wifi_setup();
@@ -736,14 +801,14 @@ extern "C" void app_main(void) {
     if (key == "touch_cancel") apply_touch_cancel();
     if (key == "clock") g_time.set_wanted(app.clock_enabled());
     if (key == "timezone") g_time.apply_timezone(g_storage);
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
     if (key == "touch_wake") g_touch.set_wakes(app.touch_wake());
     if (key == "sd_log") g_sdlog.set_enabled(app.sd_log());
     if (key == "name" && hgp::board_config().bluetooth) g_phone.set_name(device_name());
     if (key == "tailnet" || key == "ts_key") g_tailnet.settings_changed();
 #endif
   };
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
   if (board.bluetooth && g_phone.begin(device_name())) {
     app.on_phone_pair = [] { return g_phone.open_pairing(); };
     app.on_phone_pair_close = [] { g_phone.close_pairing(); };
@@ -762,7 +827,7 @@ extern "C" void app_main(void) {
   app.on_diag = [](hg::json::Value& report) {
     hgp::diag::report(report);
     report.set("ota", g_updater.describe());
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
     if (const auto ma = g_power.charge_current_ma()) report.set("charge_current_ma", static_cast<unsigned>(*ma));
     if (hgp::board_config().tailnet) g_tailnet.report(report);
 #endif
@@ -779,6 +844,7 @@ extern "C" void app_main(void) {
     }
     return false;
   };
+#if !CONFIG_HG_USE_BMGR
   if (board.light_sleep) keep_pins_through_sleep(board);
 #if !CONFIG_HG_BOARD_ESP32_CYD
   g_system.on_doze_start = [] { g_codec_speaker.power_down(); };
@@ -789,15 +855,18 @@ extern "C" void app_main(void) {
     g_wifi.retry_now();
   };
 #endif
+#endif
   app.begin(g_wifi.radio());  // console recovery may have skipped radio startup
+#if !CONFIG_HG_USE_BMGR
   g_sdlog.set_enabled(app.sd_log());  // the stored setting wins over the default
 #if !CONFIG_HG_BOARD_ESP32_CYD
   g_touch.set_wakes(app.touch_wake());
 #endif
+#endif
   g_time.set_wanted(app.clock_enabled());  // SNTP only while the clock face is on
   hgp::console::begin();
 
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
   TickType_t motion_at = 0;     // last motion poll (the loop runs at ~10 ms)
   uint32_t motion_samples = 0;  // the motion task's count at the last forwarded sample
 #endif
@@ -807,7 +876,7 @@ extern "C" void app_main(void) {
     // Block briefly for events, then run the core's timers and animations.
     // Dozing on a light-sleep board, the chip may sleep between events; input and
     // the network still wake it. Other boards keep the short wait.
-    if (hgp::events::receive(ev, pdMS_TO_TICKS(board.light_sleep && app.dozing() ? hg::App::kDozeWaitMs : 10))) {
+    if (hgp::events::receive(ev, pdMS_TO_TICKS(light_sleep && app.dozing() ? hg::App::kDozeWaitMs : 10))) {
       do {
         dispatch(app, ev);
         hgp::events::release(ev);
@@ -827,7 +896,7 @@ extern "C" void app_main(void) {
     if (hal.display == &g_compose) g_keyboard.poll(app, g_compose);
 #endif
     g_wifi.tick(app, g_system.now_ms());
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
     g_tailnet.tick(g_system.now_ms());
 #endif
     if (g_gestures) g_gestures->tick(g_system.now_ms());
@@ -852,7 +921,7 @@ extern "C" void app_main(void) {
       stop_camera();
     }
 #endif
-#if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_USE_BMGR && !CONFIG_HG_BOARD_ESP32_CYD
     // The motion task keeps the latest sample; poll it about every 100 ms instead
     // of letting 10 Hz events fill the queue. Only new reads go to the app, so a
     // sensor that stops answering still goes stale there.
