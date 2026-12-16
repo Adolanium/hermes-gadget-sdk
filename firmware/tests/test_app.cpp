@@ -5625,18 +5625,36 @@ TEST("phone: ordinary reset checks every local erase even after bonds are cleare
     r.app.begin();
     r.fake.kv[key] = "saved";
     r.fake.fail_key = key;
-    CHECK(r.app.console("factory-reset").find("@error factory-reset: local erase incomplete") == 0);
+    const auto failure = r.app.console("factory-reset");
+    CHECK(failure.find("@error factory-reset: local erase incomplete") == 0);
+    CHECK(failure.find("restart and retry") != std::string::npos);
     CHECK_EQ(phone.forget_calls, 1);
     CHECK(r.fake.kv.count(key));
     r.fake.fail_key.clear();
-    CHECK(r.app.console("factory-reset", true).find("@ok") == 0);
+    CHECK(r.app.console("factory-reset", true).find("restart and retry") != std::string::npos);
+    CHECK(r.app.console("forget-key").find("restart and retry") != std::string::npos);
+    CHECK_EQ(phone.forget_calls, 1);
+    hg::App reboot(r.hal, Rig::touch_profile());
+    phone.attach(reboot);
+    reboot.begin();
+    CHECK(reboot.console("factory-reset", true).find("@ok") == 0);
     CHECK(!r.fake.kv.count(key));
   }
   Rig r;
   r.app.begin();
   r.fake.kv["device_key"] = "saved";
   r.fake.fail_key = "device_key";
-  CHECK(r.app.console("forget-key").find("@error forget-key") == 0);
+  CHECK(r.app.console("forget-key").find("@error forget-key: local erase incomplete; restart") == 0);
+  r.fake.fail_key.clear();
+  r.fake.kv.erase("device_key");  // NVS no longer finds the key in RAM after the failed write.
+  CHECK(r.app.console("forget-key").find("restart and retry") != std::string::npos);
+  CHECK(r.app.console("factory-reset", true).find("restart and retry") != std::string::npos);
+  r.fake.kv["device_key"] = "saved";  // reboot rebuilds the index from flash
+  hg::App reboot(r.hal, Rig::touch_profile());
+  reboot.begin();
+  CHECK(reboot.console("forget-key").find("@ok") == 0);
+  CHECK(!r.fake.kv.count("device_key"));
+  CHECK(reboot.console("forget-key").find("@ok") == 0);  // absent from the start
 }
 
 TEST("phone: a failed recovery erase reports the completed unpair and retains local credentials") {
@@ -5647,11 +5665,19 @@ TEST("phone: a failed recovery erase reports the completed unpair and retains lo
   r.fake.kv["wifi_undo"] = "pending";
   r.fake.kv["device_key"] = "saved";
   r.fake.fail_key = "wifi_undo";
-  CHECK(r.app.console("factory-reset", true).find("phones unpaired") != std::string::npos);
+  const auto failure = r.app.console("factory-reset", true);
+  CHECK(failure.find("phones unpaired") != std::string::npos);
+  CHECK(failure.find("restart and retry") != std::string::npos);
   CHECK_EQ(phone.forget_calls, 1);
   CHECK_EQ(r.fake.kv["device_key"], std::string("saved"));
   r.fake.fail_key.clear();
-  CHECK(r.app.console("factory-reset", true).find("@ok") == 0);
+  CHECK(r.app.console("factory-reset", true).find("restart and retry") != std::string::npos);
+  CHECK(r.app.console("forget-key").find("restart and retry") != std::string::npos);
+  CHECK_EQ(phone.forget_calls, 1);
+  hg::App reboot(r.hal, Rig::touch_profile());
+  phone.attach(reboot);
+  reboot.begin();
+  CHECK(reboot.console("factory-reset", true).find("@ok") == 0);
   CHECK(!r.fake.kv.count("device_key"));
 }
 
@@ -5720,15 +5746,26 @@ TEST("phone: failed Bluetooth startup permits explicit USB-only local recovery")
   CHECK(r.app.console("factory-reset  local", true).find("@error usage") == 0);
   CHECK(r.fake.kv == before);
   r.fake.fail_key = "token";
-  CHECK(r.app.console("factory-reset local", true).find("local erase incomplete") != std::string::npos);
+  const auto failure = r.app.console("factory-reset local", true);
+  CHECK(failure.find("local erase incomplete") != std::string::npos);
+  CHECK(failure.find("restart and retry") != std::string::npos);
   CHECK(r.fake.kv.count("token"));
   r.fake.fail_key.clear();
-  const auto result = r.app.console("factory-reset local", true);
+  CHECK(r.app.console("factory-reset local", true).find("restart and retry") != std::string::npos);
+  CHECK(r.app.console("forget-key").find("restart and retry") != std::string::npos);
+  CHECK_EQ(phone.forget_calls, 1);
+  hg::App reboot(r.hal, Rig::touch_profile());
+  phone.attach(reboot);
+  reboot.on_phone_pair = {};
+  reboot.begin();
+  reboot.on_phone_status(2, false);
+  CHECK(reboot.console("factory-reset", true).find("use factory-reset local") != std::string::npos);
+  const auto result = reboot.console("factory-reset local", true);
   CHECK(result.find("@error factory-reset: local settings erased; Bluetooth bonds unconfirmed") == 0);
   for (const char* k : {"device_key", "token", "wifi_pass", "wifi_undo", "wifi_nets"}) CHECK(!r.fake.kv.count(k));
-  CHECK_EQ(phone.forget_calls, 1);
-  phone.attach(r.app);  // expose the phone status again
-  CHECK(r.app.console("phone").find(R"("paired":2)") != std::string::npos);
+  CHECK_EQ(phone.forget_calls, 2);
+  phone.attach(reboot);  // expose the phone status again
+  CHECK(reboot.console("phone").find(R"("paired":2)") != std::string::npos);
 }
 
 TEST("phone: malformed reset or local recovery on a board without Bluetooth cannot erase settings") {

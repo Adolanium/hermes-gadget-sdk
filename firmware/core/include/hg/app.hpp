@@ -742,6 +742,7 @@ class App {
   qr::Code wifi_setup_qr_;
   // phone pairing (on_phone_pair)
   bool phone_pairing_ = false;
+  bool local_erase_uncertain_ = false;  // NVS can forget a key in RAM before the flash erase succeeds
   bool usb_bond_erase_failed_ = false;  // permits explicit local recovery after a failed USB reset
   uint32_t phone_pair_until_ = 0;
   std::string phone_passkey_;
