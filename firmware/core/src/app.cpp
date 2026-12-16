@@ -3734,8 +3734,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     }
     bool erased = true;
     auto erase = [&](std::string_view key) {
-      if (!local) hal_.storage->erase(key);
-      else if (!hal_.storage->erase_checked(key)) erased = false;
+      if (!hal_.storage->erase_checked(key)) erased = false;
     };
     erase("device_key");
     if (cmd == "factory-reset") {
@@ -3747,13 +3746,14 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
       for (const char* k : kTailnetKeys) erase(k);
       if (on_tailnet_forget && !on_tailnet_forget()) {
         if (local) return "@error factory-reset: tailnet erase not scheduled; Bluetooth bonds unconfirmed";
-        return "@error " + cmd + ": the tailnet identity couldn't be scheduled for erasing; the rest is erased. Run it again";
+        return "@error factory-reset: tailnet identity erase not scheduled; retry reset";
       }
       if (local) {
         if (!erased) return "@error factory-reset: local erase incomplete; Bluetooth bonds unconfirmed";
         return "@error factory-reset: local settings erased; Bluetooth bonds unconfirmed; restart and retry over USB";
       }
     }
+    if (!erased) return "@error " + cmd + ": local erase incomplete; retry over USB before transferring the device";
     return "@ok " + cmd + " (restart the device to apply)";
   }
   return "@error unknown command (try: help)";

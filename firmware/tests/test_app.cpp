@@ -5487,6 +5487,51 @@ TEST("phone: revocation cancels its own recording but cannot claim a local hold"
   }
 }
 
+TEST("phone: stale success and late callbacks cannot clear an uncertain bond erase") {
+  hg::BondErase erase;
+  erase.begin();
+  erase.confirm();
+  CHECK(erase.cleared());
+  erase.begin();  // host out of sync, no completion
+  CHECK(!erase.cleared());
+  CHECK(!erase.failed());  // retry once synchronized or after pairing ends
+  erase.begin();
+  erase.confirm();
+  CHECK(erase.cleared());
+  erase.fail();  // peer deletion failed after the RAM index changed
+  erase.begin();
+  erase.confirm();  // empty RAM counts cannot restore confidence
+  CHECK(erase.failed());
+  CHECK(!erase.cleared());
+  hg::BondErase timeout;
+  timeout.begin();
+  timeout.fail();
+  timeout.confirm();
+  CHECK(!timeout.cleared());
+}
+
+TEST("phone: ordinary reset checks every local erase even after bonds are cleared") {
+  for (const char* key : {"device_key", "token", "wifi_pass", "profile", "wifi_nets", "wifi_fast", "ts_key"}) {
+    Rig r;
+    FakePhone phone;
+    phone.attach(r.app);
+    r.app.begin();
+    r.fake.kv[key] = "saved";
+    r.fake.fail_key = key;
+    CHECK(r.app.console("factory-reset").find("@error factory-reset: local erase incomplete") == 0);
+    CHECK_EQ(phone.forget_calls, 1);
+    CHECK(r.fake.kv.count(key));
+    r.fake.fail_key.clear();
+    CHECK(r.app.console("factory-reset", true).find("@ok") == 0);
+    CHECK(!r.fake.kv.count(key));
+  }
+  Rig r;
+  r.app.begin();
+  r.fake.kv["device_key"] = "saved";
+  r.fake.fail_key = "device_key";
+  CHECK(r.app.console("forget-key").find("@error forget-key") == 0);
+}
+
 TEST("phone: a failed recovery erase reports the completed unpair and retains local credentials") {
   Rig r;
   FakePhone phone;
