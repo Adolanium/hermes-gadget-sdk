@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The plugin finds Homebrew's libopus on a Mac. Hermes runs its own standalone Python, whose `ctypes.util.find_library` and dynamic loader don't search `/opt/homebrew/lib` or `/usr/local/lib`, so a Mac with `brew install opus` logged `libopus not found` and sent gadgets PCM16 speaker audio, about ten times the bytes of Opus. The plugin now tries those two paths after the usual names. Checked with Hermes's own Python on two Macs (it now loads libopus) and on a gadget whose replies then arrived as Opus.
 - Experimental PlatformIO tailnet builds (`CONFIG_HG_TAILNET=y` in `sdkconfig`) pass `--min-free 5` to `tools/check_size.py`, unblocking `pio run` and `-t upload` on boards like the AMOLED-1.75C (~7% slot free) while shipped non-tailnet builds keep the 10% floor. (#329) [Tailnet](docs/hardware-validation.md#tailnet)
 - A `/new` typed within 15 s of holding CANCEL is no longer answered by the hold's automatic yes. The hold arms that yes for Hermes's "Confirm /new", but on a busy session Hermes runs the hold's `/new` without asking, so the yes stayed armed and answered a typed `/new` instead: the conversation was reset with no question on the screen. A message typed after the hold now ends that window.
 
