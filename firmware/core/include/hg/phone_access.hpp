@@ -48,7 +48,15 @@ class PhoneAccess {
   bool accepts_result(uint32_t id) const { return id && id == window() && !revoked_; }
   void revoke() {
     revoked_ = true;
-    close_window();
+    const auto id = window_.exchange(0);
+    if (id) interrupted_ = id;
+  }
+  // App task only. Revocation invalidates queued commands and passkeys,
+  // but the matching screen still needs a terminal failure, even if the
+  // event queue was full. Never apply it to a later pairing attempt.
+  bool take_interruption() {
+    const auto id = interrupted_.exchange(0);
+    return id && id == serial_;
   }
   bool revoked() const { return revoked_; }
   // Only after the store was cleared and the old connection is gone.
@@ -56,7 +64,7 @@ class PhoneAccess {
 
  private:
   uint32_t serial_ = 0;
-  std::atomic<uint32_t> window_{0};
+  std::atomic<uint32_t> window_{0}, interrupted_{0};
   std::atomic<uint32_t> generation_{1};
   std::atomic<bool> revoked_{false};
 };

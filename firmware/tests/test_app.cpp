@@ -5412,6 +5412,16 @@ TEST("phone: delayed pairing outcomes survive disconnect but cannot close a newe
   const auto third = access.window();
   access.revoke();
   CHECK(!access.accepts_result(third));
+  CHECK(access.take_interruption());
+  CHECK(!access.take_interruption());
+  CHECK(!access.allows(access.generation()));
+  access.resume_pairing();
+  access.open_window();
+  access.revoke();
+  access.resume_pairing();
+  access.open_window();
+  CHECK(!access.take_interruption());
+  CHECK(access.accepts_result(access.window()));
   CHECK(!access.accepts_result(0));
 }
 
@@ -5419,6 +5429,10 @@ TEST("phone: a bonded console cannot redirect the gateway or start provisioning"
   auto profile = Rig::touch_profile();
   profile.tailnet = true;
   Rig r(profile);
+  FakePhone paired;
+  paired.attach(r.app);
+  r.fake.kv["wifi_ssid"] = "Home";
+  r.fake.kv["wifi_pass"] = "stored";
   r.fake.kv["server"] = "ws://original";
   r.fake.kv["token"] = "saved";
   r.fake.kv["device_key"] = "paired";
@@ -5431,11 +5445,75 @@ TEST("phone: a bonded console cannot redirect the gateway or start provisioning"
                     "set tailnet on", "set ts_key tskey-other"})
     CHECK_EQ(phone(line), std::string("@error gateway configuration requires USB"));
   CHECK_EQ(phone("wifi-setup"), std::string("@error Wi-Fi setup requires the watch or USB"));
+  for (auto line : {"set wifi_ssid Other", "set wifi_ssid", "set wifi_pass secret", "set wifi_pass",
+                    "set wifi_deep_sleep on", "wifi add Other", "wifi join Home", "wifi forget Home",
+                    "wifi \"add\" Other", "phone pair", "phone pair close", "settings", "settings close",
+                    "forget-key", "factory-reset", "factory-reset local"})
+    CHECK(phone(line).find("@error") == 0);
+  CHECK(phone("wifi list").find("@wifi ") == 0);
+  CHECK(phone("wifi").find("stored") == std::string::npos);
+  CHECK_EQ(paired.pair_calls, 0);
+  CHECK_EQ(paired.forget_calls, 0);
   CHECK_EQ(r.app.server_url(), std::string("ws://original"));
   CHECK(r.fake.kv == before);
   CHECK(phone("get token").find("saved") == std::string::npos);
   CHECK_EQ(phone("set screen_timeout 60"), std::string("@ok screen_timeout"));
   CHECK_EQ(r.app.console("set server ws://other", true), std::string("@ok server"));
+}
+
+TEST("phone: voice controls cannot operate local menus or form a settings chord") {
+  Rig r;
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  auto phone = [&](const char* line) { return r.app.console(line, false, access.generation()); };
+  r.app.on_wifi_setup = [] { return std::string("Temporary setup network"); };
+  r.bring_online(true);
+  CHECK(r.app.open_settings());
+  const auto before = r.fake.kv;
+  for (auto line : {"talk", "release", "cancel", "say hello", "camera"})
+    CHECK(phone(line).find("@error") == 0);
+  CHECK(r.app.settings_open());
+  CHECK(r.fake.kv == before);
+  r.app.close_settings();
+  CHECK(r.app.start_wifi_setup());
+  CHECK(phone("cancel").find("@error") == 0);
+  CHECK(r.app.wifi_setup_open());
+  r.app.close_wifi_setup();
+  r.app.on_button(hg::Button::Cancel, true);
+  CHECK(phone("talk").find("@error") == 0);
+  r.advance(1100);
+  CHECK(!r.app.settings_open());
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK_EQ(phone("talk"), std::string("@ok talk"));
+  CHECK(r.fake.mic_on);
+  r.app.on_button(hg::Button::Cancel, true);
+  r.advance(1100);
+  CHECK(!r.app.settings_open());
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK_EQ(phone("talk"), std::string("@ok talk"));
+  r.advance(500);
+  CHECK_EQ(phone("release"), std::string("@ok release"));
+  CHECK(r.fake.last("audio.end") != nullptr);
+}
+
+TEST("phone: pending firmware confirmation blocks USB factory reset including local recovery") {
+  Rig r;
+  FakeUpdater updater;
+  r.hal.updater = &updater;
+  FakePhone phone;
+  phone.attach(r.app);
+  phone.can_forget = false;
+  r.app.begin();
+  CHECK(r.app.console("factory-reset", true).find("use factory-reset local") != std::string::npos);
+  updater.pending = true;
+  const auto before = r.fake.kv;
+  for (auto cmd : {"factory-reset", "factory-reset local"})
+    CHECK(r.app.console(cmd, true).find("confirm the firmware") != std::string::npos);
+  CHECK_EQ(phone.forget_calls, 1);
+  CHECK(r.fake.kv == before);
+  updater.pending = false;
+  phone.can_forget = true;
+  CHECK(r.app.console("factory-reset", true).find("@ok") == 0);
 }
 
 TEST("phone: queued commands expire at forget and never survive connection reuse") {
@@ -12030,6 +12108,11 @@ TEST("profiles (keys): the Settings cell opens Settings without a switch") {
   CHECK_EQ(r.app.model().item_sel, 4);
   CHECK_EQ(r.app.model().settings_row, 4);
   CHECK_EQ(r.app.model().scroll, 4);
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  CHECK(r.app.console("release", false, access.generation()).find("@error") == 0);
+  CHECK(!r.app.settings_open());
+  CHECK(r.app.profile_picker_open());
   press(r, hg::Button::Talk);
   CHECK(!r.app.profile_picker_open());
   CHECK(r.app.settings_open());

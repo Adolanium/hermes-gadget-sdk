@@ -747,10 +747,16 @@ extern "C" void app_main(void) {
   if (board.bluetooth) app.phone_authorized = hgp::PhoneLink::allows_command;
   // A failed Bluetooth startup cannot vouch for factory-reset erasing bonds.
   if (board.bluetooth) app.on_phone_forget = [] { return g_phone.forget(); };
-  if (board.bluetooth && g_phone.begin(device_name())) {
-    app.on_phone_pair = [] { return g_phone.open_pairing(); };
-    app.on_phone_pair_close = [] { g_phone.close_pairing(); };
-  }
+  // Older rollback images cannot enforce pending bond decisions. Leave
+  // the store untouched until this image is confirmed by the bootloader.
+  bool phone_deferred = board.bluetooth && g_updater.pending_verify();
+  auto start_phone = [&] {
+    if (g_phone.begin(device_name())) {
+      app.on_phone_pair = [] { return g_phone.open_pairing(); };
+      app.on_phone_pair_close = [] { g_phone.close_pairing(); };
+    }
+  };
+  if (board.bluetooth && !phone_deferred) start_phone();
   if (profile.tailnet) {
     g_tailnet.begin(app, device_name());
     app.on_tailnet_forget = [] { return g_tailnet.forget(); };
@@ -830,6 +836,11 @@ extern "C" void app_main(void) {
 #endif
     g_wifi.tick(app, g_system.now_ms());
 #if !CONFIG_HG_BOARD_ESP32_CYD
+    if (phone_deferred && !g_updater.pending_verify()) {
+      phone_deferred = false;
+      start_phone();
+    }
+    if (board.bluetooth && hgp::PhoneLink::take_pairing_interruption()) app.on_phone_paired(false);
     g_tailnet.tick(g_system.now_ms());
 #endif
     if (g_gestures) g_gestures->tick(g_system.now_ms());
