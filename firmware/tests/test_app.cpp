@@ -10175,6 +10175,46 @@ TEST("recording buffer: set aside only when about 1 MB of PSRAM stays free after
   CHECK(b.fake.mic_on);
 }
 
+TEST("phone: queued commands cannot replace a wearer capture or a pending upload") {
+  Rig r(buffered_profile());
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  r.bring_online(true);
+  const auto ticket = access.generation();
+  auto phone = [&](const char* line) { return r.app.console(line, false, ticket); };
+  CHECK_EQ(phone("talk"), std::string("@ok talk"));
+  CHECK_EQ(phone("cancel"), std::string("@ok cancel"));
+  CHECK(!r.fake.mic_on);
+  r.advance(500);
+  r.app.on_button(hg::Button::Talk, true);
+  Speech sp;
+  r.fake.refuse_binary = true;
+  sp.talk(r, 8);
+  const auto* start = r.fake.last("audio.start");
+  CHECK(start != nullptr);
+  if (!start) return;
+  const auto id = (*start)["id"].as_string();
+  auto check_protected = [&] {
+    const auto sent = r.fake.sent.size();
+    for (auto cmd : {"new-session", "talk", "release", "cancel", "reconnect", "camera", "set talk_mode tap"})
+      CHECK(phone(cmd).find("@error") == 0);
+    CHECK(phone("status").find("@status") == 0);
+    CHECK_EQ(r.fake.sent.size(), sent);
+    CHECK(!r.fake.last("session.new"));
+  };
+  check_protected();
+  CHECK(r.fake.mic_on);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK(!r.fake.mic_on);
+  CHECK(!r.fake.last("audio.end"));
+  check_protected();
+  r.fake.refuse_binary = false;
+  r.advance(100);
+  const auto* end = r.fake.last("audio.end");
+  CHECK(end && (*end)["id"].as_string() == id);
+  CHECK_EQ(phone("new-session"), std::string("@ok new-session"));
+}
+
 TEST("phone: text cannot interrupt capture or replace an audio request awaiting upload") {
   for (bool from_phone : {false, true}) {
     Rig r(buffered_profile());
@@ -10198,6 +10238,9 @@ TEST("phone: text cannot interrupt capture or replace an audio request awaiting 
     else r.app.on_button(hg::Button::Talk, false);
     CHECK(!r.fake.mic_on);
     CHECK(!r.fake.last("audio.end"));
+    CHECK(phone("talk").find("@error") == 0);
+    CHECK(phone("cancel").find("@error") == 0);
+    CHECK(phone("new-session").find("@error") == 0);
     CHECK_EQ(phone("say during upload"), std::string("@error recording in progress"));
     r.app.submit_text("direct input");
     CHECK(!r.fake.last("text"));

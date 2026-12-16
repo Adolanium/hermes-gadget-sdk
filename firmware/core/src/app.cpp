@@ -3530,12 +3530,24 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     // Keep explicit replies and indirect menu/button answers local. An
     // existing phone recording may still finish while a question waits.
     const bool question = !prompt_id_.empty() || !choice_id_.empty();
-    const bool finishing_voice = mode_ == Mode::Listening && phone_recording_ == phone_generation &&
-                                 (cmd == "release" || (cmd == "talk" && hands_free_));
+    const bool owns_capture = mode_ == Mode::Listening && phone_recording_ == phone_generation;
+    const bool finishing_voice = owns_capture && (cmd == "release" || (cmd == "talk" && hands_free_));
+    const bool read_only = cmd == "help" || cmd == "status" || cmd == "get" || cmd == "diag" ||
+                           (cmd == "phone" && rest.empty()) ||
+                           (cmd == "wifi" && (rest.empty() || rest == "list"));
+    const bool forget = cmd == "phone" && rest == "forget";
     if (cmd == "yes" || cmd == "no" || cmd == "choose" ||
-        (question && !finishing_voice && cmd != "help" && cmd != "status" && cmd != "get" &&
-         cmd != "diag" && cmd != "phone"))
+        (question && !finishing_voice && !read_only && !forget))
       return "@error answer on the watch or USB";
+    // Check at dispatch: even the same connection can have queued a command
+    // before the wearer started a new recording. Once released, a buffered
+    // upload belongs to the watch until audio.end, regardless of its origin.
+    if (recording_unsent() && !read_only && !finishing_voice &&
+        !(owns_capture && (cmd == "cancel" || forget))) {
+      if (mode_ == Mode::Listening && !owns_capture && (cmd == "talk" || cmd == "release"))
+        return "@error recording started locally";
+      return "@error recording in progress";
+    }
     if (cmd == "forget-key" || cmd == "factory-reset") return "@error reset requires USB";
     if (cmd == "settings" || (cmd == "phone" && (rest == "pair" || rest == "pair close")))
       return "@error setup requires the watch or USB";
@@ -3715,11 +3727,6 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     submit_text(rest);
     return "@ok say";
   }
-  // A remote press must not count as the second click of a local TALK
-  // gesture, and its release must never submit a recording it did not start.
-  if (phone_generation && (cmd == "talk" || cmd == "release") &&
-      mode_ == Mode::Listening && phone_recording_ != phone_generation)
-    return "@error recording started locally";
   if (phone_generation && (cmd == "talk" || cmd == "release" || cmd == "cancel") &&
       (talk_held_ || cancel_held_ || settings_chord_fired_))
     return "@error local controls in use";
