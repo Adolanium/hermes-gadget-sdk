@@ -428,6 +428,7 @@ BoardConfig make() {
   // On battery the percent follows a discharge curve measured on the watch's cell;
   // charging keeps the AXP2101's gauge (no charge curve).
   b.battery_curve = hg::kAmoled206Curve;
+  b.tailnet = true;  // join the tailnet (docs/hardware-validation.md#tailnet)
   return b;
 }
 #elif CONFIG_HG_BOARD_AMOLED_216
