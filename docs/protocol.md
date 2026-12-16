@@ -547,7 +547,7 @@ When Wi-Fi can't reach Hermes, the phone app opens the WebSocket for the device 
 
 **Relay characteristic.** `dc530004-7a2a-400f-b8f6-e87185576192` in the same service. Properties: read (needs an encrypted, authenticated link) and notify. A phone still has to be bonded to read the value or open the channel. The value is 3 bytes: the channel's PSM as a little-endian `u16`, then a `u8` "relay wanted" flag (1 or 0). The device notifies when the flag changes: it sets it when it wants a session and the channel isn't open, and clears it once the channel opens or the device gives up. A phone that sees 1 opens the channel.
 
-**Channel.** An L2CAP connection-oriented channel on PSM `0x0081` with an SDU of 512. The device accepts it only from a bonded, authenticated phone, and one channel at a time. The channel is a byte stream of relay frames that doesn't depend on SDU boundaries: `[u8 type][u24 length, big-endian][payload]`, with a payload of at most 65536 bytes. An unknown type or a longer payload breaks the stream.
+**Channel.** An L2CAP connection-oriented channel on PSM `0x0081`; the device offers an SDU of 4096. The device accepts it only from a bonded, authenticated phone, and one channel at a time. The channel is a byte stream of relay frames that doesn't depend on SDU boundaries: `[u8 type][u24 length, big-endian][payload]`, with a payload of at most 65536 bytes. An unknown type or a longer payload breaks the stream.
 
 | Type | Name | Direction | Payload |
 |---|---|---|---|

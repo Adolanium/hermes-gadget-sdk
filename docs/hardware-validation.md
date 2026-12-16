@@ -555,6 +555,26 @@ Found during the check, for a follow-up:
 - **`set link` waits out a reconnect delay that has already started**, up to 30 s, so it doesn't take effect at once.
 - **`status.relay.last_error` mislabels the watch's own closes.** After the watch closes a session for a connect timeout, it reads `peer: device closed`, as if the phone had closed it.
 
+### Bluetooth relay, end to end (2026-12-15)
+
+Waveshare ESP32-S3-Touch-AMOLED-2.06 at firmware commit `c8eabdf` (branch `ble-relay`; build `e1fc39c6`), iPhone 17 Pro Max running Mercury at commit `154ce5b` (branch `gadget-relay`), Hermes with the gadget plugin at `8eb65f0`. GadgetBLESpike was removed first. The watch's Hermes address was a LAN IP over `ws://`.
+
+- **`link phone`, foreground:** `relay channel open`, then `hg: online (paired)`; `status.relay.active` true.
+- **Voice turn:** works. Three faults had to be fixed first, each found on this hardware:
+  - **The first relayed mic frame reset the watch** (`stack overflow in task main`): `opus_encode` needs about 28 KB of stack and ran on the app task with about 15 KB free. Fixed in `c8eabdf` (an `hg-opus` task with a 48 KB PSRAM stack; a relayed turn peaked at about 24 KB of it).
+  - **Replies skipped and the session timed out:** the phone could send only about 6 KB/s (one 512-byte SDU per round trip at the 30 ms interval). On each connect Hermes sends the face and thumbnails (100+ KB), and Mercury queued everything, pongs included, in one FIFO, so the watch's ping timeout ended every session before the pictures finished; the queue's tail then reached the next session mid-frame (`decode: bad frame from the phone`). Fixed in Mercury `154ce5b` (whole frames, pings and pongs first, a finished session's frames dropped) and firmware `c8eabdf` (4096-byte SDU: about 25 KB/s; the face sync now takes about 17 s, once).
+  - **Hermes sent PCM16** (48 KB/s at 24 kHz) because its standalone Python didn't find Homebrew's libopus: replies played at 0.52x real time with 82 underruns. Fixed in `8eb65f0`; with Opus (about 2.7 KB/s) replies play at 0.99x real time with 0 underruns.
+- **Encode time:** `encode_max_us` reached 42,368 µs for a 40 ms frame (usually under 27 ms). No recording lost a frame, but the encoder has no headroom at complexity 2.
+- **Memory:** internal free about 44 KB during relayed turns; `internal_min_free` 19,068 after the clean build's boot. PSRAM free about 3.5 MB.
+- **Phone locked 15 minutes, then a turn:** works, 0 underruns, about 10 s from the end of speech to the end of the reply.
+- **Kill Mercury mid-relay (`link phone`):** within 70 ms `relay channel closed`, `phone disconnected (531)`, `network down: phone unavailable`. Reopening Mercury: phone connected, and online through it 4.6 s later.
+- **Auto switching** (watch blocked in UniFi, iPhone on Wi-Fi): online through the phone 11 s after Wi-Fi was lost; a turn there played at 0.99x. After unblocking, the watch rejoined Wi-Fi and left the phone 10.2 s later, while idle (`leaving the phone for Wi-Fi (idle)`), online over Wi-Fi 4.7 s after that. No switch during a turn.
+
+Not fixed, for a follow-up:
+- **While the phone is locked the channel drops about every 40 s** (`relay peer: channel closed`, 23 times in 15 minutes) and reopens about a second later, when the watch's flag wakes Mercury. Turns work, but a reply that spans a drop is cut off. Likely iOS suspending Mercury once its background task runs out.
+- **The face sync competes with a turn** on the first connect: about 17 s of picture data before audio gets the link.
+- **Mic Opus at complexity 2 is near real time** on the ESP32-S3 (see encode time).
+
 ## Tailnet
 
 Reaching Hermes over a [Tailscale tailnet](tailnet.md) is off on every board. Turning it on adds TailTiny, a Tailscale client, to the image: about 119 KB of flash on the AMOLED-1.75C (measured with TailTiny 3.2.0: 1,760,592 → 1,882,528 bytes), four more tasks with 27 KB of internal-RAM stacks, and PSRAM while it syncs the tailnet's map. It needs a board with PSRAM. On the AMOLED-1.75C, the build leaves about 7% of the app slot free — under the 10% floor that shipped (non-tailnet) builds keep in `tools/check_size.py`. To unblock `pio run` and `-t upload` for experimental tailnet testing without altering `partitions.csv` (which would break OTA compatibility on already-flashed boards) or stripping TailTiny's logs while hardware reports are still coming in, `tools/pio_checks.py` passes `--min-free 5` when `CONFIG_HG_TAILNET=y` is set in the build's `sdkconfig` ([#329](https://github.com/Adolanium/hermes-gadget-sdk/issues/329)). Each board still turns it on in releases only after someone has checked it on that board.
