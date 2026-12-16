@@ -110,7 +110,9 @@ _NOT_SPOKEN = "_gadget_not_spoken"  # metadata: this text is played or spoken an
 _ECHO_KEY = "gateway.voice.transcript_echo_short"
 _ECHO_SLOT = "\x00"
 _echo_patterns: Dict[str, Optional[re.Pattern]] = {}
-# Holding CANCEL already is a deliberate "start over", so the /new it sends confirms itself.
+# Holding CANCEL already is a deliberate "start over", so the /new it sends confirms itself. A message
+# typed after the hold spends that yes: on a busy session Hermes runs the hold's /new without asking,
+# and the yes must not answer a /new typed later.
 AUTO_CONFIRM_NEW_S = 15.0
 # One translation. Hermes may retry a failed request, also on a fallback provider, each try within
 # INTERPRET_LLM_TIMEOUT_S; the deadlines bound the whole of it, and the speech-to-text before it.
@@ -1606,6 +1608,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         return str(result.get("transcript") or "").strip()
 
     async def on_text(self, session: DeviceSession, msg_id: str, text: str) -> None:
+        self._new_requested.pop(session.device_id, None)  # see AUTO_CONFIRM_NEW_S
         if await self._interpret_content(session, msg_id, text=text, marked=False):
             return  # firmware that does not mark what it sends, on a device this side knows interprets
         await self._forward(session, self._event(session, msg_id, text, message_type=MessageType.TEXT))
