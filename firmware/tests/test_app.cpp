@@ -5483,8 +5483,10 @@ TEST("phone: queued commands expire at forget and never survive connection reuse
   CHECK(!access.allows(0));
   CHECK(access.allows(ticket));
   access.revoke();
+  CHECK(access.current(ticket));  // status only
   CHECK(!access.allows(ticket));
   access.connection_changed();
+  CHECK(!access.current(ticket));
   CHECK(!access.allows(access.generation()));
   access.resume_pairing();
   CHECK(!access.allows(ticket));
@@ -5506,8 +5508,45 @@ TEST("phone: an unconfirmed bond erase fails both console commands and leaves re
   CHECK(r.app.console("phone forget").find("@error phone forget") == 0);
   CHECK(r.app.console("phone").find(R"("paired":2)") != std::string::npos);
   CHECK(r.app.console("factory-reset").find("@error factory-reset") == 0);
+  CHECK(r.app.console("factory-reset local", true).find("@error") == 0);
   CHECK(r.fake.kv == before);
   CHECK_EQ(phone.forget_calls, 2);
+}
+
+TEST("phone: failed Bluetooth startup permits explicit USB-only local recovery") {
+  Rig r;
+  FakePhone phone;
+  phone.attach(r.app);
+  phone.can_forget = false;
+  r.app.on_phone_pair = {};
+  r.app.begin();
+  r.app.on_phone_status(2, false);
+  for (const char* k : {"device_key", "token", "wifi_pass", "wifi_undo", "wifi_nets"}) r.fake.kv[k] = "saved";
+  const auto before = r.fake.kv;
+  CHECK(r.app.console("factory-reset", true).find("use factory-reset local") != std::string::npos);
+  CHECK(r.app.console("factory-reset local").find("@error") == 0);
+  CHECK(r.app.console("factory-reset local extra", true).find("@error usage") == 0);
+  CHECK(r.app.console("factory-reset  local", true).find("@error usage") == 0);
+  CHECK(r.fake.kv == before);
+  r.fake.fail_key = "token";
+  CHECK(r.app.console("factory-reset local", true).find("local erase incomplete") != std::string::npos);
+  CHECK(r.fake.kv.count("token"));
+  r.fake.fail_key.clear();
+  const auto result = r.app.console("factory-reset local", true);
+  CHECK(result.find("@error factory-reset: local settings erased; Bluetooth bonds unconfirmed") == 0);
+  for (const char* k : {"device_key", "token", "wifi_pass", "wifi_undo", "wifi_nets"}) CHECK(!r.fake.kv.count(k));
+  CHECK_EQ(phone.forget_calls, 1);
+  phone.attach(r.app);  // expose the phone status again
+  CHECK(r.app.console("phone").find(R"("paired":2)") != std::string::npos);
+}
+
+TEST("phone: malformed reset or local recovery on a board without Bluetooth cannot erase settings") {
+  Rig r;
+  r.app.begin();
+  r.fake.kv["device_key"] = "saved";
+  CHECK(r.app.console("factory-reset local", true).find("@error") == 0);
+  CHECK(r.app.console("factory-reset typo", true).find("@error usage") == 0);
+  CHECK_EQ(r.fake.kv["device_key"], std::string("saved"));
 }
 
 TEST("phone: Bluetooth that won't start leaves no window; forget and factory-reset remove phones") {

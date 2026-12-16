@@ -15,7 +15,8 @@ class PhoneAccess {
     generation_ = next ? next : 1;
   }
   uint32_t generation() const { return generation_.load(); }
-  bool allows(uint32_t ticket) const { return ticket && ticket == generation() && !revoked_; }
+  bool current(uint32_t ticket) const { return ticket && ticket == generation(); }
+  bool allows(uint32_t ticket) const { return current(ticket) && !revoked_; }
   void revoke() { revoked_ = true; }
   bool revoked() const { return revoked_; }
   // Only after the store was cleared and the old connection is gone.

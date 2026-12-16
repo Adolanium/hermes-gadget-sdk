@@ -389,7 +389,7 @@ class App {
 
   // Serial-console command (provisioning, bench automation). Returns the
   // response; machine-readable lines start with '@'.
-  std::string console(std::string_view line);
+  std::string console(std::string_view line, bool usb = false);
   // Invoked after a setting changes through the console (e.g. Wi-Fi keys).
   // The `wifi` command reports a changed network list as "wifi_nets".
   std::function<void(std::string_view key)> on_setting_changed;
