@@ -196,12 +196,13 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
     // The ES7210's 7-bit address is strapped by AD1/AD0 over 0x40-0x43. The schematic
     // says 0x40, but shipped 1.75C units answer at 0x41, so use the first that ACKs.
     constexpr uint8_t kEs7210FirstAddr = 0x40;
+    const uint8_t es7210_last = cfg.es7210_probe_last;
     uint8_t es7210_addr = kEs7210FirstAddr;
     if (cfg.mic == MicCodec::Es7210) {
-      while (es7210_addr <= 0x43 && i2c_master_probe(bus, es7210_addr, 50) != ESP_OK) ++es7210_addr;
-      if (es7210_addr > 0x43) {
+      while (es7210_addr <= es7210_last && i2c_master_probe(bus, es7210_addr, 50) != ESP_OK) ++es7210_addr;
+      if (es7210_addr > es7210_last) {
         es7210_addr = kEs7210FirstAddr;  // none answered; opening 0x40 logs the driver's failure
-        ESP_LOGW(TAG, "es7210: no device at 0x40-0x43");
+        ESP_LOGW(TAG, "es7210: no device at 0x40-0x%02x", es7210_last);
       } else if (es7210_addr != kEs7210FirstAddr) {
         ESP_LOGI(TAG, "es7210 at 0x%02x, not 0x40: an address pin reads high", es7210_addr);
       }

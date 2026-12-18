@@ -1904,6 +1904,7 @@ BoardConfig make() {
   b.codec.dac_mclk = true;
   b.codec.rmnm_mics = false;
   b.codec.es7210_mics = 0x03;  // MIC1 | MIC2, the front pair
+  b.codec.es7210_probe_last = 0x42;  // expander 0x43 answers on the same bus
   // The BMI270 at 0x68 stays off until its axes are checked on a board: a wrong
   // mapping would put the screen to sleep face up.
   b.rtc = {true, 0x32, RtcChip::Rx8130};

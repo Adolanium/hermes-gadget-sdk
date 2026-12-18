@@ -213,6 +213,9 @@ struct CodecAudioConfig {
   // default (an ES8311 at 0x19 instead of 0x18). 0 keeps the default.
   uint8_t dac_addr = 0;
   uint8_t es7210_mics = 0x03;  // ES7210_SEL_MIC1 | ES7210_SEL_MIC2
+  // Last 7-bit address the ES7210 probe tries (AD1/AD0 strap 0x40-0x43). Lower where
+  // another device on the bus answers in 0x40-0x43, as the Tab5's expander does at 0x43.
+  uint8_t es7210_probe_last = 0x43;
   // ES7243E 7-bit I2C address when MicCodec::Es7243e (CodecAudio::begin shifts it to the
   // 8-bit form esp_codec_dev takes). An older ES7243 at 0x13 is used instead when it answers
   // and this address doesn't.
