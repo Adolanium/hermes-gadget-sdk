@@ -2621,14 +2621,16 @@ void Ui::draw_wayfinder(const UiModel& m) {
   const int cx = W / 2 + shift.dx;
   const int cy = H / 2 + shift.dy;
 
+  // Apple-inspired dark minimalism: near-black canvas, neutral grays, one clean
+  // white dial with a subtle warm accent for the second hand only.
   constexpr uint16_t kBlack      = rgb565(0, 0, 0);
-  constexpr uint16_t kPanelBg    = rgb565(10, 18, 26);
-  constexpr uint16_t kDialWhite  = rgb565(228, 248, 255);
-  constexpr uint16_t kDarkInk    = rgb565(8, 16, 28);
-  constexpr uint16_t kCyan       = rgb565(34, 211, 238);
-  constexpr uint16_t kCyanDim    = rgb565(14, 96, 118);
-  constexpr uint16_t kYellow     = rgb565(250, 204, 21);
-  constexpr uint16_t kYellowDim  = rgb565(120, 96, 12);
+  constexpr uint16_t kPanelBg    = rgb565(16, 16, 18);
+  constexpr uint16_t kDialWhite  = rgb565(222, 222, 224);
+  constexpr uint16_t kDarkInk    = rgb565(7, 7, 8);
+  constexpr uint16_t kCyan       = rgb565(118, 118, 128);   // neutral gray (was cyan)
+  constexpr uint16_t kCyanDim    = rgb565(38, 38, 42);      // dark gray halo
+  constexpr uint16_t kYellow     = rgb565(230, 92, 58);     // quiet orange — second hand accent
+  constexpr uint16_t kSoftWhite  = rgb565(158, 158, 166);   // sub-label text
 
   int hr = 12, mn = m.clock_minute % 60;
   if (!m.clock_time.empty()) {
@@ -2649,7 +2651,6 @@ void Ui::draw_wayfinder(const UiModel& m) {
 
   const int r_outer = (std::min(W, H) - 96) / 2;
   const int r_black = r_outer * 68 / 100;
-  const int r_cyan  = r_outer * 57 / 100;
   const int r_core  = r_outer * 48 / 100;
 
   each_window(0, H, [&](int, int) {
@@ -2663,86 +2664,65 @@ void Ui::draw_wayfinder(const UiModel& m) {
     const int bar_x = W - pad_x - bar_w;
 
     // Top-Left: Real Digital Time + HERMES
-    p.text(pad_x, pad_y, m.clock_time.empty() ? "--:--" : m.clock_time, 2, kCyan);
-    p.text(pad_x, pad_y + 19, "HERMES", 1, kYellow);
+    p.text(pad_x, pad_y, m.clock_time.empty() ? "--:--" : m.clock_time, 2, kSoftWhite);
+    p.text(pad_x, pad_y + 19, "HERMES", 1, kDim);
 
     // Top-Right: Live Battery Bar + %
     const int bat_pct = std::clamp(m.battery >= 0 ? static_cast<int>(m.battery) : 100, 0, 100);
     const std::string bat_lbl = (m.battery_charging ? "+" : "") + std::to_string(bat_pct) + "%";
-    p.text(W - pad_x - Canvas::text_width(bat_lbl, 1), pad_y, bat_lbl, 1, bat_pct <= 20 ? kYellow : kCyan);
+    p.text(W - pad_x - Canvas::text_width(bat_lbl, 1), pad_y, bat_lbl, 1, bat_pct <= 20 ? kYellow : kSoftWhite);
     p.fill_rect(bar_x, pad_y + 12, bar_w - 3, 10, kPanelBg);
     p.fill_rect(bar_x, pad_y + 12, bar_w - 3, 1, kCyan);
     p.fill_rect(bar_x, pad_y + 21, bar_w - 3, 1, kCyan);
     p.fill_rect(bar_x, pad_y + 12, 1, 10, kCyan);
     p.fill_rect(bar_x + bar_w - 4, pad_y + 12, 1, 10, kCyan);
-    p.fill_rect(bar_x + bar_w - 3, pad_y + 15, 3, 4, kYellow);
+    p.fill_rect(bar_x + bar_w - 3, pad_y + 15, 3, 4, kSoftWhite);
     const int fill_w = (bar_w - 7) * bat_pct / 100;
-    if (fill_w > 0) p.fill_rect(bar_x + 2, pad_y + 14, fill_w, 6, bat_pct <= 20 ? kYellow : kCyan);
+    if (fill_w > 0) p.fill_rect(bar_x + 2, pad_y + 14, fill_w, 6, bat_pct <= 20 ? kYellow : kSoftWhite);
 
     // Bottom-Left: Live Volume Setting & Bar
     const int vol = std::clamp(static_cast<int>(m.clock_volume), 0, 100);
-    p.text(pad_x, H - pad_y - 22, "VOL " + std::to_string(vol) + "%", 1, kYellow);
-    p.fill_rect(pad_x, H - pad_y - 10, bar_w, 6, kYellowDim);
-    p.fill_rect(pad_x, H - pad_y - 10, bar_w * vol / 100, 6, kYellow);
+    p.text(pad_x, H - pad_y - 22, "VOL " + std::to_string(vol) + "%", 1, kSoftWhite);
+    p.fill_rect(pad_x, H - pad_y - 10, bar_w, 6, kCyanDim);
+    p.fill_rect(pad_x, H - pad_y - 10, bar_w * vol / 100, 6, kSoftWhite);
 
     // Bottom-Right: Live Brightness Setting & Bar
     const int bri = std::clamp(static_cast<int>(m.clock_brightness), 0, 100);
     const std::string bri_lbl = "BRI " + std::to_string(bri) + "%";
-    p.text(W - pad_x - Canvas::text_width(bri_lbl, 1), H - pad_y - 22, bri_lbl, 1, kCyan);
+    p.text(W - pad_x - Canvas::text_width(bri_lbl, 1), H - pad_y - 22, bri_lbl, 1, kSoftWhite);
     p.fill_rect(bar_x, H - pad_y - 10, bar_w, 6, kCyanDim);
-    p.fill_rect(bar_x, H - pad_y - 10, bar_w * bri / 100, 6, kCyan);
+    p.fill_rect(bar_x, H - pad_y - 10, bar_w * bri / 100, 6, kSoftWhite);
 
-    // Outer Cyan-White Dial + Yellow Hour Ticks
+    // Outer white dial with clean, minimalist markers — Apple style.
     p.fill_circle(cx, cy, r_outer, kDialWhite);
-    p.ring(cx, cy, r_outer, 2, kCyanDim);
+    p.ring(cx, cy, r_outer, 2, kDarkInk);
     for (int i = 0; i < 60; ++i) {
       const double ang = (i * 6.0 - 90.0) * 3.14159265358979 / 180.0;
       const double cs = std::cos(ang), sn = std::sin(ang);
       const bool is_hr = (i % 5 == 0);
-      const int r0 = is_hr ? r_outer - 13 : r_outer - 7;
+      const int r0 = is_hr ? r_outer - 11 : r_outer - 5;
       for (int r = r0; r <= r_outer - 2; ++r) {
         const int px = cx + static_cast<int>(cs * r), py = cy + static_cast<int>(sn * r);
-        if (is_hr) p.fill_rect(px - 1, py - 1, 3, 3, kYellow);
+        if (is_hr) p.fill_rect(px - 1, py - 1, 3, 3, kDarkInk);
         else p.pixel(px, py, kDarkInk);
       }
       if (is_hr) {
         const std::string ns = std::to_string((i == 0) ? 12 : (i / 5));
-        p.text(cx + static_cast<int>(cs * (r_outer - 27)) - Canvas::text_width(ns, 2) / 2,
-               cy + static_cast<int>(sn * (r_outer - 27)) - 7, ns, 2, kDarkInk);
+        p.text(cx + static_cast<int>(cs * (r_outer - 25)) - Canvas::text_width(ns, 2) / 2,
+               cy + static_cast<int>(sn * (r_outer - 25)) - 7, ns, 2, kDarkInk);
       }
     }
 
-    // Inner Cyan Compass Bezel & Black Core
+    // Inner minimal bezel and dark core — no colored compass ring.
     p.fill_circle(cx, cy, r_black, kDarkInk);
     p.ring(cx, cy, r_black, 2, kCyanDim);
-    p.fill_circle(cx, cy, r_cyan, kCyan);
-    p.ring(cx, cy, r_cyan, 2, kCyanDim);
     p.fill_circle(cx, cy, r_core, kBlack);
 
-    // Date + 3 Sub-Dials
-    const std::string d_short = m.clock_date.empty() ? "WAYFINDER" : fit(m.clock_date, 8);
-    p.text(cx - Canvas::text_width(d_short, 1) / 2, cy - r_core + 16, d_short, 1, kYellow);
+    // Date, centered in the dark core — clean and minimal.
+    const std::string d_short = m.clock_date.empty() ? "HERMES" : fit(m.clock_date, 8);
+    p.text(cx - Canvas::text_width(d_short, 1) / 2, cy - 6, d_short, 1, kSoftWhite);
 
-    const int sub_r = 18;
-    const int sl_x = cx - r_core + 28;
-    p.fill_circle(sl_x, cy, sub_r, kCyanDim);
-    p.ring(sl_x, cy, sub_r, 2, kCyan);
-    p.text(sl_x - Canvas::text_width("H", 1) / 2, cy - 4, "H", 1, kDialWhite);
-
-    const int sr_x = cx + r_core - 28;
-    const std::string bat_s = std::to_string(bat_pct);
-    p.fill_circle(sr_x, cy, sub_r, kYellowDim);
-    p.ring(sr_x, cy, sub_r, 2, kYellow);
-    p.text(sr_x - Canvas::text_width(bat_s, 1) / 2, cy - 4, bat_s, 1, kYellow);
-
-    const int sb_y = cy + r_core - 25;
-    p.fill_circle(cx, sb_y, sub_r, kPanelBg);
-    p.ring(cx, sb_y, sub_r, 2, kCyanDim);
-    p.fill_rect(cx - 6, sb_y, 13, 2, kCyan);
-    p.fill_rect(cx, sb_y - 6, 2, 13, kCyan);
-    p.text(cx - 3, sb_y - 14, "N", 1, kYellow);
-
-    // Live Analog Hands (Hour, Cyan Minute, Yellow Second)
+    // Live analog hands (white hour, gray minute, orange second)
     auto draw_hand = [&](double deg, int len, int thick, uint16_t col, int tail = 0) {
       const double rad = (deg - 90.0) * 3.14159265358979 / 180.0;
       const double cs = std::cos(rad), sn = std::sin(rad);
@@ -2751,10 +2731,11 @@ void Ui::draw_wayfinder(const UiModel& m) {
                     cy + static_cast<int>(sn * r) - thick / 2, thick, thick, col);
     };
 
-    draw_hand(((hr % 12) + mn / 60.0) * 30.0, r_core - 12, 6, kDialWhite);
-    draw_hand((mn + sec / 60.0) * 6.0, r_outer - 18, 4, kCyan);
-    draw_hand(sec * 6.0, r_outer - 10, 2, kYellow, 14);
-    p.fill_circle(cx, cy, 5, kYellow);
+    // Clean hands: white hour, gray minute, a thin orange second hand for contrast.
+    draw_hand(((hr % 12) + mn / 60.0) * 30.0, r_core - 14, 6, kDialWhite);
+    draw_hand((mn + sec / 60.0) * 6.0, r_outer - 20, 4, kSoftWhite);
+    draw_hand(sec * 6.0, r_outer - 10, 2, kYellow, 12);
+    p.fill_circle(cx, cy, 4, kDialWhite);
     p.fill_circle(cx, cy, 2, kBlack);
   });
 }
