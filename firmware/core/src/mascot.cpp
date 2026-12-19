@@ -33,6 +33,8 @@ const char* expression_name(Expression e) {
     case Expression::Confused: return "confused";
     case Expression::Alert: return "alert";
     case Expression::Sleepy: return "sleepy";
+    case Expression::Listening: return "listening";
+    case Expression::Thinking: return "thinking";
     case Expression::Neutral: break;
   }
   return "neutral";

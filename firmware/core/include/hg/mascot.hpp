@@ -14,9 +14,10 @@ enum class Frame : uint8_t { Idle, Blink, Talk };
 // What Hermes puts on the face with the face.set action (docs/protocol.md#the-faceset-action).
 // The renderer draws each one from the three frames and a small mark beside the head, so a
 // custom face and a colour face show them too.
-enum class Expression : uint8_t { Neutral, Happy, Confused, Alert, Sleepy };
+enum class Expression : uint8_t { Neutral, Happy, Confused, Alert, Sleepy, Listening, Thinking };
 constexpr Expression kExpressions[] = {Expression::Neutral, Expression::Happy, Expression::Confused,
-                                       Expression::Alert, Expression::Sleepy};
+                                       Expression::Alert, Expression::Sleepy, Expression::Listening,
+                                       Expression::Thinking};
 const char* expression_name(Expression e);
 // False, leaving `out` alone, when `name` is none of the names above.
 bool parse_expression(std::string_view name, Expression& out);

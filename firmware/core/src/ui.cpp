@@ -1884,6 +1884,22 @@ void Ui::draw_mark(Canvas& c, const UiModel& m, const Rect& r) {
       glyph(r.x + 3 * small, r.y, "Z", std::max(1, k - small), phase ? kDim : kFaint);
       break;
     }
+    case mascot::Expression::Listening: {
+      // Two arcs that pulse outward from the ear, like sound waves.
+      const int cx = r.x + 3 * k, cy = r.y + 3 * k;
+      const int rad = k + (phase ? k : 0);
+      c.ring(cx, cy, rad, 2, kBlue);
+      c.ring(cx, cy, rad + k, 1, phase ? kBlueDim : kBlue);
+      break;
+    }
+    case mascot::Expression::Thinking: {
+      // Three dots that light up in turn, like a thought forming.
+      for (int i = 0; i < 3; ++i) {
+        const int on = (phase + i) % 3 == 0;
+        c.fill_circle(r.x + (i + 1) * 2 * k, r.y + 3 * k, k / 2, on ? kBlue : kBlueDim);
+      }
+      break;
+    }
     case mascot::Expression::Neutral: break;
   }
 }
