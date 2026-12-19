@@ -264,7 +264,10 @@ int mark_phase(const UiModel& m) {
 mascot::Frame mascot_frame(const UiModel& m) {
   // With animation off the Updating mascot never blinks, so the screen stands still.
   if (m.screen == Screen::Updating && !m.animate) return mascot::Frame::Idle;
-  mascot::Frame f = m.frame % 45 < 2 ? mascot::Frame::Blink : mascot::Frame::Idle;  // blink every ~4.5 s
+  // A livelier blink: a quick blink every ~3 s, plus a longer double-blink at the cycle's midpoint.
+  const uint32_t blink_t = m.frame % 60;
+  mascot::Frame f = (blink_t < 2 || (blink_t >= 30 && blink_t < 34)) ? mascot::Frame::Blink
+                                                                     : mascot::Frame::Idle;
   // Sleepy keeps the eyes shut; alert keeps them open, with the mouth open too.
   if (expression(m) == mascot::Expression::Sleepy) f = mascot::Frame::Blink;
   if (expression(m) == mascot::Expression::Alert) f = mascot::Frame::Talk;
