@@ -261,6 +261,12 @@ int mark_phase(const UiModel& m) {
   return m.animate && !m.expression_still ? static_cast<int>((m.frame / 5) % 2) : 0;
 }
 
+// A gentle one-pixel "breathing" bob for the idle mascot so it never looks frozen.
+int idle_bob(const UiModel& m) {
+  if (m.screen != Screen::Ready || !m.animate) return 0;
+  return (m.frame % 40) < 20 ? 0 : 1;
+}
+
 mascot::Frame mascot_frame(const UiModel& m) {
   // With animation off the Updating mascot never blinks, so the screen stands still.
   if (m.screen == Screen::Updating && !m.animate) return mascot::Frame::Idle;
@@ -290,7 +296,7 @@ void draw_face(Canvas& c, int x, int y, const mascot::Bitmap& b, const mascot::F
 // a still mascot never triggers a redraw.
 uint32_t hero_anim_key(const UiModel& m) {
   Hash h;
-  h.val(mascot_frame(m));
+  h.val(mascot_frame(m)).val(idle_bob(m));
   const mascot::Expression e = expression(m);
   if (e != mascot::Expression::Neutral) h.val(e).val(mark_phase(m));
   switch (m.screen) {
@@ -1839,7 +1845,7 @@ bool Ui::talk_caption_fits() const {
 }
 
 Ui::Rect Ui::mark_rect(const HeroGeom& g, const mascot::Anchors& a) const {
-  const int k = std::max(1, (g.size + 16) / 40);  // the mark's text scale: 2 at 64 px, 5 at 192
+  const int k = std::max(1, (g.size + 16) / 30);  // larger marks: 2 at 64 px, 6 at 192
   const int w = 7 * k, h = 8 * k;
   // Above the anchor like the thinking dots, and kept on the panel and under the top bar.
   const int x = std::min(g.x + g.size * a.head_top_right.x / 1000, static_cast<int>(info_.width) - w);
@@ -1885,7 +1891,7 @@ void Ui::draw_mark(Canvas& c, const UiModel& m, const Rect& r) {
 void Ui::hero_anim_rows(const UiModel& m, mascot::Expression was, mascot::Frame was_frame, int& y0,
                         int& y1) const {
   const HeroGeom g = hero_geom(m);
-  const int size = g.size, my = g.y;
+  const int size = g.size, my = g.y + idle_bob(m);
   const mascot::Anchors& a = mascot::anchors(m.face);
   const mascot::Expression now = expression(m);
   // A colour face's band, as the rows Canvas::picture draws it on at `size`.
@@ -1898,6 +1904,9 @@ void Ui::hero_anim_rows(const UiModel& m, mascot::Expression was, mascot::Frame 
   };
   int top = my + size * a.eyes_y0 / 1000, bottom = my + size * a.eyes_y1 / 1000;
   band_rows(mascot::Frame::Blink, top, bottom);
+  // The breathing bob shifts the whole face, so its full extent can change.
+  top = std::min(top, my - 1);
+  bottom = std::max(bottom, my + size + 1);
   // A step of an expression's mark with the face's frame as it was: the eyes stay out of it.
   if (now != mascot::Expression::Neutral && now == was && mascot_frame(m) == was_frame) {
     const Rect r = mark_rect(g, a);
@@ -1957,7 +1966,7 @@ void Ui::draw_hero(Canvas& c, const UiModel& m) {
   c.fill_rect(0, y0, w, y1 - y0, bg_);
 
   const HeroGeom g = hero_geom(m);
-  const int size = g.size, mx = g.x, my = g.y;
+  const int size = g.size, mx = g.x, my = g.y + idle_bob(m);
   const mascot::Anchors& a = mascot::anchors(m.face);
   const mascot::Bitmap b = mascot::pick(size, mascot_frame(m), m.face);
   draw_face(c, mx, my, b, m.face, kText);
