@@ -59,7 +59,8 @@ void TimePort::begin(const RtcConfig& cfg, i2c_master_bus_handle_t bus, hg::Stor
 
 void TimePort::apply_timezone(hg::Storage& storage) {
   auto stored = storage.get("timezone");
-  const std::string tz = stored && !stored->empty() ? *stored : "UTC0";
+  // A stored UTC0 is the old default, not a real choice: fall through to Central.
+  const std::string tz = stored && !stored->empty() && *stored != "UTC0" ? *stored : "CST6CDT";
   setenv("TZ", tz.c_str(), 1);
   tzset();
   ESP_LOGI(TAG, "timezone %s", tz.c_str());
