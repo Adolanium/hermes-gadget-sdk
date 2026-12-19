@@ -22,7 +22,6 @@ constexpr uint8_t kChargeEndReads = 3;
 uint32_t s_last_flick_ms = 0;
 int16_t s_prev_x = 0, s_prev_y = 0, s_prev_z = 0;
 bool s_has_prev_motion = false;
-bool s_home_clock_booted = false;
 
 }  // namespace
 
@@ -394,22 +393,15 @@ void App::clock_tick() {
   }
   if (clock_showing_) return;
 
-  if (!s_home_clock_booted) {
-    if (now() < 2500) return;
-    s_home_clock_booted = true;
-    clock_showing_ = true;
-    apply_backlight();
-    update_model();
-    return;
-  }
-
-  const uint32_t return_ms = clock_after_ms_ > 0 ? clock_after_ms_ : 8000;
+  // The clock appears only after a stretch of idle rest (the `clock` setting);
+  // the mascot stays the home screen until then, and again after any activity.
+  const uint32_t return_ms = clock_after_ms_;
   const uint32_t rest_at = static_cast<int32_t>(clock_rest_at_ - activity_at_) >= 0 ? clock_rest_at_ : activity_at_;
 
-if (static_cast<int32_t>(now() - rest_at) < static_cast<int32_t>(return_ms)) return;
-clock_showing_ = true;
-apply_backlight();
-update_model();
+  if (static_cast<int32_t>(now() - rest_at) < static_cast<int32_t>(return_ms)) return;
+  clock_showing_ = true;
+  apply_backlight();
+  update_model();
 }
 json::Value App::power_value() const {
 json::Value value = json::Value::object();
