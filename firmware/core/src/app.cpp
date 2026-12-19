@@ -2043,8 +2043,10 @@ void App::on_button(Button button, bool pressed, bool touch) {
           return;
         }
         if (!touch) {
-          // The BOOT key no longer talks: it toggles the resting clock face on and off.
+          // The BOOT key no longer talks: a press flips the resting clock face on and off.
+          talk_held_ = false;  // a clock toggle is not a talk hold
           if (!face_down_ && !screen_busy() && !settings_open() && !alarm_ && !prompt_showing()) {
+            reply_until_ = now();  // drop a lingering reply so the face can take over
             clock_showing_ = !clock_showing_;
             activity_at_ = now();
             clock_rest_at_ = now();
