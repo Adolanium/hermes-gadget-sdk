@@ -382,7 +382,7 @@ bool App::clock_blocked() const {
 }
 
 void App::clock_tick() {
-  if (clock_blocked() || !clock_enabled()) {
+  if (clock_blocked()) {
     clock_rest_at_ = now();
     if (clock_showing_) {
       clock_showing_ = false;
@@ -392,6 +392,9 @@ void App::clock_tick() {
     return;
   }
   if (clock_showing_) return;
+
+  // Auto-show after idle only while the `clock` setting is on; the BOOT key toggles the face by hand regardless.
+  if (!clock_enabled()) return;
 
   // The clock appears only after a stretch of idle rest (the `clock` setting);
   // the mascot stays the home screen until then, and again after any activity.

@@ -2042,6 +2042,19 @@ void App::on_button(Button button, bool pressed, bool touch) {
           if (hands_free_) finish_listening();
           return;
         }
+        if (!touch) {
+          // The BOOT key no longer talks: it toggles the resting clock face on and off.
+          if (!face_down_ && !screen_busy() && !settings_open() && !alarm_ && !prompt_showing()) {
+            clock_showing_ = !clock_showing_;
+            activity_at_ = now();
+            clock_rest_at_ = now();
+            display_dimmed_ = false;
+            apply_backlight();
+            if (ui_) ui_->invalidate();
+            update_model();
+          }
+          return;
+        }
         if (!can_talk()) {
           set_hint_flash(tr(phase_ == Phase::Online ? i18n::Msg::ApprovePairingFirst : i18n::Msg::NotConnected));
           return;
