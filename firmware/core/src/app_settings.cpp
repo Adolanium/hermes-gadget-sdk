@@ -38,6 +38,7 @@ bool App::menu_offered(Menu item) const {
     case Menu::SdLog: return profile_.sd_log && hal_.display != nullptr;
     case Menu::FaceDownSleep: return can_sleep_face_down();
     case Menu::Clock: return hal_.display != nullptr;
+    case Menu::Timezone: return hal_.display != nullptr;
     case Menu::PowerOff: return hal_.power && hal_.power->can_power_off();
     case Menu::WifiSetup: return static_cast<bool>(on_wifi_setup);
     case Menu::Phone: return static_cast<bool>(on_phone_pair);
@@ -237,6 +238,15 @@ void App::settings_input(Button button, bool pressed) {
       console("set clock " + std::to_string(next));
       break;
     }
+    case Menu::Timezone: {
+      // Cycle the common US zones, then UTC, then back to the start.
+      static const char* const kZones[] = {"CST6CDT", "EST5EDT", "MST7MDT", "PST8PDT", "UTC0"};
+      const std::string cur = timezone_;
+      int idx = 0;
+      for (int i = 0; i < 5; ++i) if (cur == kZones[i]) { idx = i; break; }
+      console(std::string("set timezone ") + kZones[(idx + 1) % 5]);
+      break;
+    }
     case Menu::PowerOff:
       if (!power_off_armed_) {
         power_off_armed_ = true;
@@ -379,6 +389,7 @@ SettingRow App::settings_row(Menu item, const std::string& label, const std::str
     case Menu::TouchWake: row.icon = Icon::Touch; row.kind = Kind::Toggle; row.level = touch_wake_; break;
     case Menu::FaceDownSleep: row.icon = Icon::FaceDown; row.kind = Kind::Toggle; row.level = face_down_sleep_; break;
     case Menu::Clock: row.icon = Icon::Clock; break;
+    case Menu::Timezone: row.icon = Icon::Globe; break;
     case Menu::PowerOff: row.icon = Icon::Power; row.kind = Kind::Action; break;
     case Menu::WifiSetup: row.icon = Icon::Wifi; row.kind = Kind::Action; break;
     case Menu::Phone: row.icon = Icon::Phone; row.kind = Kind::Action; break;
@@ -647,6 +658,10 @@ void App::settings_item(Menu item, UiModel& m) const {
       // The body says when the face is off, or why it has not appeared yet.
       if (!clock_after_ms_) m.body = tr(Msg::ClockOff);
       else m.body = tr(wall_valid_ ? Msg::ClockAfterSeconds : Msg::ClockNoTime, {std::to_string(clock_after_ms_ / 1000)});
+      break;
+    case Menu::Timezone:
+      m.detail = tr(Msg::Timezone);
+      m.body = tr(Msg::TimezoneBody, {timezone_.empty() ? std::string("UTC0") : timezone_});
       break;
     case Menu::PowerOff:
       m.detail = tr(Msg::PowerOff);

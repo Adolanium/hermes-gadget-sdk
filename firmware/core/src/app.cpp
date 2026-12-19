@@ -85,7 +85,7 @@ constexpr uint32_t kBackoffMs[] = {1000, 2000, 4000, 8000, 15000, 30000};
 constexpr size_t kBackoffSteps = sizeof(kBackoffMs) / sizeof(kBackoffMs[0]);
 
 const char* const kSettingKeys[] = {"name", "server", "token", "talk_mode", "volume", "brightness", "screen_timeout", "battery_display", "battery_estimate", "language", "wifi_ssid", "wifi_pass",
-                                    "face_down_sleep", "clock", "time_format", "touch_wake", "battery_alert", "battery_alert_sound", "charging_notice", "charging_sound", "charged_notice", "charged_sound", "double_home", "wake_talk", "touch_talk", "profile_grid", "wifi_deep_sleep", "animation", "sd_log"};
+                                    "face_down_sleep", "clock", "time_format", "timezone", "touch_wake", "battery_alert", "battery_alert_sound", "charging_notice", "charging_sound", "charged_notice", "charged_sound", "double_home", "wake_talk", "touch_talk", "profile_grid", "wifi_deep_sleep", "animation", "sd_log"};
 
 // NVS limits storage keys to 15 characters; keep the public setting name unchanged.
 std::string_view setting_storage_key(std::string_view key) {
@@ -272,7 +272,9 @@ void App::load_settings() {
     profile_grid_ = static_cast<uint8_t>(grid == 4 || grid == 6 || grid == 16 ? grid : 9);
   }
   clock_after_ms_ = static_cast<uint32_t>(std::max(0, std::min(3600, std::atoi(setting("clock", "0").c_str())))) * 1000;
-  clock_24h_ = setting("time_format", "24h") != "12h";
+  // 12-hour clock (the user prefers it; the menu can still switch to 24h later).
+  clock_24h_ = false;
+  timezone_ = setting("timezone", "CST6CDT");
   tailnet_on_ = profile_.tailnet && setting("tailnet", "off") == "on";
   tailnet_key_ = profile_.tailnet ? setting("ts_key") : std::string();
   if (face_down_) return;  // a face-down screen stays dark until the gadget is turned over
@@ -1176,6 +1178,49 @@ int App::profile_row_hit(int x, int y) const { return ui_ ? ui_->profile_row_hit
 
 void App::profile_tap(int x, int y) { profile_choose(profile_row_hit(x, y)); }
 
+bool App::wayfinder_tap(int x, int y) {
+  if (!clock_showing_ || !ui_) return false;
+  const int W = ui_->area().width;
+  const int H = ui_->area().height;
+  // A tap on the top band opens Settings — the one-button watch has no chord for it.
+  if (y < 80) {
+    open_settings();
+    return true;
+  }
+  // Bottom corners of the 410x502 AMOLED (or scaled panel)
+  if (y < H - 95) return false;
+  if (x < W / 2 - 20) {
+    // Bottom-left: cycle volume 0 -> 25 -> 50 -> 75 -> 100
+    int next_vol = ((volume_ / 25) + 1) * 25;
+    if (next_vol > 100) next_vol = 0;
+    volume_ = static_cast<uint8_t>(next_vol);
+    if (hal_.speaker) hal_.speaker->set_volume(volume_);
+    if (hal_.storage) hal_.storage->set("volume", std::to_string(volume_));
+    activity_at_ = now();
+    clock_rest_at_ = now();
+    ui_->invalidate();
+    update_model();
+    return true;
+  }
+  if (x > W / 2 + 20) {
+    // Bottom-right: cycle brightness 10 -> 30 -> 55 -> 80 -> 100
+    uint8_t next_bri = 10;
+    if (brightness_ < 30) next_bri = 30;
+    else if (brightness_ < 55) next_bri = 55;
+    else if (brightness_ < 80) next_bri = 80;
+    else if (brightness_ < 100) next_bri = 100;
+    brightness_ = next_bri;
+    apply_backlight();
+    if (hal_.storage) hal_.storage->set("brightness", std::to_string(brightness_));
+    activity_at_ = now();
+    clock_rest_at_ = now();
+    ui_->invalidate();
+    update_model();
+    return true;
+  }
+  return false;
+}
+
 void App::profile_choose(int cell) {
   if (cell >= 0 && cell == model_.settings_row) {
     open_settings();  // the gear: the grid closes under Settings
@@ -1919,6 +1964,29 @@ void App::on_button(Button button, bool pressed, bool touch) {
       return;
     }
   }
+  if (touch && !face_down_ && !display_sleeping_ && !screen_busy() && !settings_open()) {
+    static uint32_t s_last_tap_ms = 0;
+    const uint32_t t_now = now();
+    if (!pressed && t_now > 2000) {
+      if (s_last_tap_ms != 0 && (t_now - s_last_tap_ms) <= 450) {
+        s_last_tap_ms = 0;
+        activity_at_ = t_now;
+        clock_rest_at_ = t_now;
+        display_dimmed_ = false;
+        clock_showing_ = !clock_showing_;
+        apply_backlight();
+        if (ui_) ui_->invalidate();
+        update_model();
+        return;
+      }
+      s_last_tap_ms = t_now;
+    }
+    if (clock_showing_) {
+      if (pressed) wake_buttons_ |= bit;
+      else wake_buttons_ &= static_cast<uint8_t>(~bit);
+      return;
+    }
+  }
   if (pressed && wake_display()) {
     // With wake_talk, the TALK key that lights the screen goes on to talk, as on a lit screen. A
     // face-down gadget, the alarm, a question, the menu, or no Hermes to talk to: it only wakes.
@@ -1994,6 +2062,21 @@ void App::on_button(Button button, bool pressed, bool touch) {
         // Before the connection check: a recording held through a lost connection still ends.
         if (mode_ == Mode::Listening) {
           if (hands_free_) finish_listening();
+          return;
+        }
+        if (!touch) {
+          // The BOOT key no longer talks: a press flips the resting clock face on and off.
+          talk_held_ = false;  // a clock toggle is not a talk hold
+          if (!face_down_ && !screen_busy() && !settings_open() && !alarm_ && !prompt_showing()) {
+            reply_until_ = now();  // drop a lingering reply so the face can take over
+            clock_showing_ = !clock_showing_;
+            activity_at_ = now();
+            clock_rest_at_ = now();
+            display_dimmed_ = false;
+            apply_backlight();
+            if (ui_) ui_->invalidate();
+            update_model();
+          }
           return;
         }
         if (!can_talk()) {
@@ -2961,7 +3044,7 @@ void App::update_model() {
       const auto& p = *power_status_;
       m.battery = static_cast<int8_t>(std::min<int>(*percent, 100));
       m.battery_charging = p.charging == true;
-      m.battery_low = *percent <= low_battery_level() && p.external_power == false;
+      m.battery_low = *percent <= 15 && p.external_power == false;
       // A voltage estimate reads high on a charger, so show the icon without a number there,
       // with the bolt even once the cell is full and the charger has stopped.
       if (battery_is_estimated() && (p.charging == true || p.external_power == true)) {
@@ -3351,14 +3434,34 @@ void App::update_model() {
 // The resting clock owns the whole panel: the time, the date and the mascot.
 void App::clock_model(UiModel& m) const {
   using i18n::Msg;
+  WallTime w = wall_;
+  if (!wall_valid_) {
+    const uint32_t secs = now() / 1000;
+    w.second = static_cast<uint8_t>(secs % 60);
+    w.minute = static_cast<uint8_t>((secs / 60) % 60);
+    w.hour = static_cast<uint8_t>((12 + (secs / 3600)) % 24);
+    w.weekday = 0;
+    w.month = 1;
+    w.day = 1;
+  }
   m.screen = Screen::Clock;
-  m.clock_time = clock_time_text(wall_, clock_24h_);
-  m.clock_date = tr(Msg::ClockDate,
-                    {tr(static_cast<Msg>(static_cast<int>(Msg::WeekdaySun) + std::min<unsigned>(wall_.weekday, 6))),
-                     tr(static_cast<Msg>(static_cast<int>(Msg::MonthJan) + std::clamp<int>(wall_.month, 1, 12) - 1)),
-                     std::to_string(wall_.day)});
-  m.clock_minute = wall_.minute;
-  m.clock_second = wall_.second;
+  m.clock_time = clock_time_text(w, clock_24h_);
+  m.clock_date = wall_valid_
+                     ? tr(Msg::ClockDate,
+                          {tr(static_cast<Msg>(static_cast<int>(Msg::WeekdaySun) + std::min<unsigned>(w.weekday, 6))),
+                           tr(static_cast<Msg>(static_cast<int>(Msg::MonthJan) + std::clamp<int>(w.month, 1, 12) - 1)),
+                           std::to_string(w.day)})
+                     : std::string("WAYFINDER");
+  m.clock_minute = w.minute;
+  m.clock_second = w.second;
+  m.clock_volume = volume_;
+  m.clock_brightness = brightness_;
+  if (const auto pct = display_battery_percent()) {
+    m.battery = static_cast<int8_t>(std::min<int>(*pct, 100));
+    m.battery_charging = power_status_ && power_status_->charging == true;
+    m.battery_low = *pct <= 15 && (!power_status_ || power_status_->external_power == false);
+  }
+  m.wayfinder = true;
   m.hero = false;
   m.name_target = false;
   m.hint.clear();

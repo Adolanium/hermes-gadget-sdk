@@ -181,6 +181,9 @@ struct UiModel {
   std::string clock_time, clock_date;
   uint8_t clock_minute = 0;
   uint8_t clock_second = 0;
+  uint8_t clock_volume = 70;
+  uint8_t clock_brightness = 100;
+  bool wayfinder = true;  // Screen::Clock: draw the retro-fantasy face instead of the plain clock
 };
 
 struct UiLayout {
@@ -390,6 +393,9 @@ class Ui {
   RingBox comet_box(uint16_t was, uint16_t now) const;
   void draw_alarm(const UiModel& m);
   void draw_clock(const UiModel& m);
+  // The retro-fantasy "wayfinder" resting clock face. Drawn in place of the
+  // plain clock when App enables it; leaving it off keeps the stock clock.
+  void draw_wayfinder(const UiModel& m);
   void draw_widget(const UiModel& m);
   void draw_battery_face(const UiModel& m);  // LowBattery, Charging, Charged
   Display& display_;

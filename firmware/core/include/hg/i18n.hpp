@@ -127,6 +127,8 @@ namespace hg::i18n {
   X(ClockAfterSeconds,      "{0} seconds\nA dim clock appears after this much rest.") \
   X(ClockNoTime,            "{0} seconds\nThe clock starts once the gadget knows the time.") \
   X(ClockOff,               "Off\nSelect to show a clock after a rest.") \
+  X(Timezone,               "Time zone") \
+  X(TimezoneBody,           "{0}\nSelect for the next zone.") \
   X(PowerOff,               "Power off") \
   X(PowerOffIntro,          "Shut down the board. Use its PWR key to turn it on again.") \
   X(WifiSetup,              "Wi-Fi setup") \

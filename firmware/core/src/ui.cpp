@@ -261,10 +261,19 @@ int mark_phase(const UiModel& m) {
   return m.animate && !m.expression_still ? static_cast<int>((m.frame / 5) % 2) : 0;
 }
 
+// A gentle one-pixel "breathing" bob for the idle mascot so it never looks frozen.
+int idle_bob(const UiModel& m) {
+  if (m.screen != Screen::Ready || !m.animate) return 0;
+  return (m.frame % 40) < 20 ? 0 : 1;
+}
+
 mascot::Frame mascot_frame(const UiModel& m) {
   // With animation off the Updating mascot never blinks, so the screen stands still.
   if (m.screen == Screen::Updating && !m.animate) return mascot::Frame::Idle;
-  mascot::Frame f = m.frame % 45 < 2 ? mascot::Frame::Blink : mascot::Frame::Idle;  // blink every ~4.5 s
+  // A livelier blink: a quick blink every ~3 s, plus a longer double-blink at the cycle's midpoint.
+  const uint32_t blink_t = m.frame % 60;
+  mascot::Frame f = (blink_t < 2 || (blink_t >= 30 && blink_t < 34)) ? mascot::Frame::Blink
+                                                                     : mascot::Frame::Idle;
   // Sleepy keeps the eyes shut; alert keeps them open, with the mouth open too.
   if (expression(m) == mascot::Expression::Sleepy) f = mascot::Frame::Blink;
   if (expression(m) == mascot::Expression::Alert) f = mascot::Frame::Talk;
@@ -287,7 +296,7 @@ void draw_face(Canvas& c, int x, int y, const mascot::Bitmap& b, const mascot::F
 // a still mascot never triggers a redraw.
 uint32_t hero_anim_key(const UiModel& m) {
   Hash h;
-  h.val(mascot_frame(m));
+  h.val(mascot_frame(m)).val(idle_bob(m));
   const mascot::Expression e = expression(m);
   if (e != mascot::Expression::Neutral) h.val(e).val(mark_phase(m));
   switch (m.screen) {
@@ -581,6 +590,10 @@ void Ui::draw_frame(const UiModel& m) {
     return;
   }
   if (m.screen == Screen::Clock) {
+    if (m.wayfinder) {
+      draw_wayfinder(m);  // the retro-fantasy resting face
+      return;
+    }
     draw_clock(m);  // the face stays within a minute
     if (dot_moved) {
       // Only the rows of the dot's old and new places change: its radius, whole pixels,
@@ -1832,7 +1845,7 @@ bool Ui::talk_caption_fits() const {
 }
 
 Ui::Rect Ui::mark_rect(const HeroGeom& g, const mascot::Anchors& a) const {
-  const int k = std::max(1, (g.size + 16) / 40);  // the mark's text scale: 2 at 64 px, 5 at 192
+  const int k = std::max(1, (g.size + 16) / 30);  // larger marks: 2 at 64 px, 6 at 192
   const int w = 7 * k, h = 8 * k;
   // Above the anchor like the thinking dots, and kept on the panel and under the top bar.
   const int x = std::min(g.x + g.size * a.head_top_right.x / 1000, static_cast<int>(info_.width) - w);
@@ -1871,6 +1884,22 @@ void Ui::draw_mark(Canvas& c, const UiModel& m, const Rect& r) {
       glyph(r.x + 3 * small, r.y, "Z", std::max(1, k - small), phase ? kDim : kFaint);
       break;
     }
+    case mascot::Expression::Listening: {
+      // Two arcs that pulse outward from the ear, like sound waves.
+      const int cx = r.x + 3 * k, cy = r.y + 3 * k;
+      const int rad = k + (phase ? k : 0);
+      c.ring(cx, cy, rad, 2, kBlue);
+      c.ring(cx, cy, rad + k, 1, phase ? kBlueDim : kBlue);
+      break;
+    }
+    case mascot::Expression::Thinking: {
+      // Three dots that light up in turn, like a thought forming.
+      for (int i = 0; i < 3; ++i) {
+        const int on = (phase + i) % 3 == 0;
+        c.fill_circle(r.x + (i + 1) * 2 * k, r.y + 3 * k, k / 2, on ? kBlue : kBlueDim);
+      }
+      break;
+    }
     case mascot::Expression::Neutral: break;
   }
 }
@@ -1878,7 +1907,7 @@ void Ui::draw_mark(Canvas& c, const UiModel& m, const Rect& r) {
 void Ui::hero_anim_rows(const UiModel& m, mascot::Expression was, mascot::Frame was_frame, int& y0,
                         int& y1) const {
   const HeroGeom g = hero_geom(m);
-  const int size = g.size, my = g.y;
+  const int size = g.size, my = g.y + idle_bob(m);
   const mascot::Anchors& a = mascot::anchors(m.face);
   const mascot::Expression now = expression(m);
   // A colour face's band, as the rows Canvas::picture draws it on at `size`.
@@ -1891,6 +1920,9 @@ void Ui::hero_anim_rows(const UiModel& m, mascot::Expression was, mascot::Frame 
   };
   int top = my + size * a.eyes_y0 / 1000, bottom = my + size * a.eyes_y1 / 1000;
   band_rows(mascot::Frame::Blink, top, bottom);
+  // The breathing bob shifts the whole face, so its full extent can change.
+  top = std::min(top, my - 1);
+  bottom = std::max(bottom, my + size + 1);
   // A step of an expression's mark with the face's frame as it was: the eyes stay out of it.
   if (now != mascot::Expression::Neutral && now == was && mascot_frame(m) == was_frame) {
     const Rect r = mark_rect(g, a);
@@ -1950,7 +1982,7 @@ void Ui::draw_hero(Canvas& c, const UiModel& m) {
   c.fill_rect(0, y0, w, y1 - y0, bg_);
 
   const HeroGeom g = hero_geom(m);
-  const int size = g.size, mx = g.x, my = g.y;
+  const int size = g.size, mx = g.x, my = g.y + idle_bob(m);
   const mascot::Anchors& a = mascot::anchors(m.face);
   const mascot::Bitmap b = mascot::pick(size, mascot_frame(m), m.face);
   draw_face(c, mx, my, b, m.face, kText);
@@ -2585,6 +2617,177 @@ void Ui::draw_widget(const UiModel& m) {
 // the mascot first. Every line keeps clear of the glass at its own rows, also where
 // the per-minute shift can move it. The face changes once a minute: the burn-in
 // shift keys the hash on the minute too.
+// --------------------------------------------------------------------------
+// Wayfinder: the retro-fantasy "HD 16-bit" resting clock face.
+//
+// Original artwork drawn with Canvas primitives only (no assets). It owns the
+// whole panel while the watch is resting; the moment Hermes has anything to say
+// the screen leaves Screen::Clock and returns to the mascot/logo exactly as the
+// stock firmware already behaves. So "wayfinder while idle, Hermes logo while
+// using Hermes" falls out of the existing state machine — nothing else changes.
+//
+// Layout (a 410x502 portrait, but sized from W/H so any panel fits):
+//   - deep-night fill, with a soft inner band
+//   - a cyan rune/compass ring of 60 ticks, its needle rotating one degree of
+//     6 per second (clock_second)
+//   - the time in amber, centred high; the date in bone beneath it
+//   - a segmented "mana" bar (battery, m.battery) along the bottom, filling
+//     cyan->amber->red as it drains
+//   - the mascot small in the upper band, so the Hermes presence is not lost
+void Ui::draw_wayfinder(const UiModel& m) {
+  const uint32_t key = Hash().add(m.clock_time).add(m.clock_date).val(m.clock_minute).val(m.shift_step)
+                           .val(m.clock_second).val(m.battery).val(m.battery_charging)
+                           .val(m.clock_volume).val(m.clock_brightness).val(m.lang)
+                           .add(m.face ? m.face->hash : std::string()).get();
+  if (valid_ && full_face_ == FullFace::Clock && key == face_hash_) return;
+  full_face_ = FullFace::Clock;
+  face_hash_ = key;
+  valid_ = true;
+
+  const int W = panel_.width, H = panel_.height;
+  const BurnInShift shift = burn_in_shift(shift_step(m));
+  const int cx = W / 2 + shift.dx;
+  const int cy = H / 2 + shift.dy;
+
+  // Apple-inspired dark minimalism: near-black canvas, neutral grays, one clean
+  // white dial with a subtle warm accent for the second hand only.
+  constexpr uint16_t kBlack      = rgb565(0, 0, 0);
+  constexpr uint16_t kPanelBg    = rgb565(16, 16, 18);
+  constexpr uint16_t kDialWhite  = rgb565(222, 222, 224);
+  constexpr uint16_t kDarkInk    = rgb565(7, 7, 8);
+  constexpr uint16_t kCyan       = rgb565(118, 118, 128);   // neutral gray (was cyan)
+  constexpr uint16_t kCyanDim    = rgb565(38, 38, 42);      // dark gray halo
+  constexpr uint16_t kYellow     = rgb565(230, 92, 58);     // quiet orange — second hand accent
+  constexpr uint16_t kSoftWhite  = rgb565(158, 158, 166);   // sub-label text
+
+  int hr = 12, mn = m.clock_minute % 60;
+  if (!m.clock_time.empty()) {
+    const size_t colon = m.clock_time.find(':');
+    if (colon != std::string::npos) {
+      int ph = 0, pm = 0;
+      for (size_t i = 0; i < colon; ++i)
+        if (m.clock_time[i] >= '0' && m.clock_time[i] <= '9') ph = ph * 10 + (m.clock_time[i] - '0');
+      for (size_t i = colon + 1; i < m.clock_time.size(); ++i) {
+        if (m.clock_time[i] >= '0' && m.clock_time[i] <= '9') pm = pm * 10 + (m.clock_time[i] - '0');
+        else break;
+      }
+      hr = ph;
+      mn = pm % 60;
+    }
+  }
+  const int sec = m.clock_second % 60;
+
+  const int r_outer = (std::min(W, H) - 96) / 2;
+  const int r_black = r_outer * 68 / 100;
+  const int r_core  = r_outer * 48 / 100;
+
+  each_window(0, H, [&](int, int) {
+    Canvas p = panel_canvas();
+    p.fill_rect(0, 0, W, H, kBlack);
+    p.fill_rect(cx - 4, 28, 8, 8, kYellow);
+
+    const int pad_x = 46;
+    const int pad_y = 36;
+    const int bar_w = 64;
+    const int bar_x = W - pad_x - bar_w;
+
+    // Top-Left: Real Digital Time + HERMES
+    p.text(pad_x, pad_y, m.clock_time.empty() ? "--:--" : m.clock_time, 2, kSoftWhite);
+    p.text(pad_x, pad_y + 19, "HERMES", 1, kDim);
+
+    // Top-Right: Live Battery Bar + %
+    const int bat_pct = std::clamp(m.battery >= 0 ? static_cast<int>(m.battery) : 100, 0, 100);
+    const std::string bat_lbl = (m.battery_charging ? "+" : "") + std::to_string(bat_pct) + "%";
+    p.text(W - pad_x - Canvas::text_width(bat_lbl, 1), pad_y, bat_lbl, 1, bat_pct <= 20 ? kYellow : kSoftWhite);
+    p.fill_rect(bar_x, pad_y + 12, bar_w - 3, 10, kPanelBg);
+    p.fill_rect(bar_x, pad_y + 12, bar_w - 3, 1, kCyan);
+    p.fill_rect(bar_x, pad_y + 21, bar_w - 3, 1, kCyan);
+    p.fill_rect(bar_x, pad_y + 12, 1, 10, kCyan);
+    p.fill_rect(bar_x + bar_w - 4, pad_y + 12, 1, 10, kCyan);
+    p.fill_rect(bar_x + bar_w - 3, pad_y + 15, 3, 4, kSoftWhite);
+    const int fill_w = (bar_w - 7) * bat_pct / 100;
+    if (fill_w > 0) p.fill_rect(bar_x + 2, pad_y + 14, fill_w, 6, bat_pct <= 20 ? kYellow : kSoftWhite);
+
+    // Bottom-Left: Live Volume Setting & Bar
+    const int vol = std::clamp(static_cast<int>(m.clock_volume), 0, 100);
+    p.text(pad_x, H - pad_y - 22, "VOL " + std::to_string(vol) + "%", 1, kSoftWhite);
+    p.fill_rect(pad_x, H - pad_y - 10, bar_w, 6, kCyanDim);
+    p.fill_rect(pad_x, H - pad_y - 10, bar_w * vol / 100, 6, kSoftWhite);
+
+    // Bottom-Right: Live Brightness Setting & Bar
+    const int bri = std::clamp(static_cast<int>(m.clock_brightness), 0, 100);
+    const std::string bri_lbl = "BRI " + std::to_string(bri) + "%";
+    p.text(W - pad_x - Canvas::text_width(bri_lbl, 1), H - pad_y - 22, bri_lbl, 1, kSoftWhite);
+    p.fill_rect(bar_x, H - pad_y - 10, bar_w, 6, kCyanDim);
+    p.fill_rect(bar_x, H - pad_y - 10, bar_w * bri / 100, 6, kSoftWhite);
+
+    // Outer white dial with clean, minimalist markers — Apple style.
+    p.fill_circle(cx, cy, r_outer, kDialWhite);
+    p.ring(cx, cy, r_outer, 2, kDarkInk);
+    for (int i = 0; i < 60; ++i) {
+      const double ang = (i * 6.0 - 90.0) * 3.14159265358979 / 180.0;
+      const double cs = std::cos(ang), sn = std::sin(ang);
+      const bool is_hr = (i % 5 == 0);
+      const int r0 = is_hr ? r_outer - 11 : r_outer - 5;
+      for (int r = r0; r <= r_outer - 2; ++r) {
+        const int px = cx + static_cast<int>(cs * r), py = cy + static_cast<int>(sn * r);
+        if (is_hr) p.fill_rect(px - 1, py - 1, 3, 3, kDarkInk);
+        else p.pixel(px, py, kDarkInk);
+      }
+      if (is_hr) {
+        const std::string ns = std::to_string((i == 0) ? 12 : (i / 5));
+        p.text(cx + static_cast<int>(cs * (r_outer - 25)) - Canvas::text_width(ns, 2) / 2,
+               cy + static_cast<int>(sn * (r_outer - 25)) - 7, ns, 2, kDarkInk);
+      }
+    }
+
+    // Inner minimal bezel and dark core — no colored compass ring.
+    p.fill_circle(cx, cy, r_black, kDarkInk);
+    p.ring(cx, cy, r_black, 2, kCyanDim);
+    p.fill_circle(cx, cy, r_core, kBlack);
+
+    // A rotating compass bezel (Wayfinder's spirit, original here): cardinal letters
+    // and degree ticks that turn slowly with the seconds, so the face feels alive.
+    const int r_bezel = (r_black + r_core) / 2;
+    const double bezel_deg = sec * 6.0;  // one full turn a minute
+    for (int i = 0; i < 60; ++i) {
+      const double ang = (i * 6.0 - 90.0 + bezel_deg) * 3.14159265358979 / 180.0;
+      const double cs = std::cos(ang), sn = std::sin(ang);
+      const bool cardinal = (i % 15 == 0);
+      const int r0 = cardinal ? r_bezel - 6 : r_bezel - 3;
+      for (int r = r0; r <= r_bezel; ++r) {
+        const int px = cx + static_cast<int>(cs * r), py = cy + static_cast<int>(sn * r);
+        p.pixel(px, py, cardinal ? kDialWhite : kCyan);
+      }
+      if (cardinal) {
+        const char* c = (i == 0) ? "N" : (i == 15) ? "E" : (i == 30) ? "S" : "W";
+        p.text(cx + static_cast<int>(cs * (r_bezel - 12)) - Canvas::text_width(c, 1) / 2,
+               cy + static_cast<int>(sn * (r_bezel - 12)) - 4, c, 1, kDialWhite);
+      }
+    }
+
+    // Date, centered in the dark core — clean and minimal.
+    const std::string d_short = m.clock_date.empty() ? "HERMES" : fit(m.clock_date, 8);
+    p.text(cx - Canvas::text_width(d_short, 1) / 2, cy - 6, d_short, 1, kSoftWhite);
+
+    // Live analog hands (white hour, gray minute, orange second)
+    auto draw_hand = [&](double deg, int len, int thick, uint16_t col, int tail = 0) {
+      const double rad = (deg - 90.0) * 3.14159265358979 / 180.0;
+      const double cs = std::cos(rad), sn = std::sin(rad);
+      for (int r = -tail; r <= len; ++r)
+        p.fill_rect(cx + static_cast<int>(cs * r) - thick / 2,
+                    cy + static_cast<int>(sn * r) - thick / 2, thick, thick, col);
+    };
+
+    // Clean hands: white hour, gray minute, a thin orange second hand for contrast.
+    draw_hand(((hr % 12) + mn / 60.0) * 30.0, r_core - 14, 6, kDialWhite);
+    draw_hand((mn + sec / 60.0) * 6.0, r_outer - 20, 4, kSoftWhite);
+    draw_hand(sec * 6.0, r_outer - 10, 2, kYellow, 12);
+    p.fill_circle(cx, cy, 4, kDialWhite);
+    p.fill_circle(cx, cy, 2, kBlack);
+  });
+}
+
 void Ui::draw_clock(const UiModel& m) {
   // The ring's ticks go on with the clock: each push paints them, turned with this minute's
   // shift (edge_ring), and a new second moves only the dot (draw_frame, update_ring).
