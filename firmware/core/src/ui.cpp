@@ -2730,6 +2730,26 @@ void Ui::draw_wayfinder(const UiModel& m) {
     p.ring(cx, cy, r_black, 2, kCyanDim);
     p.fill_circle(cx, cy, r_core, kBlack);
 
+    // A rotating compass bezel (Wayfinder's spirit, original here): cardinal letters
+    // and degree ticks that turn slowly with the seconds, so the face feels alive.
+    const int r_bezel = (r_black + r_core) / 2;
+    const double bezel_deg = sec * 6.0;  // one full turn a minute
+    for (int i = 0; i < 60; ++i) {
+      const double ang = (i * 6.0 - 90.0 + bezel_deg) * 3.14159265358979 / 180.0;
+      const double cs = std::cos(ang), sn = std::sin(ang);
+      const bool cardinal = (i % 15 == 0);
+      const int r0 = cardinal ? r_bezel - 6 : r_bezel - 3;
+      for (int r = r0; r <= r_bezel; ++r) {
+        const int px = cx + static_cast<int>(cs * r), py = cy + static_cast<int>(sn * r);
+        p.pixel(px, py, cardinal ? kDialWhite : kCyan);
+      }
+      if (cardinal) {
+        const char* c = (i == 0) ? "N" : (i == 15) ? "E" : (i == 30) ? "S" : "W";
+        p.text(cx + static_cast<int>(cs * (r_bezel - 12)) - Canvas::text_width(c, 1) / 2,
+               cy + static_cast<int>(sn * (r_bezel - 12)) - 4, c, 1, kDialWhite);
+      }
+    }
+
     // Date, centered in the dark core — clean and minimal.
     const std::string d_short = m.clock_date.empty() ? "HERMES" : fit(m.clock_date, 8);
     p.text(cx - Canvas::text_width(d_short, 1) / 2, cy - 6, d_short, 1, kSoftWhite);
