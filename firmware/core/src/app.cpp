@@ -272,7 +272,8 @@ void App::load_settings() {
     profile_grid_ = static_cast<uint8_t>(grid == 4 || grid == 6 || grid == 16 ? grid : 9);
   }
   clock_after_ms_ = static_cast<uint32_t>(std::max(0, std::min(3600, std::atoi(setting("clock", "0").c_str())))) * 1000;
-  clock_24h_ = setting("time_format", "12h") != "24h";
+  // 12-hour clock (the user prefers it; the menu can still switch to 24h later).
+  clock_24h_ = false;
   timezone_ = setting("timezone", "CST6CDT");
   tailnet_on_ = profile_.tailnet && setting("tailnet", "off") == "on";
   tailnet_key_ = profile_.tailnet ? setting("ts_key") : std::string();
