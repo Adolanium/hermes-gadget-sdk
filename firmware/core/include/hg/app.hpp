@@ -681,7 +681,7 @@ class App {
   std::optional<i18n::Lang> hermes_lang_;  // from the last `welcome` that named one this firmware has
   enum class Menu : uint8_t { Closed, Volume, Brightness, TalkMode, TouchTalk, Profile, ProfileGrid, Microphone, Speaker, Display, Inputs,
                               Camera, Info, Power, BatteryAlert, BatteryAlertSound, ChargingNotice, ChargingSound, ChargedNotice, ChargedSound,
-                              WifiDeepSleep, IdleTimer, TouchWake, FaceDownSleep, Clock, PowerOff, WifiSetup, Phone, Language, DoubleHome,
+                              WifiDeepSleep, IdleTimer, TouchWake, FaceDownSleep, Clock, Timezone, PowerOff, WifiSetup, Phone, Language, DoubleHome,
                               WakeTalk, Animation, SdLog, Back };
   enum class HardwareCheck : uint8_t { None, Microphone, Speaker, Display, Inputs };
   Menu menu_ = Menu::Closed;
@@ -742,6 +742,7 @@ class App {
   uint32_t clock_after_ms_ = 0;  // the `clock` setting: rest before the clock face, 0 = off
   bool clock_24h_ = true;        // the `time_format` setting
   bool clock_showing_ = false;   // the clock face is up (App::clock_tick)
+  std::string timezone_;         // the `timezone` setting (POSIX TZ), e.g. CST6CDT
   uint32_t clock_rest_at_ = 0;   // when the last block on the clock ended; rest counts from the later of this and activity_at_
   bool wall_valid_ = false;      // the port knows the time of day (Hal::System::wall_time)
   WallTime wall_{};              // the last reading behind the clock face
