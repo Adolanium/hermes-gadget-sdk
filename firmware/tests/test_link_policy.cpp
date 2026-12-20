@@ -171,3 +171,27 @@ TEST("link: a new association invalidates evidence and spent trials even without
   CHECK(p.probe_allowed());
   CHECK(!p.should_switch(LinkPath::Phone, in(true, true), 40001));
 }
+
+TEST("link: a Wi-Fi retry after a phone failure keeps Wi-Fi until Hermes welcomes it") {
+  LinkPolicy p;
+  p.session_failed(LinkPath::Wifi, 0);
+  CHECK(p.next(in(true, true), 10000) == LinkPath::Phone);
+  p.session_failed(LinkPath::Phone, 10000);
+  CHECK(p.next(in(true, true), 11000) == LinkPath::Wifi);
+  p.session_opened(LinkPath::Wifi);  // the WebSocket upgrade, before Hermes's welcome
+  CHECK(p.next(in(true, true), 12000) == LinkPath::Wifi);
+  CHECK(!p.should_switch(LinkPath::Wifi, in(true, true), 12000));
+  p.wifi_online();  // the welcome
+  CHECK(p.next(in(true, true), 60000) == LinkPath::Wifi);
+  p.session_failed(LinkPath::Wifi, 61000);  // a later Wi-Fi failure can still go back to the phone
+  CHECK(p.next(in(true, true), 71000) == LinkPath::Phone);
+}
+
+TEST("link: a retry that fails before its welcome lets auto try the phone again") {
+  LinkPolicy p;
+  p.session_failed(LinkPath::Wifi, 0);
+  p.session_failed(LinkPath::Phone, 10000);
+  p.session_opened(LinkPath::Wifi);
+  p.session_failed(LinkPath::Wifi, 12000);
+  CHECK(p.next(in(true, true), 12000) == LinkPath::Phone);  // the failure interval kept aging
+}

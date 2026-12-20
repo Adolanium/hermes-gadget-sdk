@@ -38,7 +38,13 @@ void LinkPolicy::wifi_changed(bool up, uint32_t now_ms) {
 
 void LinkPolicy::session_opened(LinkPath link) {
   // Repeated upgrades without a welcome must not restart the failure timer.
-  if (link == LinkPath::Wifi) wifi_good_ = false;
+  if (link == LinkPath::Wifi) {
+    // An upgrade alone doesn't prove the Wi-Fi retry works. Keep the phone's
+    // failure until Hermes welcomes us (wifi_online) or this attempt fails, or
+    // auto would close the retry before its welcome and go back to the phone.
+    wifi_good_ = false;
+    return;
+  }
   phone_failed_ = false;
 }
 

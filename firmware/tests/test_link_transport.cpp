@@ -238,3 +238,20 @@ TEST("link transport: a WebSocket upgrade without a Hermes welcome keeps the rel
   CHECK(!r.link.switch_if_wanted());
   CHECK_EQ(r.phone.closes, 1);
 }
+
+TEST("link transport: a Wi-Fi session that ended on its own is released when the next one goes to the phone") {
+  Rig r;
+  r.link.connect("ws://h:1/g", "p");
+  r.link.on_closed();  // the client reported a disconnect; nothing has closed it
+  CHECK_EQ(r.wifi.closes, 0);
+  r.now = 10000;
+  r.link.connect("ws://h:1/g", "p");
+  CHECK(r.link.active() == hg::LinkPath::Phone);
+  CHECK_EQ(r.wifi.closes, 1);
+  CHECK_EQ(r.phone.closes, 0);
+  r.link.on_closed();
+  r.now = 11000;
+  r.link.connect("ws://h:1/g", "p");  // back to Wi-Fi: its own connect releases the old client
+  CHECK(r.link.active() == hg::LinkPath::Wifi);
+  CHECK_EQ(r.wifi.closes, 1);
+}

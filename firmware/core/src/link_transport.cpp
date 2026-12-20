@@ -11,6 +11,10 @@ LinkTransport::LinkTransport(Transport& wifi, Transport& phone, LinkPolicy& poli
 void LinkTransport::connect(const std::string& url, const std::string& subprotocol) {
   if (live_) ended(!opened_);  // a reconnect over a session that never opened is a failure
   const LinkPath want = policy_.next(inputs_(), clock_());
+  // A Wi-Fi client that ended on its own is released only by its own next
+  // connect(). Release it now when the next session goes elsewhere, so it
+  // doesn't hold its memory while the phone carries the session.
+  if (active_ == LinkPath::Wifi && want != LinkPath::Wifi) wifi_.close();
   active_ = want;
   if (active_ == LinkPath::None) return;
   live_ = true;

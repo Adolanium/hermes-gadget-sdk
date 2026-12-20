@@ -127,7 +127,13 @@ hg::LinkTransport g_link(g_transport, g_relay, g_policy, [] { return link_inputs
 // twice: that would start another reconnect.
 void report_network(hg::App& app) {
   const hg::LinkInputs in = link_inputs();
-  const bool up = g_policy.available(in, g_system.now_ms());
+  // A busy session (a turn, playback, an update) keeps its link while that link
+  // still works, even when the preference now names an unavailable one: the switch
+  // waits until it is idle, like switch_if_wanted(). Not when the session must be direct.
+  const bool keep_busy = in.busy && !in.direct_only && g_link.live() &&
+                         ((g_link.active() == hg::LinkPath::Wifi && in.wifi_up) ||
+                          (g_link.active() == hg::LinkPath::Phone && in.phone_ready));
+  const bool up = keep_busy || g_policy.available(in, g_system.now_ms());
   if (up) {
     if (g_net_reported == 1) return;
     g_net_reported = 1;

@@ -37,7 +37,7 @@ class LinkPolicy {
   void wifi_changed(bool up, uint32_t now_ms);
   void session_opened(LinkPath link);
   // Only a welcome accepted by the app proves the direct path works.
-  void wifi_online() { probe_spent_ = wifi_bad_ = wifi_good_ = false; }
+  void wifi_online() { probe_spent_ = wifi_bad_ = wifi_good_ = phone_failed_ = false; }
   void session_failed(LinkPath link, uint32_t now_ms);
   // While the phone carries the session: whether Hermes's host accepted a TCP connection over Wi-Fi.
   bool probe_allowed() const { return mode_ == LinkMode::Auto && !probe_spent_; }
