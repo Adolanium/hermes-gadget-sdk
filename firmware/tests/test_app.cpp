@@ -10,6 +10,7 @@
 #include "hg/app.hpp"
 #include "hg/crypto.hpp"
 #include "hg/font.hpp"
+#include "hg/phone_access.hpp"
 #include "hg/protocol.hpp"
 #include "hg/qr.hpp"
 #include "hg/setup.hpp"
@@ -5303,11 +5304,11 @@ namespace {
 // The port's side of phone pairing, as the hooks see it.
 struct FakePhone {
   int pair_calls = 0, close_calls = 0, forget_calls = 0;
-  bool can_pair = true;
+  bool can_pair = true, can_forget = true;
   void attach(hg::App& app) {
     app.on_phone_pair = [this] { ++pair_calls; return can_pair; };
     app.on_phone_pair_close = [this] { ++close_calls; };
-    app.on_phone_forget = [this] { ++forget_calls; };
+    app.on_phone_forget = [this] { ++forget_calls; return can_forget; };
   }
 };
 
@@ -5423,6 +5424,382 @@ TEST("phone: Wi-Fi setup, a question and failed pairing each end the window") {
   CHECK_EQ(r.app.model().hint, std::string("Phone pairing failed"));
 }
 
+TEST("phone: delayed pairing outcomes survive disconnect but cannot close a newer window") {
+  hg::PhoneAccess access;
+  access.open_window();
+  const auto first = access.window();
+  access.connection_changed();
+  CHECK(access.accepts_result(first));
+  access.open_window();  // USB reopened pairing before the old result was dispatched
+  const auto second = access.window();
+  CHECK(!access.accepts_result(first));
+  CHECK(access.accepts_result(second));
+  CHECK(access.close_window());
+  CHECK(!access.accepts_result(second));
+  access.open_window();
+  const auto third = access.window();
+  access.revoke();
+  CHECK(!access.accepts_result(third));
+  CHECK(access.take_interruption());
+  CHECK(!access.take_interruption());
+  CHECK(!access.allows(access.generation()));
+  access.resume_pairing();
+  access.open_window();
+  access.revoke();
+  access.resume_pairing();
+  access.open_window();
+  CHECK(!access.take_interruption());
+  CHECK(access.accepts_result(access.window()));
+  CHECK(!access.accepts_result(0));
+}
+
+TEST("phone: a bonded console cannot redirect the gateway or start provisioning") {
+  auto profile = Rig::touch_profile();
+  profile.tailnet = true;
+  Rig r(profile);
+  FakePhone paired;
+  paired.attach(r.app);
+  r.fake.kv["wifi_ssid"] = "Home";
+  r.fake.kv["wifi_pass"] = "stored";
+  r.fake.kv["server"] = "ws://original";
+  r.fake.kv["token"] = "saved";
+  r.fake.kv["device_key"] = "paired";
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  r.app.begin();
+  const auto before = r.fake.kv;
+  auto phone = [&](const char* line) { return r.app.console(line, false, access.generation()); };
+  for (auto line : {"set server ws://other", "set   server", "set token", "set token other",
+                    "set tailnet on", "set ts_key tskey-other"})
+    CHECK_EQ(phone(line), std::string("@error gateway configuration requires USB"));
+  CHECK_EQ(phone("wifi-setup"), std::string("@error Wi-Fi setup requires the watch or USB"));
+  for (auto line : {"set wifi_ssid Other", "set wifi_ssid", "set wifi_pass secret", "set wifi_pass",
+                    "set wifi_deep_sleep on", "wifi add Other", "wifi join Home", "wifi forget Home",
+                    "wifi \"add\" Other", "phone pair", "phone pair close", "settings", "settings close",
+                    "forget-key", "factory-reset", "factory-reset local"})
+    CHECK(phone(line).find("@error") == 0);
+  CHECK(phone("wifi list").find("@wifi ") == 0);
+  CHECK(phone("wifi").find("stored") == std::string::npos);
+  CHECK_EQ(paired.pair_calls, 0);
+  CHECK_EQ(paired.forget_calls, 0);
+  CHECK_EQ(r.app.server_url(), std::string("ws://original"));
+  CHECK(r.fake.kv == before);
+  CHECK(phone("get token").find("saved") == std::string::npos);
+  CHECK_EQ(phone("set screen_timeout 60"), std::string("@ok screen_timeout"));
+  CHECK_EQ(r.app.console("set server ws://other", true), std::string("@ok server"));
+}
+
+TEST("phone: voice controls cannot operate local menus or form a settings chord") {
+  Rig r;
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  auto phone = [&](const char* line) { return r.app.console(line, false, access.generation()); };
+  r.app.on_wifi_setup = [] { return std::string("Temporary setup network"); };
+  r.bring_online(true);
+  CHECK(r.app.open_settings());
+  const auto before = r.fake.kv;
+  for (auto line : {"talk", "release", "cancel", "say hello", "camera"})
+    CHECK(phone(line).find("@error") == 0);
+  CHECK(r.app.settings_open());
+  CHECK(r.fake.kv == before);
+  r.app.close_settings();
+  CHECK(r.app.start_wifi_setup());
+  CHECK(phone("cancel").find("@error") == 0);
+  CHECK(r.app.wifi_setup_open());
+  r.app.close_wifi_setup();
+  r.app.on_button(hg::Button::Cancel, true);
+  CHECK(phone("talk").find("@error") == 0);
+  r.advance(1100);
+  CHECK(!r.app.settings_open());
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK_EQ(phone("talk"), std::string("@ok talk"));
+  CHECK(r.fake.mic_on);
+  r.app.on_button(hg::Button::Cancel, true);
+  r.advance(1100);
+  CHECK(!r.app.settings_open());
+  r.app.on_button(hg::Button::Cancel, false);
+  CHECK_EQ(phone("talk"), std::string("@ok talk"));
+  r.advance(500);
+  CHECK_EQ(phone("release"), std::string("@ok release"));
+  CHECK(r.fake.last("audio.end") != nullptr);
+}
+
+TEST("phone: pending firmware confirmation blocks USB factory reset including local recovery") {
+  Rig r;
+  FakeUpdater updater;
+  r.hal.updater = &updater;
+  FakePhone phone;
+  phone.attach(r.app);
+  phone.can_forget = false;
+  r.app.begin();
+  CHECK(r.app.console("factory-reset", true).find("use factory-reset local") != std::string::npos);
+  updater.pending = true;
+  const auto before = r.fake.kv;
+  for (auto cmd : {"factory-reset", "factory-reset local"})
+    CHECK(r.app.console(cmd, true).find("confirm the firmware") != std::string::npos);
+  CHECK_EQ(phone.forget_calls, 1);
+  CHECK(r.fake.kv == before);
+  updater.pending = false;
+  phone.can_forget = true;
+  CHECK(r.app.console("factory-reset", true).find("@ok") == 0);
+}
+
+TEST("phone: queued commands expire at forget and never survive connection reuse") {
+  hg::PhoneAccess access;
+  const auto ticket = access.generation();
+  CHECK(!access.allows(0));
+  CHECK(access.allows(ticket));
+  access.revoke();
+  CHECK(access.current(ticket));  // status only
+  CHECK(!access.allows(ticket));
+  access.connection_changed();
+  CHECK(!access.current(ticket));
+  CHECK(!access.allows(access.generation()));
+  access.resume_pairing();
+  CHECK(!access.allows(ticket));
+  const auto next = access.generation();
+  CHECK(access.allows(next));
+  access.connection_changed();
+  CHECK(!access.allows(next));
+}
+
+TEST("phone: losing the TALK grant cancels capture even when the disconnect event is missing") {
+  for (bool buffered : {true, false}) {
+    auto p = Rig::profile("ws://hermes.local:8765/gadget");
+    if (buffered) p.recording_alloc = std::malloc;
+    Rig r(p);
+    hg::PhoneAccess access;
+    r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+    r.bring_online(true);
+    const auto first = access.generation();
+    CHECK_EQ(r.app.console("talk", false, first), std::string("@ok talk"));
+    CHECK_EQ(r.app.console("say interrupted", false, first), std::string("@error recording in progress"));
+    CHECK(r.fake.mic_on);
+    r.advance(500);
+    access.connection_changed();
+    if (buffered) r.app.tick();
+    else {
+      int16_t samples[640]{};
+      r.app.on_mic_samples(samples, 640);
+    }
+    CHECK(!r.fake.mic_on);
+    CHECK(r.fake.sent_binary.empty());
+    CHECK(r.fake.last("audio.cancel") != nullptr);
+    CHECK(!r.fake.last("audio.end"));
+    r.app.on_button(hg::Button::Talk, true);
+    r.advance(500);
+    CHECK(r.app.console("release", false, first).find("@error") == 0);
+    r.app.on_phone_status(1, false);
+    CHECK(r.fake.mic_on);
+    r.app.on_button(hg::Button::Talk, false);
+    CHECK(r.fake.last("audio.end") != nullptr);
+  }
+}
+
+TEST("phone: revocation cancels its own recording but cannot claim a local hold") {
+  for (bool local : {false, true}) {
+    Rig r;
+    FakePhone phone;
+    phone.attach(r.app);
+    hg::PhoneAccess access;
+    r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+    r.app.on_phone_forget = [&] { access.revoke(); return false; };
+    r.bring_online(true);
+    if (local) r.app.on_button(hg::Button::Talk, true);
+    const auto reply = r.app.console("talk", false, access.generation());
+    CHECK_EQ(reply, std::string(local ? "@error recording started locally" : "@ok talk"));
+    r.advance(500);
+    if (local) CHECK(r.app.console("release", false, access.generation()).find("@error") == 0);
+    CHECK(r.fake.mic_on);
+    r.app.console("phone forget", true);
+    CHECK_EQ(r.fake.mic_on, local);
+    CHECK(!r.fake.last("audio.end"));
+  }
+}
+
+TEST("phone: stale success and late callbacks cannot clear an uncertain bond erase") {
+  hg::BondErase erase;
+  erase.begin();
+  erase.confirm();
+  CHECK(erase.cleared());
+  erase.begin();  // host out of sync, no completion
+  CHECK(!erase.cleared());
+  CHECK(!erase.failed());  // retry once synchronized or after pairing ends
+  erase.begin();
+  erase.confirm();
+  CHECK(erase.cleared());
+  erase.fail();  // peer deletion failed after the RAM index changed
+  erase.begin();
+  erase.confirm();  // empty RAM counts cannot restore confidence
+  CHECK(erase.failed());
+  CHECK(!erase.cleared());
+  hg::BondErase timeout;
+  timeout.begin();
+  timeout.fail();
+  timeout.confirm();
+  CHECK(!timeout.cleared());
+}
+
+TEST("phone: ordinary reset checks every local erase even after bonds are cleared") {
+  for (const char* key : {"device_key", "token", "wifi_pass", "profile", "wifi_nets", "wifi_fast", "ts_key"}) {
+    Rig r;
+    FakePhone phone;
+    phone.attach(r.app);
+    r.app.begin();
+    r.fake.kv[key] = "saved";
+    r.fake.fail_key = key;
+    const auto failure = r.app.console("factory-reset");
+    CHECK(failure.find("@error factory-reset: local erase incomplete") == 0);
+    CHECK(failure.find("restart and retry") != std::string::npos);
+    CHECK_EQ(phone.forget_calls, 1);
+    CHECK(r.fake.kv.count(key));
+    r.fake.fail_key.clear();
+    CHECK(r.app.console("factory-reset", true).find("restart and retry") != std::string::npos);
+    CHECK(r.app.console("forget-key").find("restart and retry") != std::string::npos);
+    CHECK_EQ(phone.forget_calls, 1);
+    hg::App reboot(r.hal, Rig::touch_profile());
+    phone.attach(reboot);
+    reboot.begin();
+    CHECK(reboot.console("factory-reset", true).find("@ok") == 0);
+    CHECK(!r.fake.kv.count(key));
+  }
+  Rig r;
+  r.app.begin();
+  r.fake.kv["device_key"] = "saved";
+  r.fake.fail_key = "device_key";
+  CHECK(r.app.console("forget-key").find("@error forget-key: local erase incomplete; restart") == 0);
+  r.fake.fail_key.clear();
+  r.fake.kv.erase("device_key");  // NVS no longer finds the key in RAM after the failed write.
+  CHECK(r.app.console("forget-key").find("restart and retry") != std::string::npos);
+  CHECK(r.app.console("factory-reset", true).find("restart and retry") != std::string::npos);
+  r.fake.kv["device_key"] = "saved";  // reboot rebuilds the index from flash
+  hg::App reboot(r.hal, Rig::touch_profile());
+  reboot.begin();
+  CHECK(reboot.console("forget-key").find("@ok") == 0);
+  CHECK(!r.fake.kv.count("device_key"));
+  CHECK(reboot.console("forget-key").find("@ok") == 0);  // absent from the start
+}
+
+TEST("phone: a failed recovery erase reports the completed unpair and retains local credentials") {
+  Rig r;
+  FakePhone phone;
+  phone.attach(r.app);
+  r.app.begin();
+  r.fake.kv["wifi_undo"] = "pending";
+  r.fake.kv["device_key"] = "saved";
+  r.fake.fail_key = "wifi_undo";
+  const auto failure = r.app.console("factory-reset", true);
+  CHECK(failure.find("phones unpaired") != std::string::npos);
+  CHECK(failure.find("restart and retry") != std::string::npos);
+  CHECK_EQ(phone.forget_calls, 1);
+  CHECK_EQ(r.fake.kv["device_key"], std::string("saved"));
+  r.fake.fail_key.clear();
+  CHECK(r.app.console("factory-reset", true).find("restart and retry") != std::string::npos);
+  CHECK(r.app.console("forget-key").find("restart and retry") != std::string::npos);
+  CHECK_EQ(phone.forget_calls, 1);
+  hg::App reboot(r.hal, Rig::touch_profile());
+  phone.attach(reboot);
+  reboot.begin();
+  CHECK(reboot.console("factory-reset", true).find("@ok") == 0);
+  CHECK(!r.fake.kv.count("device_key"));
+}
+
+TEST("phone: an unconfirmed bond erase fails both console commands and leaves reset settings intact") {
+  Rig r;
+  FakePhone phone;
+  phone.attach(r.app);
+  phone.can_forget = false;
+  r.app.begin();
+  r.app.on_phone_status(2, true);
+  r.fake.kv["wifi_undo"] = "pending";
+  const auto before = r.fake.kv;
+  CHECK(r.app.console("phone forget").find("@error phone forget") == 0);
+  CHECK(r.app.console("phone").find(R"("paired":2)") != std::string::npos);
+  CHECK(r.app.console("factory-reset").find("@error factory-reset") == 0);
+  CHECK(r.app.console("factory-reset local", true).find("@error") == 0);
+  CHECK(r.fake.kv == before);
+  CHECK_EQ(phone.forget_calls, 2);
+}
+
+TEST("phone: USB recovery remains available after the host fails at runtime") {
+  Rig r;
+  FakePhone phone;
+  phone.attach(r.app);
+  r.app.begin();
+  r.fake.kv["wifi_pass"] = "saved";
+  phone.can_forget = false;
+  CHECK(r.app.console("factory-reset").find("@error") == 0);
+  CHECK(r.app.console("factory-reset local", true).find("requires a failed USB") != std::string::npos);
+  CHECK(r.app.console("factory-reset", true).find("use factory-reset local") != std::string::npos);
+  CHECK(r.app.console("factory-reset local").find("@error") == 0);
+  CHECK(r.fake.kv.count("wifi_pass"));
+  CHECK(r.app.console("factory-reset local", true).find("local settings erased") != std::string::npos);
+  CHECK(!r.fake.kv.count("wifi_pass"));
+  phone.can_forget = true;
+  CHECK(r.app.console("phone forget") == "@ok phone forget");
+  CHECK(r.app.console("factory-reset local", true).find("requires a failed USB") != std::string::npos);
+}
+
+TEST("phone: disconnect before pairing result closes the window for either outcome") {
+  for (bool paired : {true, false}) {
+    Rig r;
+    FakePhone phone;
+    phone.attach(r.app);
+    r.app.begin();
+    CHECK(r.app.start_phone_pairing());
+    r.app.on_phone_status(paired ? 1 : 0, false);
+    r.app.on_phone_paired(paired);
+    CHECK(!r.app.phone_pairing_open());
+  }
+}
+
+TEST("phone: failed Bluetooth startup permits explicit USB-only local recovery") {
+  Rig r;
+  FakePhone phone;
+  phone.attach(r.app);
+  phone.can_forget = false;
+  r.app.on_phone_pair = {};
+  r.app.begin();
+  r.app.on_phone_status(2, false);
+  for (const char* k : {"device_key", "token", "wifi_pass", "wifi_undo", "wifi_nets"}) r.fake.kv[k] = "saved";
+  const auto before = r.fake.kv;
+  CHECK(r.app.console("factory-reset", true).find("use factory-reset local") != std::string::npos);
+  CHECK(r.app.console("factory-reset local").find("@error") == 0);
+  CHECK(r.app.console("factory-reset local extra", true).find("@error usage") == 0);
+  CHECK(r.app.console("factory-reset  local", true).find("@error usage") == 0);
+  CHECK(r.fake.kv == before);
+  r.fake.fail_key = "token";
+  const auto failure = r.app.console("factory-reset local", true);
+  CHECK(failure.find("local erase incomplete") != std::string::npos);
+  CHECK(failure.find("restart and retry") != std::string::npos);
+  CHECK(r.fake.kv.count("token"));
+  r.fake.fail_key.clear();
+  CHECK(r.app.console("factory-reset local", true).find("restart and retry") != std::string::npos);
+  CHECK(r.app.console("forget-key").find("restart and retry") != std::string::npos);
+  CHECK_EQ(phone.forget_calls, 1);
+  hg::App reboot(r.hal, Rig::touch_profile());
+  phone.attach(reboot);
+  reboot.on_phone_pair = {};
+  reboot.begin();
+  reboot.on_phone_status(2, false);
+  CHECK(reboot.console("factory-reset", true).find("use factory-reset local") != std::string::npos);
+  const auto result = reboot.console("factory-reset local", true);
+  CHECK(result.find("@error factory-reset: local settings erased; Bluetooth bonds unconfirmed") == 0);
+  for (const char* k : {"device_key", "token", "wifi_pass", "wifi_undo", "wifi_nets"}) CHECK(!r.fake.kv.count(k));
+  CHECK_EQ(phone.forget_calls, 2);
+  phone.attach(reboot);  // expose the phone status again
+  CHECK(reboot.console("phone").find(R"("paired":2)") != std::string::npos);
+}
+
+TEST("phone: malformed reset or local recovery on a board without Bluetooth cannot erase settings") {
+  Rig r;
+  r.app.begin();
+  r.fake.kv["device_key"] = "saved";
+  CHECK(r.app.console("factory-reset local", true).find("@error") == 0);
+  CHECK(r.app.console("factory-reset typo", true).find("@error usage") == 0);
+  CHECK_EQ(r.fake.kv["device_key"], std::string("saved"));
+}
+
 TEST("phone: Bluetooth that won't start leaves no window; forget and factory-reset remove phones") {
   Rig r;
   FakePhone phone;
@@ -5437,7 +5814,9 @@ TEST("phone: Bluetooth that won't start leaves no window; forget and factory-res
   CHECK_EQ(r.app.console("phone forget"), std::string("@ok phone forget"));
   CHECK_EQ(phone.forget_calls, 1);
   CHECK_EQ(r.app.console("phone"), std::string("@phone {\"paired\":0,\"connected\":false,\"pairing\":false}"));
-  r.app.console("factory-reset");
+  r.fake.kv["wifi_undo"] = "pending";
+  CHECK(r.app.console("factory-reset").find("@ok") == 0);
+  CHECK(!r.fake.kv.count("wifi_undo"));
   CHECK_EQ(phone.forget_calls, 2);
   CHECK_EQ(r.app.console("phone bogus"), std::string("@error usage: phone [pair [close] | forget]"));
 }
@@ -9706,6 +10085,125 @@ TEST("recording buffer: set aside only when about 1 MB of PSRAM stays free after
   CHECK(b.fake.mic_on);
 }
 
+TEST("phone: a delayed cancel cannot stop a submitted successor turn") {
+  Rig r(buffered_profile());
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  r.bring_online(true);
+  const auto ticket = access.generation();
+  CHECK_EQ(r.app.console("talk", false, ticket), std::string("@ok talk"));
+  const char* queued = "cancel";
+  Speech sp;
+  sp.talk(r, 12);
+  CHECK_EQ(r.app.console("release", false, ticket), std::string("@ok release"));
+  CHECK(r.fake.last("audio.end") != nullptr);
+  r.server(R"({"type":"turn.start","turn":"first"})");
+  r.server(R"({"type":"turn.end","turn":"first","outcome":"success"})");
+  r.advance(500);
+  r.app.on_button(hg::Button::Talk, true);
+  sp.talk(r, 12);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(count_type(r, "audio.end"), size_t(2));
+  const auto cancels = count_type(r, "cancel");
+  auto reject = [&] {
+    CHECK_EQ(r.app.console(queued, false, ticket), std::string("@error no active phone recording"));
+    CHECK_EQ(count_type(r, "cancel"), cancels);
+    CHECK(r.app.in_turn());
+  };
+  reject();
+  r.server(R"({"type":"turn.start","turn":"second"})");
+  r.server(R"({"type":"reply.delta","turn":"second","text":"Still here"})");
+  reject();
+  CHECK_EQ(r.app.console("cancel", true), std::string("@ok cancel"));
+  CHECK_EQ(count_type(r, "cancel"), cancels + 1);
+}
+
+TEST("phone: queued commands cannot replace a wearer capture or a pending upload") {
+  Rig r(buffered_profile());
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  r.bring_online(true);
+  const auto ticket = access.generation();
+  auto phone = [&](const char* line) { return r.app.console(line, false, ticket); };
+  CHECK_EQ(phone("talk"), std::string("@ok talk"));
+  CHECK_EQ(phone("cancel"), std::string("@ok cancel"));
+  CHECK(!r.fake.mic_on);
+  r.advance(500);
+  r.app.on_button(hg::Button::Talk, true);
+  Speech sp;
+  r.fake.refuse_binary = true;
+  sp.talk(r, 8);
+  const auto* start = r.fake.last("audio.start");
+  CHECK(start != nullptr);
+  if (!start) return;
+  const auto id = (*start)["id"].as_string();
+  auto check_protected = [&] {
+    const auto sent = r.fake.sent.size();
+    for (auto cmd : {"new-session", "talk", "release", "cancel", "reconnect", "camera", "set talk_mode tap"})
+      CHECK(phone(cmd).find("@error") == 0);
+    CHECK(phone("status").find("@status") == 0);
+    CHECK_EQ(r.fake.sent.size(), sent);
+    CHECK(!r.fake.last("session.new"));
+  };
+  check_protected();
+  CHECK(r.fake.mic_on);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK(!r.fake.mic_on);
+  CHECK(!r.fake.last("audio.end"));
+  check_protected();
+  r.fake.refuse_binary = false;
+  r.advance(100);
+  const auto* end = r.fake.last("audio.end");
+  CHECK(end && (*end)["id"].as_string() == id);
+  CHECK_EQ(phone("new-session"), std::string("@ok new-session"));
+}
+
+TEST("phone: text cannot interrupt capture or replace an audio request awaiting upload") {
+  for (bool from_phone : {false, true}) {
+    Rig r(buffered_profile());
+    hg::PhoneAccess access;
+    r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+    r.bring_online(true);
+    auto phone = [&](const char* line) { return r.app.console(line, false, access.generation()); };
+    if (from_phone) CHECK_EQ(phone("talk"), std::string("@ok talk"));
+    else r.app.on_button(hg::Button::Talk, true);
+    const auto* start = r.fake.last("audio.start");
+    CHECK(start != nullptr);
+    if (!start) return;
+    const std::string id = (*start)["id"].as_string();
+    Speech sp;
+    r.fake.refuse_binary = true;
+    sp.talk(r, 8);
+    CHECK_EQ(phone("say during capture"), std::string("@error recording in progress"));
+    CHECK(r.fake.mic_on);
+    CHECK(!r.fake.last("text"));
+    if (from_phone) CHECK_EQ(phone("release"), std::string("@ok release"));
+    else r.app.on_button(hg::Button::Talk, false);
+    CHECK(!r.fake.mic_on);
+    CHECK(!r.fake.last("audio.end"));
+    CHECK(phone("talk").find("@error") == 0);
+    CHECK(phone("cancel").find("@error") == 0);
+    CHECK(phone("new-session").find("@error") == 0);
+    CHECK_EQ(phone("say during upload"), std::string("@error recording in progress"));
+    r.app.submit_text("direct input");
+    CHECK(!r.fake.last("text"));
+    r.fake.refuse_binary = false;
+    if (from_phone) {
+      r.app.on_transport_closed("disconnected");
+      CHECK_EQ(phone("say before retry"), std::string("@error recording in progress"));
+      reconnect(r);
+      r.advance(20);  // the next app tick restarts the upload
+      const auto* retry = r.fake.last("audio.start");
+      CHECK(retry && (*retry)["resent"].as_int() == 1 && (*retry)["id"].as_string() == id);
+    }
+    r.advance(100);
+    const auto* end = r.fake.last("audio.end");
+    CHECK(end && (*end)["id"].as_string() == id);
+    CHECK_EQ(phone("say after upload"), std::string("@ok say"));
+    CHECK(r.fake.last("text") != nullptr);
+  }
+}
+
 TEST("recording buffer: an earlier turn's reply arriving during the upload leaves the new recording alone") {
   Rig r(buffered_profile());
   r.bring_online(true);
@@ -10434,6 +10932,50 @@ TEST("choice: on a touchscreen a short list is large buttons, and a tap just und
   touch.update(false, 0, 0, r.fake.clock);
   const Value* reply = r.fake.last("choice.reply");
   CHECK(reply && (*reply)["id"].as_string() == "two" && (*reply)["index"].as_int() == 1);
+}
+
+TEST("phone: pairing does not delegate approvals or answers to replacement choices") {
+  Rig r(scroll_profile());
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  const auto ticket = access.generation();
+  auto phone = [&](const char* cmd) { return r.app.console(cmd, false, ticket); };
+  r.bring_online(true);
+  r.server(R"({"type":"prompt","id":"approval","text":"Allow?"})");
+  CHECK(phone("yes").find("@error") == 0);
+  r.advance(2000);
+  for (auto cmd : {"yes", "no", "talk", "release", "cancel", "new-session", "reconnect", "say yes"})
+    CHECK(phone(cmd).find("@error") == 0);
+  CHECK(!r.fake.last("prompt.reply"));
+  CHECK(phone("status").find("approval") != std::string::npos);
+  CHECK_EQ(r.app.console("no", true), std::string("@ok no"));
+  const auto* answer = r.fake.last("prompt.reply");
+  CHECK(answer && (*answer)["id"].as_string() == "approval" && (*answer)["answer"].as_string() == "no");
+
+  r.server(R"({"type":"choice","id":"first","options":["a","b"]})");
+  const char* queued = "choose 1";
+  r.server(R"({"type":"choice","id":"second","options":["c","d"]})");
+  r.advance(2000);
+  for (auto cmd : {queued, "choose cancel", "talk", "cancel", "new-session"})
+    CHECK(phone(cmd).find("@error") == 0);
+  CHECK(!r.fake.last("choice.reply"));
+  CHECK_EQ(r.app.console("choose 2", true), std::string("@ok choose"));
+  const auto* choice = r.fake.last("choice.reply");
+  CHECK(choice && (*choice)["id"].as_string() == "second" && (*choice)["index"].as_int(-1) == 1);
+}
+
+TEST("phone: a question arriving during push-to-talk still allows the recording to end") {
+  Rig r;
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  r.bring_online(true);
+  CHECK_EQ(r.app.console("talk", false, access.generation()), std::string("@ok talk"));
+  r.advance(500);
+  r.server(R"({"type":"prompt","id":"later","text":"Allow?"})");
+  CHECK_EQ(r.app.console("release", false, access.generation()), std::string("@ok release"));
+  CHECK(!r.fake.mic_on);
+  CHECK(!r.fake.last("prompt.reply"));
+  CHECK(r.app.status_json().find("later") != std::string::npos);
 }
 
 TEST("choice: it is withdrawn, expires, ends with the connection and takes the console's answer") {
@@ -11758,6 +12300,11 @@ TEST("profiles (keys): the Settings cell opens Settings without a switch") {
   CHECK_EQ(r.app.model().item_sel, 4);
   CHECK_EQ(r.app.model().settings_row, 4);
   CHECK_EQ(r.app.model().scroll, 4);
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  CHECK(r.app.console("release", false, access.generation()).find("@error") == 0);
+  CHECK(!r.app.settings_open());
+  CHECK(r.app.profile_picker_open());
   press(r, hg::Button::Talk);
   CHECK(!r.app.profile_picker_open());
   CHECK(r.app.settings_open());

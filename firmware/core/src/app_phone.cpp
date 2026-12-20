@@ -23,6 +23,7 @@ bool App::start_phone_pairing() {
     update_model();
     return false;
   }
+  usb_bond_erase_failed_ = false;
   phone_pairing_ = true;
   phone_pair_until_ = now() + kPhonePairMs;
   phone_passkey_.clear();
@@ -61,6 +62,7 @@ void App::on_phone_paired(bool ok) {
 }
 
 void App::on_phone_status(int paired, bool connected) {
+  cancel_revoked_recording();
   phones_paired_ = paired < 0 ? 0 : paired;
   phone_connected_ = connected;
   if (settings_open()) update_model();

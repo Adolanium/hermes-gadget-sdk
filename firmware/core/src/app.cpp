@@ -805,7 +805,8 @@ void App::h_welcome(const json::Value& m) {
   // A freshly installed firmware has reached Hermes, so it can take the next update: keep it.
   if (hal_.updater && hal_.updater->pending_verify()) {
     hal_.updater->confirm();
-    log(LogLevel::Info, "new firmware " + profile_.firmware + " reached Hermes; keeping it");
+    if (!hal_.updater->pending_verify())
+      log(LogLevel::Info, "new firmware " + profile_.firmware + " reached Hermes; keeping it");
   }
 }
 
@@ -2088,6 +2089,7 @@ void App::on_button(Button button, bool pressed, bool touch) {
 }
 
 void App::start_listening(bool hands_free) {
+  phone_recording_ = 0;
   stop_playback();
   dismiss_overlay();
   if (alarm_) dismiss_alarm();
@@ -2143,6 +2145,8 @@ void App::send_mic_frame() {
 }
 
 void App::finish_listening() {
+  if (cancel_revoked_recording()) return;
+  phone_recording_ = 0;
   talk_key_armed_ = false;  // a recording on its way to Hermes is not one a second press can take back
   if (hal_.mic) hal_.mic->stop();
   if (rec_on_) {
@@ -2199,7 +2203,20 @@ void App::end_held_recording() {
   finish_listening();
 }
 
+// Check the live grant even if the disconnect event was dropped or the
+// phone has already reconnected. Never replay a release on a later turn.
+bool App::cancel_revoked_recording() {
+  if (!phone_recording_ || mode_ != Mode::Listening ||
+      (phone_authorized && phone_authorized(phone_recording_))) return false;
+  talk_held_ = talk_key_armed_ = false;
+  mic_pending_.clear();
+  cancel_listening("phone disconnected");
+  update_model();
+  return true;
+}
+
 void App::cancel_listening(std::string_view why) {
+  phone_recording_ = 0;
   if (hal_.mic) hal_.mic->stop();
   discard_recording();
   json::Value c = proto::message("audio.cancel");
@@ -2362,7 +2379,7 @@ void App::on_mic_samples(const int16_t* samples, size_t count) {
     update_model();
     return;
   }
-  if (mode_ != Mode::Listening || count == 0) return;
+  if (mode_ != Mode::Listening || count == 0 || cancel_revoked_recording()) return;
   level_ = level_percent(rms(samples, count));
   if (rec_on_) {
     const size_t dropped = count - rec_.append(samples, count);
@@ -2401,6 +2418,8 @@ void App::on_mic_samples(const int16_t* samples, size_t count) {
 }
 
 void App::submit_text(std::string_view text) {
+  // Capture and buffered retries own the mode and request ID until audio.end.
+  if (recording_unsent()) return;
   close_setup_screens();
   wake_display();
   if (settings_open()) close_settings();
@@ -2739,6 +2758,7 @@ void App::h_ota_abort(const json::Value&) {
 // Main loop
 
 void App::tick() {
+  cancel_revoked_recording();
   const uint32_t t = now();
   power_tick();
   motion_tick();
@@ -3474,12 +3494,51 @@ bool App::known_setting(std::string_view key) const {
   return false;
 }
 
-std::string App::console(std::string_view raw) {
+std::string App::console(std::string_view raw, bool usb, uint32_t phone_generation) {
+  cancel_revoked_recording();
+  if (phone_generation && (!phone_authorized || !phone_authorized(phone_generation)))
+    return "@error phone disconnected";
   std::string line = trim(raw);
   if (line.empty()) return {};
   size_t sp = line.find(' ');
   std::string cmd = line.substr(0, sp);
   std::string rest = sp == std::string::npos ? std::string() : trim(std::string_view(line).substr(sp + 1));
+
+  if (phone_generation) {
+    // A connection ticket identifies a phone, never the question it saw.
+    // Keep explicit replies and indirect menu/button answers local. An
+    // existing phone recording may still finish while a question waits.
+    const bool question = !prompt_id_.empty() || !choice_id_.empty();
+    const bool owns_capture = mode_ == Mode::Listening && phone_recording_ == phone_generation;
+    // A queued cancel has no Hermes turn ID. It may stop this phone's
+    // live capture, but must never become a generic cancel after handoff.
+    if (cmd == "cancel" && !owns_capture) return "@error no active phone recording";
+    const bool finishing_voice = owns_capture && (cmd == "release" || (cmd == "talk" && hands_free_));
+    const bool read_only = cmd == "help" || cmd == "status" || cmd == "get" || cmd == "diag" ||
+                           (cmd == "phone" && rest.empty()) ||
+                           (cmd == "wifi" && (rest.empty() || rest == "list"));
+    const bool forget = cmd == "phone" && rest == "forget";
+    if (cmd == "yes" || cmd == "no" || cmd == "choose" ||
+        (question && !finishing_voice && !read_only && !forget))
+      return "@error answer on the watch or USB";
+    // Check at dispatch: even the same connection can have queued a command
+    // before the wearer started a new recording. Once released, a buffered
+    // upload belongs to the watch until audio.end, regardless of its origin.
+    if (recording_unsent() && !read_only && !finishing_voice &&
+        !(owns_capture && (cmd == "cancel" || forget))) {
+      if (mode_ == Mode::Listening && !owns_capture && (cmd == "talk" || cmd == "release"))
+        return "@error recording started locally";
+      return "@error recording in progress";
+    }
+    if (cmd == "forget-key" || cmd == "factory-reset") return "@error reset requires USB";
+    if (cmd == "settings" || (cmd == "phone" && (rest == "pair" || rest == "pair close")))
+      return "@error setup requires the watch or USB";
+    if (cmd == "wifi" && !rest.empty() && rest != "list") return "@error Wi-Fi configuration requires USB";
+    // A release alone selects the highlighted menu item, including the grid's Settings gear.
+    if ((settings_open() || profile_picker_open() || wifi_setup_open() || phone_pairing_) &&
+        (cmd == "talk" || cmd == "release" || cmd == "cancel" || cmd == "say" || cmd == "camera"))
+      return "@error local controls in use";
+  }
 
   if (cmd == "help") {
     std::string keys;
@@ -3489,7 +3548,7 @@ std::string App::console(std::string_view raw) {
       for (const char* k : kTailnetKeys) keys += std::string(" ") + k;
     return "@help commands: status | diag [log] | log <tag | *> <level> | get <key> | set <key> <value> | say <text> | talk | release | "
            "cancel | new-session | camera [close] | settings [close] | wifi-setup [close] | wifi [list | add <ssid> [password] | join <ssid> | "
-           "forget <ssid>] | phone [pair [close] | forget] | perf [on | off | reset | budget <us> | bench [scroll | mascot | redraw | all]] | face [<expression> [seconds]] | yes | no | choose <n> | choose cancel | reconnect | forget-key | factory-reset   keys:" + keys;
+           "forget <ssid>] | phone [pair [close] | forget] | perf [on | off | reset | budget <us> | bench [scroll | mascot | redraw | all]] | face [<expression> [seconds]] | yes | no | choose <n> | choose cancel | reconnect | forget-key | factory-reset [local]   keys:" + keys;
   }
   if (cmd == "status") return "@status " + status_json();
   if (cmd == "phone") {
@@ -3499,13 +3558,19 @@ std::string App::console(std::string_view raw) {
     if (rest == "pair close") { close_phone_pairing(); return "@ok phone pairing closed"; }
     if (rest == "forget") {
       close_phone_pairing();
-      if (on_phone_forget) on_phone_forget();
+      const bool forgotten = on_phone_forget && on_phone_forget();
+      cancel_revoked_recording();
+      if (!forgotten)
+        return "@error phone forget: bond removal unconfirmed; restart and retry over USB";
+      usb_bond_erase_failed_ = false;
       on_phone_status(0, false);
       return "@ok phone forget";
     }
     return "@error usage: phone [pair [close] | forget]";
   }
   if (cmd == "wifi-setup") {
+    // The setup portal can also replace the gateway address.
+    if (phone_generation) return "@error Wi-Fi setup requires the watch or USB";
     if (rest == "close") {
       close_wifi_setup();
       if (wifi_setup_closing && wifi_setup_closing())
@@ -3547,6 +3612,11 @@ std::string App::console(std::string_view raw) {
     size_t ks = rest.find(' ');
     std::string key = rest.substr(0, ks);
     if (!known_setting(key)) return "@error unknown key";
+    if (phone_generation && cmd == "set" &&
+        (key == "server" || key == "token" || key == "tailnet" || key == "ts_key"))
+      return "@error gateway configuration requires USB";
+    if (phone_generation && cmd == "set" && (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_deep_sleep"))
+      return "@error Wi-Fi configuration requires USB";
     if (cmd == "get") {
       std::string v = setting(key);
       json::Value out = json::Value::object();
@@ -3633,11 +3703,19 @@ std::string App::console(std::string_view raw) {
     return "@ok " + key;
   }
   if (cmd == "say") {
+    if (recording_unsent()) return "@error recording in progress";
     submit_text(rest);
     return "@ok say";
   }
+  if (phone_generation && (cmd == "talk" || cmd == "release" || cmd == "cancel") &&
+      (talk_held_ || cancel_held_ || settings_chord_fired_))
+    return "@error local controls in use";
   if (cmd == "talk") {
-    on_button(Button::Talk, true);
+    const bool listening = mode_ == Mode::Listening;
+    // Never arm a physical double press or leave half of the TALK+CANCEL setup chord held.
+    on_button(Button::Talk, true, phone_generation != 0);
+    if (phone_generation) talk_held_ = false;
+    if (!listening && mode_ == Mode::Listening) phone_recording_ = phone_generation;
     return "@ok talk";
   }
   if (cmd == "release") {
@@ -3680,21 +3758,64 @@ std::string App::console(std::string_view raw) {
     return "@ok reconnect";
   }
   if (cmd == "forget-key" || cmd == "factory-reset") {
+    const bool local = line == "factory-reset local";
+    if (cmd == "factory-reset" && !rest.empty() && !local) return "@error usage: factory-reset [local]";
+    if (cmd == "factory-reset" && on_phone_forget && hal_.updater && hal_.updater->pending_verify())
+      return "@error factory-reset: confirm the firmware update before resetting";
+    // The host can fail after startup. Require a failed USB reset on this boot,
+    // which also revokes phone access before local credentials can be erased.
+    if (local && (!usb || !on_phone_forget || !usb_bond_erase_failed_))
+      return "@error factory-reset local requires a failed USB bond erase";
     if (!hal_.storage) return "@error no storage";
-    if (cmd == "factory-reset" && !hal_.storage->erase_checked("wifi_undo"))
-      return "@error could not clear Wi-Fi recovery settings";
-    hal_.storage->erase("device_key");
-    if (cmd == "factory-reset") {
-      for (const char* k : kSettingKeys) hal_.storage->erase(setting_storage_key(k));
-      hal_.storage->erase("profile");
-      for (const auto& k : profile_.extra_settings) hal_.storage->erase(k);
-      hal_.storage->erase("wifi_nets");
-      hal_.storage->erase("wifi_fast");  // where the last access point was (drivers/wifi_fast.hpp)
-      if (on_phone_forget) on_phone_forget();
-      for (const char* k : kTailnetKeys) hal_.storage->erase(k);
-      if (on_tailnet_forget && !on_tailnet_forget())
-        return "@error " + cmd + ": the tailnet identity couldn't be scheduled for erasing; the rest is erased. Run it again";
+    if (local_erase_uncertain_)
+      return "@error " + cmd + ": local erase unconfirmed; restart and retry over USB";
+    if (cmd == "factory-reset" && on_phone_forget && !local) {
+      close_phone_pairing();
+      const bool forgotten = on_phone_forget();
+      cancel_revoked_recording();
+      if (!forgotten) {
+        if (usb) {
+          usb_bond_erase_failed_ = true;
+          return "@error factory-reset: bonds unconfirmed; use factory-reset local to erase only local settings";
+        }
+        return "@error factory-reset: bond removal unconfirmed; restart and retry over USB";
+      }
+      usb_bond_erase_failed_ = false;
+      on_phone_status(0, false);
     }
+    if (cmd == "factory-reset" && !hal_.storage->erase_checked("wifi_undo")) {
+      local_erase_uncertain_ = true;
+      if (on_phone_forget && !local)
+        return "@error factory-reset: phones unpaired but Wi-Fi recovery settings and local credentials remain; restart and retry over USB";
+      if (local)
+        return "@error factory-reset: Wi-Fi recovery erase failed; Bluetooth bonds unconfirmed; restart and retry over USB";
+      return "@error could not clear Wi-Fi recovery settings; restart and retry over USB";
+    }
+    auto erase = [&](std::string_view key) {
+      if (!hal_.storage->erase_checked(key)) local_erase_uncertain_ = true;
+    };
+    erase("device_key");
+    if (cmd == "factory-reset") {
+      for (const char* k : kSettingKeys) erase(setting_storage_key(k));
+      erase("profile");
+      for (const auto& k : profile_.extra_settings) erase(k);
+      erase("wifi_nets");
+      erase("wifi_fast");  // where the last access point was (drivers/wifi_fast.hpp)
+      for (const char* k : kTailnetKeys) erase(k);
+      if (on_tailnet_forget && !on_tailnet_forget()) {
+        std::string error = local ? "@error factory-reset: tailnet erase not scheduled; Bluetooth bonds unconfirmed"
+                                  : "@error factory-reset: tailnet identity erase not scheduled";
+        if (local_erase_uncertain_) return error + "; local erase incomplete; restart and retry over USB";
+        return error + "; retry reset";
+      }
+      if (local) {
+        if (local_erase_uncertain_)
+          return "@error factory-reset: local erase incomplete; Bluetooth bonds unconfirmed; restart and retry over USB";
+        return "@error factory-reset: local settings erased; Bluetooth bonds unconfirmed; restart and retry over USB";
+      }
+    }
+    if (local_erase_uncertain_)
+      return "@error " + cmd + ": local erase incomplete; restart and retry over USB before transferring the device";
     return "@ok " + cmd + " (restart the device to apply)";
   }
   return "@error unknown command (try: help)";

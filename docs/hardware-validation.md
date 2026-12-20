@@ -19,7 +19,7 @@ Firmware builds and simulator tests check software behavior. A physical verifica
 | Waveshare ESP32-S3-Touch-AMOLED-1.75 | CO5300 466×466; CST9217 touch, BOOT and PWR; QMI8658 motion sensor; PCF85063 RTC | ES7210 microphones and ES8311 speaker output | AXP2101 readings, ALDO1 at 3.3 V for the microphones, and local power-off; optional screen timeout; face-down sleep (off by default); resting clock (off by default) | CI build; physical report not recorded; the face-down sleep axes were checked on one unit (x standing, z face down; y derived, not measured; the 1.75C and the other QMI8658 boards not checked); the resting clock was checked on one unit (the PCF85063 sets the time at boot, network time sets the PCF85063, the face shows after the rest, a tap brings Ready back without recording; the settings item, hold to talk, the 12-hour format, the backlight level while the face shows and the 2.06 and 2.16 RTCs not checked) |
 | Waveshare ESP32-S3-Touch-AMOLED-1.75C, SKUs 33691/33692 | CO5300 466×466; CST9217 touch, BOOT, and PWR short press for screen sleep | ES7210 microphones and ES8311 onboard speaker | AXP2101 readings, audio supply and local power-off; screen timeout; amplifier off between sounds; idle CPU at 80 MHz; battery percent from measured curves; light sleep while dozing on battery | Experimental; [SKU 33691 report](#waveshare-amoled-175c-physical-report) covers the checklist on a working branch, not a `main` build; PCB revision not marked |
 | Waveshare ESP32-S3-Touch-AMOLED-1.8, V2 only | CO5300 368×448; CST820 touch, BOOT and PWR (CANCEL, through the TCA9554) | ES8311 analog microphone and speaker output | AXP2101 readings and local power-off; display/touch reset through a TCA9554 expander | Experimental; physical smoke check only (boot, display, I2C devices present, codecs and the touch, speaker and microphone tasks start); touch, microphone capture, speaker playback and battery not verified; full checklist not completed |
-| Waveshare ESP32-S3-Touch-AMOLED-2.06 (watch) | CO5300 410×502; FT3168 touch, BOOT and PWR short press for screen sleep | ES7210 microphones and ES8311 onboard speaker | AXP2101 readings and local power-off; screen timeout; amplifier off between sounds; idle CPU at 80 MHz; light sleep while dozing on battery, woken by the touch INT; battery percent from a measured discharge curve | Experimental; [partial report](#waveshare-amoled-206-partial-physical-report): display, touch, buttons, voice turns and tap mode on USB power; [light sleep report](#waveshare-amoled-206-light-sleep-report): taps and buttons wake a dozing watch on battery; [battery report](#waveshare-amoled-206-battery-report): one full discharge, 8 h 14 min with light use; network loss and OTA not verified |
+| Waveshare ESP32-S3-Touch-AMOLED-2.06 (watch) | CO5300 410×502; FT3168 touch, BOOT and PWR short press for screen sleep | ES7210 microphones and ES8311 onboard speaker | AXP2101 readings and local power-off; screen timeout; amplifier off between sounds; idle CPU at 80 MHz; Bluetooth build keeps touch interrupts active without light sleep; earlier battery figures apply to Wi-Fi only | Experimental; [partial report](#waveshare-amoled-206-partial-physical-report): display, touch, buttons, voice turns and tap mode on USB power; [light sleep report](#waveshare-amoled-206-light-sleep-report): taps and buttons wake a dozing watch on battery; [battery report](#waveshare-amoled-206-battery-report): one full discharge, 8 h 14 min with light use; network loss and OTA not verified |
 | Waveshare ESP32-S3-Touch-AMOLED-2.16, SKU 33969 | CO5300 480×480; CST9220 touch, BOOT and PWR short press for screen sleep | ES7210 microphones and ES8311 speaker output | AXP2101 readings and local power-off; battery header, battery operation not tested | Experimental; [physical smoke check](#waveshare-amoled-216-physical-smoke-check) on USB power only: boot, display, both codecs, the touch task, the AXP2101 and the Wi-Fi setup network start; [partial report](#waveshare-amoled-216-partial-physical-report) on 0.5.0: pairing, a complete voice turn with a spoken reply, device actions (`speaker.volume`) and a join to a real Wi-Fi network; touch coordinates, the PWR key, OTA, persistence and battery not verified; full checklist not completed |
 | Waveshare ESP32-S3-Touch-LCD-1.85C V2 / PCB Rev2.0 only | ST77916 360×360 round QSPI LCD; CST816 touch and BOOT | ES8311 + ES7210 dual analog mic slots, NS4150B PA; mono transport; no software AEC | USB/battery switch; screen timeout; no battery telemetry or software shutdown | Experimental; [partial Rev2.0 report](#waveshare-185c-v2-partial-physical-report); full checklist not completed |
 | Waveshare ESP32-S3-Touch-LCD-1.46, 1.46B and 1.46C, one wiki pin table | SPD2010 412×412 round QSPI, inversion off, no axis swap, no mirror; SPD2010 touch at 0x53, INT GPIO 4, a startup read if INT is already low, and another read while INT stays low after a failed read; BOOT on GPIO 0; 282 px/in from the diameter | MSM261S4030H0R on GPIO 15, 2 and 39, 24-bit sample in the right 32-bit slot (L/R tied to 3V3); PCM5101 speaker on GPIO 48, 38 and 47; no amplifier-enable pin | TCA9554 reset mask 0x03; backlight GPIO 5 active high; QMI8658, PCF85063, TF card, battery, volume knob and PWR unused | Experimental; firmware builds; not run on a board; full checklist not completed |
@@ -511,9 +511,9 @@ Sanitized logs and diagnostics:
 
 ## Bluetooth
 
-The [phone app link](protocol.md#phone-app-over-bluetooth) is off on every board. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
+The [phone app link](protocol.md#phone-app-over-bluetooth) is experimental on the AMOLED-2.06. The checklist below still needs a complete run before release. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
 
-To try it on a board, build it yourself with two changes, then flash over USB:
+Start with the board configuration below, check flash and RAM headroom, then flash over USB:
 
 1. In `firmware/esp32/main/board.cpp`, set `b.bluetooth = true;` in the board's section.
 2. Append these lines to `firmware/esp32/boards/<board>/sdkconfig.defaults`:
@@ -529,26 +529,38 @@ To try it on a board, build it yourself with two changes, then flash over USB:
    CONFIG_BT_NIMBLE_NVS_PERSIST=y
    ```
 
+3. Check that the image fits both OTA slots with the required free space. If it does not, choose a partition table that fits the physical flash and enlarge both slots. Changing the table requires a USB upgrade. Back up first.
+4. Measure minimum free internal RAM during boot, Wi-Fi connection and voice turns. On the AMOLED-2.06 use the checked-in `partitions-16mb.csv` layout (4 MB app slots), `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y` with internal NimBLE allocation disabled, and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`. The previous internal-memory settings caused a boot crash. Use external allocation only on boards with PSRAM.
+
 Delete the generated `firmware/esp32/sdkconfig.<board>` before building, or the configuration check stops the build. A board with the flag but without these lines logs `this board enables Bluetooth, but the build has no NimBLE` and runs without the link.
 
 With no app yet, use a generic Bluetooth LE app such as nRF Connect or LightBlue. Check:
 
 1. **Boot:** the log shows `hg.phone: Bluetooth ready`. Record `diag` free memory with Bluetooth on and off.
 2. **Silence:** with no phone paired, the phone's scanner doesn't see the device.
-3. **Pairing:** **Phone app** in device settings shows the pairing screen and the device appears in the scanner. Writing to the command characteristic makes the phone ask for a code; the screen shows six digits; typing them pairs. A wrong code fails, and so does pairing after the two minutes are up or after CANCEL.
+3. **Pairing:** **Phone app** in device settings shows the pairing screen and the device appears in the scanner. Writing to the command characteristic makes the phone ask for a code; the screen shows six digits; typing them pairs. Disconnect immediately after both a successful and a failed attempt and verify the pairing screen closes. A wrong code fails, and so does pairing after the two minutes are up or after CANCEL.
 4. **Commands:** subscribe to the reply characteristic, write `status`, `get name`, `set volume 40` and `diag log`. Each reply arrives complete and ends with a `0x00` byte, including the long `diag log`.
-5. **Wi-Fi setup:** `set wifi_ssid` and `set wifi_pass` from the phone join a network.
+   - On a board with the recording buffer enabled, hold TALK on the watch. Check that phone `new-session`, `cancel` and `talk` fail during capture. Keep Bluetooth connected and stop the dedicated test gateway during capture. Wait for the watch to show it is offline before releasing TALK.
+   - Keep the gateway offline. Verify **Reconnecting to send...** before each of the three phone commands and check that each fails. Restore the gateway within the 45-second recording deadline. If the message disappears early or the deadline expires, repeat with a fresh recording. Verify Hermes receives the complete recording once with the original request ID.
+   - After `audio.end`, send Bluetooth `cancel` while Hermes is responding. Verify the command fails and the turn continues. Confirm the wearer can still cancel on the watch.
+   - With an approval on screen, verify Bluetooth `yes`, `no`, `talk` and `cancel` fail even after the buttons arm. Replace one choice with another and verify a delayed `choose 1` cannot answer it. Answer on the watch and check Hermes receives only that reply.
+5. **Wi-Fi setup:** Verify phone writes to `wifi_ssid` and `wifi_pass`, network changes and `settings` are refused. Open settings on the watch and check phone button commands cannot activate setup. Confirm local Wi-Fi setup still works.
 6. **Reconnect:** after a restart, the paired phone reconnects and sends commands without pairing again.
 7. **Refusal:** a second phone that hasn't paired can't write commands, and can't pair while pairing is closed.
-8. **Forget:** `phone forget` drops the connected phone and the device stops advertising; `factory-reset` removes paired phones too.
-9. **Coexistence:** with a phone connected, a voice turn and its spoken reply play without new dropouts, and an OTA update still installs.
+8. **Forget:** Queue another command behind `phone forget` and check that it has no effect. Confirm the phone disconnects after the reply and advertising stops. Restart immediately after success and verify the old phone cannot reconnect. Pair again and confirm `status` works over Bluetooth. Verify Bluetooth rejects `factory-reset` and `forget-key` and `status` still works. Run `factory-reset` over USB. A failed bond erase must return an error.
+   - Restore Wi-Fi and gateway settings, pair a phone and confirm Bluetooth `status` works. Boot an unconfirmed update. Verify Bluetooth stays off and USB factory reset fails until a direct welcome confirms the image. Confirm the phone reconnects without pairing. Before the failed-confirmation run, forget and pair again, then verify `status`. Install a second update. Prevent that new image from reaching Hermes on its first boot and wait for the five-minute rollback timer. Verify the watch boots the previously confirmed image. Verify that same phone reconnects and reads `status` without a new passkey.
+   - With a bonded phone, verify that `set server`, `set token` and `wifi-setup` return errors and the original gateway stays connected. Confirm the USB console can still configure the gateway.
+   - Cut power after the forget request is committed but before the host removes the bonds. Verify no phone can reconnect after restart, then run `phone forget` over USB and pair again.
+   - Interrupt power after key storage but before pairing approval. Also cancel pairing and inject a peer deletion failure. After each restart, verify neither the rejected phone nor an existing phone can reconnect until USB `phone forget` succeeds and the owner pairs again.
+   - Inject a local erase error after the RAM index changes. Confirm a same-boot reset retry fails. Restart, repeat the full reset over USB and verify credentials are absent after another restart.
+9. **Coexistence:** Restore gateway settings and pair again after the reset tests. With a phone connected, a voice turn and its spoken reply play without new dropouts, and an OTA update still installs.
 10. **Long run:** a phone connected for an hour of normal use, with no resets and stable free memory.
 
 Use this report format:
 
 ```text
 Model / PCB revision:
-Firmware commit (with the two changes above):
+Firmware commit and board configuration:
 Phone model / OS / app used:
 Image size and free memory, Bluetooth on and off:
 Silence, pairing, wrong code, closed window:
@@ -562,7 +574,7 @@ One-hour run:
 Failed or untested steps:
 ```
 
-Attach the report to a pull request that makes the two changes for that board and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
+Attach the report to a pull request that includes the tested board configuration and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
 
 ## Tailnet
 
