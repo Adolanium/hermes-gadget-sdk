@@ -193,8 +193,22 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
     constexpr uint8_t kEs7243Addr = 0x13;
     es7243_fitted_ = cfg.mic == MicCodec::Es7243e && i2c_master_probe(bus, cfg.mic_addr, 50) != ESP_OK &&
                      i2c_master_probe(bus, kEs7243Addr, 50) == ESP_OK;
+    // The ES7210's 7-bit address is strapped by AD1/AD0 over 0x40-0x43. The schematic
+    // says 0x40, but shipped 1.75C units answer at 0x41, so use the first that ACKs.
+    constexpr uint8_t kEs7210FirstAddr = 0x40;
+    const uint8_t es7210_last = cfg.es7210_probe_last;
+    uint8_t es7210_addr = kEs7210FirstAddr;
+    if (cfg.mic == MicCodec::Es7210) {
+      while (es7210_addr <= es7210_last && i2c_master_probe(bus, es7210_addr, 50) != ESP_OK) ++es7210_addr;
+      if (es7210_addr > es7210_last) {
+        es7210_addr = kEs7210FirstAddr;  // none answered; opening 0x40 logs the driver's failure
+        ESP_LOGW(TAG, "es7210: no device at 0x40-0x%02x", es7210_last);
+      } else if (es7210_addr != kEs7210FirstAddr) {
+        ESP_LOGI(TAG, "es7210 at 0x%02x, not 0x40: an address pin reads high", es7210_addr);
+      }
+    }
     // esp_codec_dev takes the 8-bit address form; mic_addr is the 7-bit one.
-    adc_i2c.addr = cfg.mic != MicCodec::Es7243e ? ES7210_CODEC_DEFAULT_ADDR
+    adc_i2c.addr = cfg.mic != MicCodec::Es7243e ? static_cast<uint8_t>(es7210_addr << 1)
                  : static_cast<uint8_t>((es7243_fitted_ ? kEs7243Addr : cfg.mic_addr) << 1);
     adc_i2c.bus_handle = bus;
     esp_codec_dev_cfg_t in_cfg = {};
