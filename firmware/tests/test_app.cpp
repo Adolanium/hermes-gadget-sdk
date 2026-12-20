@@ -73,6 +73,13 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
     return true;
   }
   void close() override { ++closes; }
+  bool via_phone = false;
+  bool relayed() const override { return via_phone; }
+  int restarts = 0;
+  void close_for_reconnect() override {
+    ++restarts;
+    close();
+  }
 
   // Storage
   std::map<std::string, std::string> kv;
@@ -408,6 +415,53 @@ TEST("app: first contact enrolls the key, later contact proves it with an HMAC")
   auth = r.fake.last("auth");
   CHECK(auth && !(*auth)["key"].is_string());
   CHECK_EQ((*auth)["mac"].as_string(), hg::proto::auth_mac(key.data(), key.size(), r.app.device_id(), "n2"));
+}
+
+TEST("relay: enrollment requires Wi-Fi but an enrolled device can answer a challenge") {
+  Rig r;
+  r.fake.via_phone = true;
+  r.app.begin();
+  r.app.on_network(true);
+  r.advance(1000);
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"abc","enrolled":false})");
+  CHECK(!r.fake.last("auth"));
+  CHECK_EQ(r.fake.closes, 1);
+  r.advance(3000);
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"def","enrolled":true})");
+  const Value* auth = r.fake.last("auth");
+  CHECK(auth && (*auth)["mac"].is_string() && (*auth)["key"].is_null());
+}
+
+TEST("relay: no token or firmware confirmation through a phone") {
+  Rig token;
+  token.fake.via_phone = true;
+  token.fake.kv["token"] = "test-token";
+  token.bring_online(true);
+  CHECK(!token.app.relay_allowed());
+  CHECK(!token.fake.last("hello"));
+  CHECK(!token.fake.last("auth"));
+  CHECK_EQ(token.app.console("set token", true), std::string("@ok token"));
+  CHECK(token.app.relay_allowed());
+
+  auto profile = Rig::touch_profile();
+  profile.default_access_token = "built-in";
+  Rig built_in(profile);
+  built_in.fake.kv["link"] = "phone";
+  built_in.app.begin();
+  CHECK(!built_in.app.relay_allowed());
+  CHECK_EQ(built_in.app.console("set token", true), std::string("@ok token"));
+  CHECK(!built_in.app.relay_allowed());  // clearing storage restores the built-in token
+
+  FakeUpdater upd;
+  upd.pending = true;
+  Rig probation;
+  probation.hal.updater = &upd;
+  probation.fake.via_phone = true;
+  probation.bring_online(true);
+  CHECK(!probation.app.relay_allowed());
+  CHECK(!upd.confirmed);
 }
 
 TEST("app: console recovery defers a missing or invalid key until a healthy boot") {
@@ -1236,6 +1290,13 @@ TEST("app: traffic_at counts every frame from Hermes but its heartbeat ping") {
   CHECK_EQ(r.app.traffic_at(), r.fake.clock);
 }
 
+TEST("app: console reconnect requests an intentional transport restart") {
+  Rig r;
+  r.bring_online(true);
+  CHECK_EQ(r.app.console("reconnect"), std::string("@ok reconnect"));
+  CHECK_EQ(r.fake.restarts, 1);
+}
+
 TEST("app: console reconfigures the server and reconnects") {
   Rig r("");
   r.app.begin();
@@ -1386,6 +1447,32 @@ struct OtaServer {
 
 }  // namespace
 
+TEST("ota: repeated phone relay offers cannot hold the link against a Wi-Fi switch") {
+  FakeUpdater upd;
+  Rig r;
+  r.hal.updater = &upd;
+  r.fake.via_phone = true;
+  r.app.begin();
+  r.app.on_network(true);
+  r.advance(1000);
+  r.app.on_transport_open();
+  const Value* hello = r.fake.last("hello");
+  CHECK(hello && (*hello)["caps"]["ota"].is_null());
+  r.server(R"({"type":"challenge","nonce":"abc","enrolled":true})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true})");
+  CHECK_EQ(r.app.screen(), hg::Screen::Ready);
+
+  OtaServer s(r, 40000);
+  const auto calls = r.fake.random_calls;
+  for (int i = 0; i < 2; ++i) {
+    CHECK(s.offer().empty());
+    CHECK_EQ(s.error_code(), std::string("unsupported"));
+    CHECK(!r.app.link_busy());
+    CHECK_EQ(r.fake.random_calls, calls);
+    CHECK(!upd.open);
+  }
+}
+
 TEST("ota: an authorized image streams in, is checked, and the device restarts into it") {
   FakeUpdater upd;
   Rig r;
@@ -1395,12 +1482,15 @@ TEST("ota: an authorized image streams in, is checked, and the device restarts i
   CHECK(hello && (*hello)["caps"]["ota"]["max_size"].as_int() == 64 * 1024);
 
   OtaServer s(r, 40000);
+  CHECK(!r.app.link_busy());
   std::string nonce = s.offer();
+  CHECK(r.app.link_busy());
   CHECK(!nonce.empty());
   s.begin(nonce);
   const Value* ack = r.fake.last("ota.ack");
   CHECK(ack && (*ack)["offset"].as_int() == 0);
   CHECK(upd.open);
+  CHECK(r.app.link_busy());
   CHECK_EQ(r.app.screen(), hg::Screen::Updating);
   CHECK_EQ(r.app.model().progress_permille, int16_t(0));  // nothing received yet
   CHECK(r.app.model().detail.find("9.9.9: 0% of 40 KB") != std::string::npos);
@@ -12430,4 +12520,44 @@ TEST("profile thumbnails: a board with UP and DOWN and room asks for them too; w
   welcome_with_roster(buttons, 8);
   CHECK(colour_px(buttons) > 0);
   CHECK_EQ(thumb_px(buttons), 0);
+}
+
+TEST("app: the link setting takes auto, wifi or phone") {
+  Rig r;
+  r.app.begin();
+  hg::PhoneAccess access;
+  r.app.phone_authorized = [&](uint32_t g) { return access.allows(g); };
+  for (auto cmd : {"set link phone", "set link wifi", "set link auto", "set link"})
+    CHECK_EQ(r.app.console(cmd, false, access.generation()), std::string("@error gateway configuration requires USB"));
+  CHECK(!r.fake.kv.count("link"));
+  CHECK_EQ(r.app.console("set link phone", true), std::string("@ok link"));
+  CHECK(r.app.console("get link").find("phone") != std::string::npos);
+  CHECK_EQ(r.app.console("set link bluetooth"), std::string("@error link must be auto, wifi or phone"));
+  CHECK_EQ(r.app.console("set link auto"), std::string("@ok link"));
+}
+
+TEST("app: status carries relay only when the port supplies it") {
+  Rig r;
+  r.app.begin();
+  Value s;
+  CHECK(hg::json::parse(r.app.status_json(), s));
+  CHECK(s["relay"].is_null());
+  r.app.relay_status = [] {
+    Value v = Value::object();
+    v.set("link", "auto").set("active", false);
+    return v;
+  };
+  CHECK(hg::json::parse(r.app.status_json(), s));
+  CHECK_EQ(s["relay"]["link"].as_string(), std::string("auto"));
+}
+
+TEST("app: link_busy is false online and idle, true while recording") {
+  Rig r;
+  r.bring_online(true);
+  CHECK(!r.app.link_busy());
+  r.app.console("talk");
+  CHECK(r.app.link_busy());
+  r.app.console("cancel");
+  r.advance(100);
+  CHECK(!r.app.link_busy());
 }

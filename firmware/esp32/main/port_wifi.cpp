@@ -344,11 +344,13 @@ void Wifi::apply_power_save(uint32_t now, const hg::App& app) {
 }
 
 void Wifi::on_event(void*, const char* base, int32_t id, void* data) {
+  static uint32_t association = 0;  // written only on the ESP event loop
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
     events::post(EventType::WifiStarted);
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
     events::post(EventType::WifiScanDone);
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+    ++association;  // independent of the best-effort queue post below
     auto* info = static_cast<wifi_event_sta_disconnected_t*>(data);
     // "Wi-Fi lost (reason 200 beacon timeout, rssi -78)": the reason and the signal when it went.
     const std::string detail = hg::link::wifi_lost(info ? info->reason : 0, info ? info->rssi : 0);
@@ -359,7 +361,7 @@ void Wifi::on_event(void*, const char* base, int32_t id, void* data) {
     char detail[32];
     std::snprintf(detail, sizeof(detail), IPSTR, IP2STR(&got->ip_info.ip));
     ESP_LOGI("hg.wifi", "connected, ip %s", detail);
-    events::post(EventType::NetUp, detail, std::strlen(detail));
+    events::post(EventType::NetUp, detail, std::strlen(detail), association);
   }
 }
 

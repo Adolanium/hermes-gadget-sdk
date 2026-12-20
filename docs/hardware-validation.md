@@ -19,7 +19,7 @@ Firmware builds and simulator tests check software behavior. A physical verifica
 | Waveshare ESP32-S3-Touch-AMOLED-1.75 | CO5300 466×466; CST9217 touch, BOOT and PWR; QMI8658 motion sensor; PCF85063 RTC | ES7210 microphones and ES8311 speaker output | AXP2101 readings, ALDO1 at 3.3 V for the microphones, and local power-off; optional screen timeout; face-down sleep (off by default); resting clock (off by default) | CI build; physical report not recorded; the face-down sleep axes were checked on one unit (x standing, z face down; y derived, not measured; the 1.75C and the other QMI8658 boards not checked); the resting clock was checked on one unit (the PCF85063 sets the time at boot, network time sets the PCF85063, the face shows after the rest, a tap brings Ready back without recording; the settings item, hold to talk, the 12-hour format, the backlight level while the face shows and the 2.06 and 2.16 RTCs not checked) |
 | Waveshare ESP32-S3-Touch-AMOLED-1.75C, SKUs 33691/33692 | CO5300 466×466; CST9217 touch, BOOT, and PWR short press for screen sleep | ES7210 microphones and ES8311 onboard speaker | AXP2101 readings, audio supply and local power-off; screen timeout; amplifier off between sounds; idle CPU at 80 MHz; battery percent from measured curves; light sleep while dozing on battery | Experimental; [SKU 33691 report](#waveshare-amoled-175c-physical-report) covers the checklist on a working branch, not a `main` build; PCB revision not marked |
 | Waveshare ESP32-S3-Touch-AMOLED-1.8, V2 only | CO5300 368×448; CST820 touch, BOOT and PWR (CANCEL, through the TCA9554) | ES8311 analog microphone and speaker output | AXP2101 readings and local power-off; display/touch reset through a TCA9554 expander | Experimental; physical smoke check only (boot, display, I2C devices present, codecs and the touch, speaker and microphone tasks start); touch, microphone capture, speaker playback and battery not verified; full checklist not completed |
-| Waveshare ESP32-S3-Touch-AMOLED-2.06 (watch) | CO5300 410×502; FT3168 touch, BOOT and PWR short press for screen sleep | ES7210 microphones and ES8311 onboard speaker | AXP2101 readings and local power-off; screen timeout; amplifier off between sounds; idle CPU at 80 MHz; Bluetooth build keeps touch interrupts active without light sleep; earlier battery figures apply to Wi-Fi only | Experimental; [partial report](#waveshare-amoled-206-partial-physical-report): display, touch, buttons, voice turns and tap mode on USB power; [light sleep report](#waveshare-amoled-206-light-sleep-report): taps and buttons wake a dozing watch on battery; [battery report](#waveshare-amoled-206-battery-report): one full discharge, 8 h 14 min with light use; network loss and OTA not verified |
+| Waveshare ESP32-S3-Touch-AMOLED-2.06 (watch) | CO5300 410×502; FT3168 touch, BOOT and PWR short press for screen sleep | ES7210 microphones and ES8311 onboard speaker | AXP2101 readings and local power-off; screen timeout; amplifier off between sounds; idle CPU at 80 MHz; Bluetooth build keeps touch interrupts active without light sleep; earlier battery figures apply to Wi-Fi only; phone relay (experimental, see [Bluetooth relay](protocol.md#relay-over-bluetooth)) | Experimental; [partial report](#waveshare-amoled-206-partial-physical-report): display, touch, buttons, voice turns and tap mode on USB power; [light sleep report](#waveshare-amoled-206-light-sleep-report): taps and buttons wake a dozing watch on battery; [battery report](#waveshare-amoled-206-battery-report): one full discharge, 8 h 14 min with light use; network loss and OTA not verified |
 | Waveshare ESP32-S3-Touch-AMOLED-2.16, SKU 33969 | CO5300 480×480; CST9220 touch, BOOT and PWR short press for screen sleep | ES7210 microphones and ES8311 speaker output | AXP2101 readings and local power-off; battery header, battery operation not tested | Experimental; [physical smoke check](#waveshare-amoled-216-physical-smoke-check) on USB power only: boot, display, both codecs, the touch task, the AXP2101 and the Wi-Fi setup network start; [partial report](#waveshare-amoled-216-partial-physical-report) on 0.5.0: pairing, a complete voice turn with a spoken reply, device actions (`speaker.volume`) and a join to a real Wi-Fi network; touch coordinates, the PWR key, OTA, persistence and battery not verified; full checklist not completed |
 | Waveshare ESP32-S3-Touch-LCD-1.85C V2 / PCB Rev2.0 only | ST77916 360×360 round QSPI LCD; CST816 touch and BOOT | ES8311 + ES7210 dual analog mic slots, NS4150B PA; mono transport; no software AEC | USB/battery switch; screen timeout; no battery telemetry or software shutdown | Experimental; [partial Rev2.0 report](#waveshare-185c-v2-partial-physical-report); full checklist not completed |
 | Waveshare ESP32-S3-Touch-LCD-1.46, 1.46B and 1.46C, one wiki pin table | SPD2010 412×412 round QSPI, inversion off, no axis swap, no mirror; SPD2010 touch at 0x53, INT GPIO 4, a startup read if INT is already low, and another read while INT stays low after a failed read; BOOT on GPIO 0; 282 px/in from the diameter | MSM261S4030H0R on GPIO 15, 2 and 39, 24-bit sample in the right 32-bit slot (L/R tied to 3V3); PCM5101 speaker on GPIO 48, 38 and 47; no amplifier-enable pin | TCA9554 reset mask 0x03; backlight GPIO 5 active high; QMI8658, PCF85063, TF card, battery, volume knob and PWR unused | Experimental; firmware builds; not run on a board; full checklist not completed |
@@ -511,7 +511,7 @@ Sanitized logs and diagnostics:
 
 ## Bluetooth
 
-The [phone app link](protocol.md#phone-app-over-bluetooth) is experimental on the AMOLED-2.06. The checklist below still needs a complete run before release. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
+The [phone app link](protocol.md#phone-app-over-bluetooth) is experimental on the AMOLED-2.06 and still needs the full checklist before release. The board also carries the [relay](protocol.md#relay-over-bluetooth); it is off on every other board. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
 
 Start with the board configuration below, check flash and RAM headroom, then flash over USB:
 
@@ -528,6 +528,14 @@ Start with the board configuration below, check flash and RAM headroom, then fla
    CONFIG_BT_NIMBLE_MAX_CONNECTIONS=1
    CONFIG_BT_NIMBLE_NVS_PERSIST=y
    ```
+
+   The [relay](protocol.md#relay-over-bluetooth) also needs one L2CAP channel:
+
+   ```text
+   CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=1
+   ```
+
+   Without it the phone app link still works, but the relay never starts and the `link` setting acts as `wifi`.
 
 3. Check that the image fits both OTA slots with the required free space. If it does not, choose a partition table that fits the physical flash and enlarge both slots. Changing the table requires a USB upgrade. Back up first.
 4. Measure minimum free internal RAM during boot, Wi-Fi connection and voice turns. On the AMOLED-2.06 use the checked-in `partitions-16mb.csv` layout (4 MB app slots), `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y` with internal NimBLE allocation disabled, and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`. The previous internal-memory settings caused a boot crash. Use external allocation only on boards with PSRAM.
@@ -556,6 +564,8 @@ With no app yet, use a generic Bluetooth LE app such as nRF Connect or LightBlue
 9. **Coexistence:** Restore gateway settings and pair again after the reset tests. With a phone connected, a voice turn and its spoken reply play without new dropouts, and an OTA update still installs.
 10. **Long run:** a phone connected for an hour of normal use, with no resets and stable free memory.
 
+For a relay build, also record a manual reconnect with Wi-Fi associated but Hermes unreachable. Check that the phone opens a fresh channel and that late frames on the old channel have no effect. Restore reachability and check that the device switches to Wi-Fi after ten seconds of successful checks. Repeat with a turn interrupting the checks. Confirm that enrollment, token use and post-update verification require a direct connection.
+
 Use this report format:
 
 ```text
@@ -575,6 +585,57 @@ Failed or untested steps:
 ```
 
 Attach the report to a pull request that includes the tested board configuration and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
+
+### Bluetooth relay network change test
+
+With a token configured and a bonded phone connected, check that Bluetooth rejects `set link phone`. Save it over USB and restart. Verify that `get link` reports `phone`, `status.relay.link` reports `wifi` and Hermes connects directly. Disconnect Wi-Fi and confirm the watch stays offline. Restore Wi-Fi and confirm it reconnects directly. Repeat with a built-in token.
+
+With a working phone relay in `auto`, switch between two Wi-Fi networks where the same Hermes hostname resolves to different addresses. Keep the old address accepting TCP and the new one unreachable. Check that the watch asks the resolver again and stays on the phone when the resolver returns the new address. Repeat with the original lookup still in flight at disconnect. Restore the new endpoint and verify that only successful checks on the new network count toward switching back.
+
+### Bluetooth relay, first firmware (2026-12)
+
+Waveshare ESP32-S3-Touch-AMOLED-2.06 at commit `0819555` (branch `ble-relay`). The phone was an iPhone running the GadgetBLESpike test app (Mercury branch `spike/gadget-ble`), already bonded to the watch. GadgetBLESpike reads the relay characteristic and opens the channel when the flag rises, but it doesn't speak the relay protocol. So each check stops at the watch's `open` frame.
+
+- **Boot:** the log showed `hg.relay: relay channel server on PSM 0x0081` and `hg: online (paired)` over Wi-Fi. `status.relay` was `{"link":"auto","active":false,…}`. Image size: 2053 KB of the 4096 KB slot. `diag` showed internal memory at 47,235 bytes free, with a low of 20,488. After the relay checks the low was 16,588, still above the 8 KB limit.
+- **Wi-Fi stays as it was:** 645 s online over Wi-Fi with the phone connected and the app open. No switch to the phone, `closes_total` stayed at 0, and there were no resets.
+- **`link phone`, phone's Bluetooth off:** right away the phase was `no_network`, with `network down: phone unavailable`. After `set link auto` the watch was online over Wi-Fi again within 3 s.
+- **`link phone`, app in the foreground:** the watch ended its Wi-Fi session (`moving to the phone`). The app logged `relay psm=0x0081 wanted=true`, then `l2cap open`, then `wanted=false`, and the watch logged `relay channel open (SDU 512)`. The app then received 74 bytes, the watch's `open` frame. GadgetBLESpike never answers with `opened`, so each session ended at the 10 s connect timeout. The watch retried with backoff on the same channel.
+  - The plan expected a `decode` close caused by the app's one-byte `'B'` test byte. That didn't happen, and the firmware is right not to close: a single byte is less than the 4-byte frame header, so the decoder waits for more.
+- **Wake with the phone locked:** the app closed the channel and the phone was locked. 13 s later the watch wanted the channel again, and the notification woke the app in the background: `[BG] relay … wanted=true`, `[BG] l2cap open`, `[BG] uplink rx 74 B`.
+- **Back to `link auto`** after the phone checks: online over Wi-Fi at the end of the current reconnect wait, within 55 s.
+
+Not verified yet:
+- voice turns over the relay, which need Plan 4's Mercury bridge;
+- Opus encode time (`encode_max_us` stays 0 until a mic frame crosses the relay);
+- auto switching when Wi-Fi really fails;
+- background behaviour with the real bridge;
+- the memory low during a relayed turn with spoken audio.
+
+Found during the check, for a follow-up:
+- **`set link` waits out a reconnect delay that has already started**, up to 30 s, so it doesn't take effect at once.
+- **`status.relay.last_error` mislabels the watch's own closes.** After the watch closes a session for a connect timeout, it reads `peer: device closed`, as if the phone had closed it.
+
+### Bluetooth relay, end to end (2026-12-15)
+
+Waveshare ESP32-S3-Touch-AMOLED-2.06 at firmware commit `c8eabdf` (branch `ble-relay`; build `e1fc39c6`), iPhone 17 Pro Max running Mercury at commit `154ce5b` (branch `gadget-relay`), Hermes with the gadget plugin's Homebrew libopus fix (#375). GadgetBLESpike was removed first. The watch's Hermes address was a LAN IP over `ws://`.
+
+- **`link phone`, foreground:** `relay channel open`, then `hg: online (paired)`; `status.relay.active` true.
+- **Voice turn:** works. Three faults had to be fixed first, each found on this hardware:
+  - **The first relayed mic frame reset the watch** (`stack overflow in task main`): `opus_encode` needs about 28 KB of stack and ran on the app task with about 15 KB free. Fixed in `c8eabdf` (an `hg-opus` task with a 48 KB PSRAM stack; a relayed turn peaked at about 24 KB of it).
+  - **Replies skipped and the session timed out:** the phone could send only about 6 KB/s (one 512-byte SDU per round trip at the 30 ms interval). On each connect Hermes sends the face and thumbnails (100+ KB), and Mercury queued everything, pongs included, in one FIFO, so the watch's ping timeout ended every session before the pictures finished; the queue's tail then reached the next session mid-frame (`decode: bad frame from the phone`). Fixed in Mercury `154ce5b` (whole frames, pings and pongs first, a finished session's frames dropped) and firmware `c8eabdf` (4096-byte SDU: about 25 KB/s; the face sync now takes about 17 s, once).
+  - **Hermes sent PCM16** (48 KB/s at 24 kHz) because its standalone Python didn't find Homebrew's libopus: replies played at 0.52x real time with 82 underruns. Fixed in #375; with Opus (about 2.7 KB/s) replies play at 0.99x real time with 0 underruns.
+- **Encode time:** `encode_max_us` reached 42,368 µs for a 40 ms frame (usually under 27 ms). No recording lost a frame, but the encoder has no headroom at complexity 2.
+- **Memory:** internal free about 44 KB during relayed turns; `internal_min_free` 19,068 after the clean build's boot. PSRAM free about 3.5 MB.
+- **Phone locked 15 minutes, then a turn:** works, 0 underruns, about 10 s from the end of speech to the end of the reply.
+- **Kill Mercury mid-relay (`link phone`):** within 70 ms `relay channel closed`, `phone disconnected (531)`, `network down: phone unavailable`. Reopening Mercury: phone connected, and online through it 4.6 s later.
+- **Auto switching** (watch blocked in UniFi, iPhone on Wi-Fi): online through the phone 11 s after Wi-Fi was lost; a turn there played at 0.99x. After unblocking, the watch rejoined Wi-Fi and left the phone 10.2 s later, while idle (`leaving the phone for Wi-Fi (idle)`), online over Wi-Fi 4.7 s after that. No switch during a turn.
+
+Follow-up on `643dec7`: with a notification every five seconds, the contributor reported one 13-minute locked-phone run with a voice turn and no drops. Longer runs remain unverified.
+
+Observations on `c8eabdf`:
+- **While the phone is locked the channel drops about every 40 s** (`relay peer: channel closed`, 23 times in 15 minutes) and reopens about a second later, when the watch's flag wakes Mercury. Turns work, but a reply that spans a drop is cut off. Likely iOS suspending Mercury once its background task runs out.
+- **The face sync competes with a turn** on the first connect: about 17 s of picture data before audio gets the link.
+- **Mic Opus at complexity 2 is near real time** on the ESP32-S3 (see encode time).
 
 ## Tailnet
 

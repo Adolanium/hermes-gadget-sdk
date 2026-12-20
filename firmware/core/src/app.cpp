@@ -85,7 +85,7 @@ constexpr uint32_t kBackoffMs[] = {1000, 2000, 4000, 8000, 15000, 30000};
 constexpr size_t kBackoffSteps = sizeof(kBackoffMs) / sizeof(kBackoffMs[0]);
 
 const char* const kSettingKeys[] = {"name", "server", "token", "talk_mode", "volume", "brightness", "screen_timeout", "battery_display", "battery_estimate", "language", "wifi_ssid", "wifi_pass",
-                                    "face_down_sleep", "clock", "time_format", "touch_wake", "battery_alert", "battery_alert_sound", "charging_notice", "charging_sound", "charged_notice", "charged_sound", "double_home", "wake_talk", "touch_talk", "profile_grid", "wifi_deep_sleep", "animation", "sd_log"};
+                                    "face_down_sleep", "clock", "time_format", "touch_wake", "battery_alert", "battery_alert_sound", "charging_notice", "charging_sound", "charged_notice", "charged_sound", "double_home", "wake_talk", "touch_talk", "profile_grid", "wifi_deep_sleep", "animation", "sd_log", "link"};
 
 // NVS limits storage keys to 15 characters; keep the public setting name unchanged.
 std::string_view setting_storage_key(std::string_view key) {
@@ -504,7 +504,7 @@ void App::on_tunnel(bool up, std::string_view detail) {
 // `tailnet` or `ts_key` changed: a session that went the wrong way starts again.
 void App::tailnet_reconfigured() {
   if (transport_active_) {
-    hal_.transport->close();
+    hal_.transport->close_for_reconnect();
     drop_session("reconfigured");
   }
   backoff_ = 0;
@@ -610,6 +610,12 @@ void App::drop_session(std::string_view reason) {
 
 void App::on_transport_open() {
   if (!transport_active_ || phase_ != Phase::Connecting) return;
+  if (hal_.transport->relayed() && !relay_allowed()) {
+    hal_.transport->close();
+    drop_session("direct connection required for token or firmware verification");
+    update_model();
+    return;
+  }
   phase_ = Phase::Handshake;
   phase_since_ = now();
   last_rx_ = now();
@@ -704,7 +710,7 @@ void App::send_hello() {
     if (thumb_px_) colour.set("thumbs", thumb_px_);
     caps.set("faces", colour_px_ ? std::move(colour) : json::Value(1));
   }
-  if (hal_.updater) {
+  if (hal_.updater && !hal_.transport->relayed()) {
     json::Value ota = json::Value::object();
     ota.set("max_size", hal_.updater->capacity());
     caps.set("ota", ota);
@@ -770,6 +776,12 @@ void App::h_challenge(const json::Value& m) {
   if (m["enrolled"].as_bool()) {
     auth.set("mac", proto::auth_mac(key_.data(), key_.size(), device_id_, nonce));
   } else {
+    if (hal_.transport->relayed()) {
+      hal_.transport->close();
+      drop_session("enroll over Wi-Fi before using the phone relay");
+      update_model();
+      return;
+    }
     // First contact: enroll the key. The server checks it hashes to device_id.
     auth.set("key", crypto::base64_encode(key_.data(), key_.size()));
   }
@@ -803,7 +815,7 @@ void App::h_welcome(const json::Value& m) {
   profile_pending_.clear();  // the welcome says which profile answers
   set_agent_name(m);
   // A freshly installed firmware has reached Hermes, so it can take the next update: keep it.
-  if (hal_.updater && hal_.updater->pending_verify()) {
+  if (hal_.updater && hal_.updater->pending_verify() && !hal_.transport->relayed()) {
     hal_.updater->confirm();
     if (!hal_.updater->pending_verify())
       log(LogLevel::Info, "new firmware " + profile_.firmware + " reached Hermes; keeping it");
@@ -2627,6 +2639,14 @@ void App::ota_fail(std::string_view code, std::string_view message) {
 }
 
 void App::h_ota_offer(const json::Value& m) {
+  // An offer holds the current link before ota.begin authenticates the image.
+  // A relay must never be able to keep the device from switching to Wi-Fi.
+  if (hal_.transport->relayed()) {
+    json::Value err = proto::message("ota.error");
+    err.set("code", "unsupported").set("message", "connect over Wi-Fi to install updates");
+    send(err);
+    return;
+  }
   if (!hal_.updater) {
     ota_fail("unsupported", "this device can't install updates over the air");
     return;
@@ -3430,6 +3450,7 @@ json::Value App::status_value() const {
   if (timer_active()) s.set("timer", timer_value());
   if (expression_ != mascot::Expression::Neutral) s.set("expression", mascot::expression_name(expression_));
   if (on_phone_pair) s.set("phone", phone_value());
+  if (relay_status) s.set("relay", relay_status());
   if (!fatal_.empty()) s.set("error", fatal_);
   if (ota_ != Ota::Idle) {
     json::Value u = json::Value::object();
@@ -3613,7 +3634,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     std::string key = rest.substr(0, ks);
     if (!known_setting(key)) return "@error unknown key";
     if (phone_generation && cmd == "set" &&
-        (key == "server" || key == "token" || key == "tailnet" || key == "ts_key"))
+        (key == "server" || key == "token" || key == "tailnet" || key == "ts_key" || key == "link"))
       return "@error gateway configuration requires USB";
     if (phone_generation && cmd == "set" && (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_deep_sleep"))
       return "@error Wi-Fi configuration requires USB";
@@ -3662,6 +3683,8 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
       return "@error sd_log must be on or off";
     if (key == "profile_grid" && !value.empty() && value != "4" && value != "6" && value != "9" && value != "16")
       return "@error profile_grid must be 4, 6, 9 or 16";
+    if (key == "link" && !value.empty() && value != "auto" && value != "wifi" && value != "phone")
+      return "@error link must be auto, wifi or phone";
     if (key == "clock" && !value.empty() &&
         (value.size() > 4 || value.find_first_not_of("0123456789") != std::string::npos ||
          (std::atoi(value.c_str()) != 0 && (std::atoi(value.c_str()) < 5 || std::atoi(value.c_str()) > 3600))))
@@ -3690,7 +3713,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
       // Reconnect with the new endpoint or credentials.
       fatal_.clear();
       if (phase_ != Phase::Boot && phase_ != Phase::NoNetwork) {
-        hal_.transport->close();
+        hal_.transport->close_for_reconnect();
         drop_session("reconfigured");
       }
       backoff_ = 0;
@@ -3748,7 +3771,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
   }
   if (cmd == "reconnect") {
     if (phase_ != Phase::Boot && phase_ != Phase::NoNetwork) {
-      hal_.transport->close();
+      hal_.transport->close_for_reconnect();
       drop_session("manual reconnect");
     }
     backoff_ = 0;
