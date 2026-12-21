@@ -20,6 +20,7 @@ config.yaml::
           port: 8765
           path: /gadget
           speak_replies: true    # auto-TTS for devices with a speaker
+          stream_speech: true    # speak replies as they are written; false speaks each whole reply
           speech_queue_wait_s: 600            # how long a message waits for a busy device to be spoken
           speech_overflow_target: telegram    # optional: where a message that couldn't be spoken goes
           auto_home: true        # first approved device becomes the gadget home channel
@@ -275,6 +276,9 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         opus_bitrate = extra.get("opus_bitrate")
         self._opus_bitrate = 24000 if opus_bitrate in (None, "") else int(opus_bitrate)
         self._speak_replies = _flag(extra.get("speak_replies"), True)
+        # False: whole-file speech only. Hermes gives streamed speech 10 s after the reply's text to finish,
+        # then aborts it, which cuts off a long reply from a provider that synthesizes slower than that.
+        self._stream_speech = _flag(extra.get("stream_speech"), True)
         self._speech_queue_wait = extra.get("speech_queue_wait_s")  # None: SPEECH_QUEUE_WAIT_S
         self._speech_overflow_target = str(extra.get("speech_overflow_target") or "").strip() or None
         self._auto_home = _flag(extra.get("auto_home"), True)
@@ -2147,7 +2151,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
 
     def supports_streaming_tts(self, chat_id: str, audio_format: AudioFormat) -> bool:
         session = self._session(chat_id)
-        return bool(session and session.paired and session.has_speaker
+        return bool(self._stream_speech and session and session.paired and session.has_speaker
                     and not self._owner_output_held(session.device_id)
                     and audio_format.sample_width == 2 and audio_format.channels in (1, 2))
 
