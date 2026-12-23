@@ -14,6 +14,7 @@
 - A `/new` typed within 15 s of holding CANCEL is no longer answered by the hold's automatic yes. The hold arms that yes for Hermes's "Confirm /new", but on a busy session Hermes runs the hold's `/new` without asking, so the yes stayed armed and answered a typed `/new` instead: the conversation was reset with no question on the screen. A message typed after the hold now ends that window.
 - Spanish dashboard counts and the idle label fit the 360×360 round layout at text scale 2 with the CJK font. Thanks to @GottZ for the report and @AlbertoEJ for the wording. (#352)
 - The device's greeting uses the default profile's own name: "Hi, I'm Fuchur" in place of "Hi, I'm Hermes" when the default profile has a display name or a Desktop Bots title, without profile switching or a firmware setting. The plugin sends it in `welcome.name` (and in `paired`) to an approved device; a device a gadget route sends to another profile greets with that profile's name. Older firmware ignores it, and a renamed profile shows at the next connection. (#362) [Protocol](docs/protocol.md#welcome-server--device)
+- A tap on the Waveshare ESP32-S3-Touch-LCD-1.46 counts once. While a finger was down, the firmware also read the SPD2010 touch controller between its reports, when it answers "no points", so one tap could act as two. It is now read only when its interrupt line reports something new. On SPD2010 boards, a lift that finds the event queue full is sent again, before any later touch, instead of being lost. [Hardware](docs/hardware.md#waveshare-esp32-s3-touch-lcd-146)
 
 ## 0.7.0
 
