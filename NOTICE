@@ -278,7 +278,9 @@ re-expressed for Espressif's esp_lcd_st7701 driver.
 
 The Waveshare ESP32-S3-Touch-LCD-1.46 pin numbers follow
 https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.46. The TCA9554 address 0x20,
-the EXIO bit map (EXIO N is bit N-1) and backlight on-level 1 follow the
+the EXIO bit map (EXIO N is bit N-1), backlight on-level 1, the PWR key
+(GPIO 6, active low), the battery latch (GPIO 7, active high) and the battery
+voltage input (GPIO 8, divider of three) follow the
 factory demo at commit fda89ff2ff32eb1bce561901225c6a36fa684237,
 https://github.com/waveshareteam/ESP32-S3-Touch-LCD-1.46.
 That repository publishes no license. Only these hardware facts are used.
