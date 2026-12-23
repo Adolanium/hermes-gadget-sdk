@@ -231,7 +231,8 @@ void I2sSpeaker::task(void* arg) {
     int vol = self->volume_.load();
     for (size_t i = 0; i < n; ++i) chunk[i] = static_cast<int16_t>(chunk[i] * vol / 100);
     size_t written = 0;
-    i2s_channel_write(self->tx_, chunk, n * sizeof(int16_t), &written, pdMS_TO_TICKS(200));
+    // The timeout is in ms, not ticks: one shorter than a DMA buffer (15 ms at 16 kHz) drops samples.
+    i2s_channel_write(self->tx_, chunk, n * sizeof(int16_t), &written, 200);
   }
 }
 
