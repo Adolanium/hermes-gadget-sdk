@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "axp2101.hpp"
+#include "bq27220.hpp"
 #include "stc8_battery.hpp"
 #include "cores3.hpp"
 #include "sticks3.hpp"
@@ -85,6 +86,110 @@ TEST("STC8 battery: invalid values are omitted rather than reported as real tele
   CHECK(!status->charging);
   CHECK(!status->battery_present);
   CHECK(!status->external_power);
+}
+
+namespace {
+// The BQ27220's standard commands as a word file.
+struct FakeBq27220 {
+  std::optional<bool> answers = true;
+  std::array<uint16_t, 256> words{};
+  int failed = -1;
+  int reads = 0;
+  hg::Bq27220 gauge{[this] { return answers; },
+                    [this](uint8_t command, uint16_t& value) {
+                      ++reads;
+                      value = words[command];
+                      return command != failed;
+                    }};
+  FakeBq27220(uint16_t mv, int16_t ma, uint16_t design, uint16_t soc) {
+    words[0x08] = mv;
+    words[0x0C] = static_cast<uint16_t>(ma);
+    words[0x3C] = design;
+    words[0x2C] = soc;
+  }
+};
+}  // namespace
+
+TEST("BQ27220: current into the cell is charging on USB, a heavy drain is running from the cell, between is unknown") {
+  struct Sample { int16_t ma; bool charging; std::optional<bool> external; };
+  // Measured: up to -76 mA with USB connected, -419 to -441 mA without.
+  for (const Sample& sample : {Sample{450, true, true}, Sample{11, true, true}, Sample{10, false, std::nullopt},
+                               Sample{0, false, std::nullopt}, Sample{-76, false, std::nullopt},
+                               Sample{-199, false, std::nullopt}, Sample{-200, false, false},
+                               Sample{-419, false, false}}) {
+    FakeBq27220 fake(3900, sample.ma, 1000, 64);
+    CHECK(!fake.gauge.external_power());  // nothing read yet
+    const auto status = fake.gauge.read();
+    CHECK(status.has_value());
+    CHECK(status->battery_present == true);
+    CHECK(status->battery_mv == uint16_t(3900));
+    CHECK(status->battery_percent == uint8_t(64));
+    CHECK(status->charging == sample.charging);
+    CHECK(status->external_power == sample.external);
+    CHECK(fake.gauge.external_power() == sample.external);
+  }
+}
+
+TEST("BQ27220: running from the cell holds through a lighter load and ends when USB takes over") {
+  FakeBq27220 fake(3900, -430, 1000, 64);
+  CHECK(fake.gauge.read()->external_power == false);
+  fake.words[0x0C] = static_cast<uint16_t>(-120);  // the screen went dark
+  CHECK(fake.gauge.external_power() == false);
+  CHECK(fake.gauge.read()->external_power == false);
+  fake.words[0x0C] = static_cast<uint16_t>(-60);  // USB in, topping up
+  CHECK(!fake.gauge.external_power());
+  fake.words[0x0C] = static_cast<uint16_t>(-120);  // a busy moment on USB
+  CHECK(!fake.gauge.read()->external_power);
+  fake.words[0x0C] = static_cast<uint16_t>(-430);
+  CHECK(fake.gauge.external_power() == false);
+  fake.words[0x0C] = 190;
+  CHECK(fake.gauge.external_power() == true);
+}
+
+TEST("BQ27220: a gauge never told its cell's capacity gives the voltage's percentage, not its own") {
+  FakeBq27220 fake(3840, -200, 3000, 91);
+  CHECK(fake.gauge.read()->battery_percent == uint8_t(50));
+  fake.words[0x3C] = 1000;
+  CHECK(fake.gauge.read()->battery_percent == uint8_t(91));
+  fake.words[0x2C] = 0xFFFF;  // junk
+  CHECK(fake.gauge.read()->battery_percent == uint8_t(50));
+}
+
+TEST("BQ27220: no cell reads as no battery, without a transfer, and a cell plugged in later is found") {
+  FakeBq27220 fake(4000, 300, 1000, 80);
+  fake.answers = false;
+  auto status = fake.gauge.read();
+  CHECK(status.has_value());
+  CHECK(status->battery_present == false);
+  CHECK(status->charging == false);
+  CHECK(!status->battery_mv);
+  CHECK(!status->battery_percent);
+  CHECK(!status->external_power);
+  CHECK(!fake.gauge.external_power());
+  CHECK_EQ(fake.reads, 0);
+  fake.answers = true;
+  status = fake.gauge.read();
+  CHECK(status->battery_present == true);
+  CHECK(status->battery_percent == uint8_t(80));
+}
+
+TEST("BQ27220: a failed bus is no reading, and a voltage no cell has is omitted") {
+  FakeBq27220 fake(4000, 300, 1000, 80);
+  for (int command : {0x08, 0x0C, 0x3C, 0x2C}) {
+    fake.failed = command;
+    CHECK(!fake.gauge.read());
+  }
+  fake.failed = 0x0C;
+  CHECK(!fake.gauge.external_power());
+  fake.failed = -1;
+  fake.answers = std::nullopt;
+  CHECK(!fake.gauge.read());
+  fake.answers = true;
+  fake.words[0x08] = 0;  // still starting after a cell is plugged in
+  const auto status = fake.gauge.read();
+  CHECK(status->battery_present == true);
+  CHECK(!status->battery_mv);
+  CHECK(!status->battery_percent);
 }
 
 TEST("battery estimate: the resting-voltage curve clamps endpoints, interpolates and floors") {

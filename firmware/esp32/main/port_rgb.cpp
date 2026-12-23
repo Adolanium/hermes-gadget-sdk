@@ -1,11 +1,12 @@
 // Elecrow CrowPanel RGB display bring-up (CrowPanel 2.1-inch ST7701 over a
-// PCF8574 expander, and the 5.0-inch ILI6122, which needs neither). RGB wiring,
-// timings and power sequencing follow Elecrow's official Arduino examples.
+// PCF8574 expander, and the 5.0-inch ILI6122, which needs neither), and the
+// Waveshare ESP32-S31 4.3C's bare ST7262 panel. RGB wiring, timings and power
+// sequencing follow the vendors' official examples.
 #include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
 
 // RgbDisplay exists on every target so main.cpp can reference it, but only a
-// chip with an LCD_CAM RGB scanout whose build pulls in the ST7701 driver
-// (ESP32-S3/P4, HG_RGB_PANEL in CMakeLists.txt) builds it.
+// chip with an LCD_CAM RGB scanout whose build sets HG_RGB_PANEL in
+// CMakeLists.txt (ESP32-S3/P4/S31) builds it.
 #if SOC_LCD_RGB_SUPPORTED && HG_RGB_PANEL
 #include <algorithm>
 #include <cstring>
@@ -15,19 +16,25 @@
 #include "driver/ledc.h"
 #include "esp_heap_caps.h"
 #include "esp_idf_version.h"
-#include "esp_lcd_panel_io_additions.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_rgb.h"
+#if !CONFIG_IDF_TARGET_ESP32S31 // the S31 has no esp_lcd_st7701 component
+#include "esp_lcd_panel_io_additions.h"
 #include "esp_lcd_st7701.h"
+#endif
 #include "esp_log.h"
+#if !CONFIG_IDF_TARGET_ESP32S31
 #include "crowpanel_st7701_init.hpp"
+#endif
 #include "freertos/task.h"
 
 namespace hgp {
 namespace {
 const char* TAG = "hg.lcd.rgb";
 constexpr ledc_channel_t kBacklightChannel = LEDC_CHANNEL_1;
+#if !CONFIG_IDF_TARGET_ESP32S31
 uint8_t expander_output = 0xff;
+#endif
 
 // On the 2.1 the panel data lanes are electrically arranged in BGR order while
 // the SDK canvas emits native RGB565. Match the vendor sketch's explicit field
@@ -36,6 +43,7 @@ uint16_t swap_rgb565_red_blue(uint16_t pixel) {
   return static_cast<uint16_t>((pixel & 0x07e0u) | ((pixel & 0x001fu) << 11) | ((pixel & 0xf800u) >> 11));
 }
 
+#if !CONFIG_IDF_TARGET_ESP32S31
 bool expander_write(i2c_master_dev_handle_t dev, uint8_t value) {
   expander_output = value;
   return i2c_master_transmit(dev, &expander_output, 1, 50) == ESP_OK;
@@ -46,6 +54,7 @@ bool expander_set(i2c_master_dev_handle_t dev, uint8_t bit, bool high) {
                              : static_cast<uint8_t>(expander_output & ~bit);
   return expander_write(dev, value);
 }
+#endif
 
 }  // namespace
 
@@ -60,6 +69,7 @@ bool RgbDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
   const bool st7701 = cfg.rgb.controller == RgbController::St7701;
   // The ST7701 powers and resets through a PCF8574 expander; the ILI6122 needs
   // no power, reset or enable line.
+#if !CONFIG_IDF_TARGET_ESP32S31
   if (st7701) {
     if (!i2c_bus || cfg.rgb.i2c_expander < 0) return false;
     i2c_device_config_t expander_cfg = {};
@@ -89,6 +99,12 @@ bool RgbDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
     // Release every unused PCF8574 line to its pulled-up input state.
     if (!expander_set(expander_, 0xff, true)) return false;
   }
+#else
+  if (st7701) {
+    ESP_LOGE(TAG, "ST7701 panels are not built for this target");
+    return false;
+  }
+#endif
 
   fb_ = static_cast<uint16_t*>(heap_caps_malloc(
       static_cast<size_t>(cfg.width) * cfg.height * sizeof(uint16_t),
@@ -108,6 +124,7 @@ bool RgbDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
   done_ = xSemaphoreCreateBinary();
   if (!done_) return false;
 
+#if !CONFIG_IDF_TARGET_ESP32S31
   esp_lcd_panel_io_handle_t cmd_io = nullptr;
   if (st7701) {
     spi_line_config_t lines = {};
@@ -124,6 +141,7 @@ bool RgbDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
       return false;
     }
   }
+#endif
 
   esp_lcd_rgb_panel_config_t rgb_cfg = {};
   rgb_cfg.clk_src = LCD_CLK_SRC_PLL160M;
@@ -163,8 +181,10 @@ bool RgbDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
   // Allocate the RGB scanout framebuffer in PSRAM alongside the app framebuffer.
   rgb_cfg.num_fbs = 1;
   rgb_cfg.flags.fb_in_psram = true;
-  rgb_cfg.bounce_buffer_size_px = cfg.width * 20;
+  rgb_cfg.bounce_buffer_size_px = cfg.width * cfg.rgb.bounce_rows;
+  if (!cfg.rgb.bounce_rows) rgb_cfg.dma_burst_size = 128;
 
+#if !CONFIG_IDF_TARGET_ESP32S31
   if (st7701) {
     st7701_vendor_config_t vendor = {};
     vendor.rgb_config = &rgb_cfg;
@@ -179,9 +199,11 @@ bool RgbDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
     panel_cfg.vendor_config = &vendor;
     io_ = cmd_io;
     if (!esp_ok(esp_lcd_new_panel_st7701(io_, &panel_cfg, &panel_), TAG, "esp_lcd_new_panel_st7701")) return false;
-  } else {
-    // The ILI6122/ILI5960 needs no command bring-up: a bare RGB panel driven by
-    // esp_lcd_new_rgb_panel.
+  } else
+#endif
+  {
+    // The ILI6122/ILI5960 and the bare ST7262 need no command bring-up: a bare
+    // RGB panel driven by esp_lcd_new_rgb_panel.
     if (!esp_ok(esp_lcd_new_rgb_panel(&rgb_cfg, &panel_), TAG, "esp_lcd_new_rgb_panel")) return false;
   }
   esp_lcd_rgb_panel_event_callbacks_t callbacks = {};
@@ -213,7 +235,8 @@ bool RgbDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
   channel.flags.output_invert = cfg.backlight_invert;
   if (!esp_ok(ledc_channel_config(&channel), TAG, "ledc_channel_config")) return false;
   set_backlight(80);
-  ESP_LOGI(TAG, "%s %ux%u RGB panel initialized at %lu Hz", st7701 ? "ST7701" : "ILI6122", cfg.width, cfg.height,
+  const char* panel_name = st7701 ? "ST7701" : cfg.rgb.controller == RgbController::St7262 ? "ST7262" : "ILI6122";
+  ESP_LOGI(TAG, "%s %ux%u RGB panel initialized at %lu Hz", panel_name, cfg.width, cfg.height,
            static_cast<unsigned long>(cfg.rgb.pclk_hz));
   return true;
 }
@@ -267,7 +290,7 @@ void RgbDisplay::set_backlight(uint8_t percent) {
 #else  // !(SOC_LCD_RGB_SUPPORTED && HG_RGB_PANEL)
 
 // Stubs so main.cpp's display selection links on a chip whose boards never
-// select an RGB panel (the classic ESP32, the ESP32-S31).
+// select an RGB panel (the classic ESP32).
 namespace hgp {
 bool RgbDisplay::begin(const LcdConfig&, i2c_master_bus_handle_t) { return false; }
 hg::DisplayInfo RgbDisplay::info() const { return {}; }

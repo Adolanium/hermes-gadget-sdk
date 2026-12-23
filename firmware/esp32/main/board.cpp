@@ -28,6 +28,8 @@ namespace {
 #define HG_BOARD_NAME "esp32s3-touch-amoled-2.16"
 #elif CONFIG_HG_BOARD_ESP_MOSAICO
 #define HG_BOARD_NAME "esp-mosaico"
+#elif CONFIG_HG_BOARD_WS_ESP32S31_TOUCH_LCD_43C
+#define HG_BOARD_NAME "waveshare-esp32-s31-touch-lcd-4.3c"
 #elif CONFIG_HG_BOARD_AIPI_LITE
 #define HG_BOARD_NAME "aipi-lite"
 #elif CONFIG_HG_BOARD_SPOTPEAR_MUMA
@@ -545,6 +547,72 @@ BoardConfig make() {
   b.touch.height = 480;  // the BSP reads touch with no swap or mirror
   b.buttons = {7, -1, -1, -1};  // the Function (AI) key is TALK
   b.talk_label = "Function";
+  b.cancel_label = "Swipe down";
+  return b;
+}
+#elif CONFIG_HG_BOARD_WS_ESP32S31_TOUCH_LCD_43C
+// Waveshare N16R16 board; not the ESP32-S3 model with the same display size.
+// Hardware facts: waveshare_boards ea1460dd, board_devices/board_peripherals.yaml,
+// cross-checked with the schematic in ESP32-S31-Touch-LCD-4.3C aeafb2ce (NOTICE).
+BoardConfig make() {
+  BoardConfig b{};
+  b.name = kBoardName;
+  b.lcd.enabled = true;
+  b.lcd.width = 800;
+  b.lcd.height = 480;
+  b.lcd.swap_xy = b.lcd.mirror_x = b.lcd.mirror_y = b.lcd.invert = false;
+  b.lcd.backlight = 47;
+  b.lcd.backlight_invert = true;
+  b.lcd.bus.type = LcdBus::Type::Rgb;
+  b.lcd.rgb.controller = RgbController::St7262;
+  b.lcd.rgb.de = 43;
+  b.lcd.rgb.vsync = 45;
+  b.lcd.rgb.hsync = 44;
+  b.lcd.rgb.pclk = 40;
+  const int rgb_data[16] = {8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 33, 34, 35, 36};
+  for (int i = 0; i < 16; ++i) b.lcd.rgb.data[i] = rgb_data[i];
+  b.lcd.rgb.swap_red_blue = false;
+  b.lcd.rgb.pclk_hz = 26000000;
+  b.lcd.rgb.bounce_rows = 0;  // as the vendor's configuration
+  b.lcd.rgb.timings.hsync_pulse_width = 4;
+  b.lcd.rgb.timings.hsync_back_porch = 8;
+  b.lcd.rgb.timings.hsync_front_porch = 8;
+  b.lcd.rgb.timings.vsync_pulse_width = 4;
+  b.lcd.rgb.timings.vsync_back_porch = 8;
+  b.lcd.rgb.timings.vsync_front_porch = 8;
+  b.lcd.rgb.timings.pclk_active_neg = true;
+  b.i2c = {0, 1, 400000};
+  b.codec.enabled = true;
+  b.codec.bclk = 37;
+  b.codec.ws = 38;
+  b.codec.dout = 39;
+  b.codec.din = 42;
+  b.codec.pa = 57;
+  b.codec.speaker_pa = true;
+  b.codec.speaker = SpeakerCodec::Es8389;
+  b.codec.mic = MicCodec::Es8389;
+  b.codec.dac_addr = 0x10;
+  b.codec.dac_mclk = false;  // MCLK is not wired; the ES8389 uses BCLK
+  b.codec.sample_rate = 48000;
+  b.codec.mic_gain_db = 30.0f;  // vendor microphone example
+  // Measured on one unit: a full-scale tone distorts 7-18% at 90% volume and up to 69% at
+  // 100% without a reserve, 2-9% at 80%.
+  b.codec.amp_reserve_db = 7.0f;
+  b.touch.enabled = true;
+  b.touch.controller = TouchController::Gt911;
+  b.touch.addr = 0x5D;  // begin_gt911 probes both reset-selected addresses
+  b.touch.rst = 46;
+  b.touch.int_gpio = 2;
+  b.touch.width = 800;
+  b.touch.height = 480;
+  b.touch.ppi = 217;  // estimate from the 4.3-inch diagonal
+  b.rtc = {true, 0x51};
+  b.bq27220 = true;
+  // microSD on SDMMC slot 0; GPIO 56 low powers the card.
+  b.sd = {true, 24, 25, 20, 21, 22, 23};
+  b.power_rails[0] = {56, false};
+  b.buttons = {61, -1, -1, -1};  // BOOT shares RS485 RTS; RS485 is not used
+  b.talk_label = "BOOT";
   b.cancel_label = "Swipe down";
   return b;
 }

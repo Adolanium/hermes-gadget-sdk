@@ -55,6 +55,7 @@ CHIP_NAMES = {"esp32": "ESP32", "esp32s2": "ESP32-S2", "esp32s3": "ESP32-S3", "e
 IDF_BOARDS = {
     "crowpanel-p4-101": "the esp32p4 job in .github/workflows/ci.yml",
     "ws-p4-touch-lcd-7b": "the esp32p4 job in .github/workflows/ci.yml",
+    "waveshare-esp32-s31-touch-lcd-4.3c": "the esp32p4 job in .github/workflows/release.yml",
 }
 BUILD_FILES = ("bootloader.bin", "partitions.bin", "ota_data_initial.bin", "firmware.bin")
 # Partitions a vendor filled at the factory and nothing can restore (the SenseCAP Watcher's
