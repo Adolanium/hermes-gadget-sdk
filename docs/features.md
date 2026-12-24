@@ -166,6 +166,7 @@ The table shows what each board profile drives. In the battery column, "Voltage"
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-7B | Not yet checked | Initialised, not yet checked | Initialised, not yet checked | No | Camera | Smoke test |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C | Yes | Yes | Yes | No | | Partial report |
 | Waveshare ESP32-S31-Touch-LCD-4.3C | Yes | Yes | Yes | Gauge | Clock chip | Partial report |
+| OpenGND S1 | Yes | Yes | Yes | Voltage | Knob | Partial report |
 | Raspberry Pi 4 or 5 | Optional screen | USB audio | USB audio | No | GPIO buttons and outputs | No report yet |
 
 Every board with a display can show the resting clock and run timers. Boards with PSRAM also keep a recording through a lost connection (when the recording buffer fits), show colour faces, and show each profile's picture in the profile grid. Voice needs [speech recognition and text-to-speech in Hermes](connect-hermes.md#4-enable-speech); boards without audio show replies as text.

@@ -1,0 +1,6 @@
+{
+  "title": "OpenGND S1",
+  "summary": "2.8\" 320x240 IPS touch desk unit with rotary dial, ES8311 + ES7210 audio, and battery.",
+  "docs": "docs/hardware.md#opengnd-s1",
+  "ready_made": true
+}

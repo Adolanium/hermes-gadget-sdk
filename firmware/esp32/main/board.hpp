@@ -80,7 +80,7 @@ struct DsiPanelConfig {
   int vsync_pulse_width = 10, vsync_back_porch = 23, vsync_front_porch = 12;
 };
 
-enum class LcdController { St7789, Box3, CoreS3, St77916, Gc9a01, Sh8601, Ili9341, Spd2010 };
+enum class LcdController { St7789, Box3, CoreS3, St77916, Gc9a01, Sh8601, Ili9341, Spd2010, Nv3031a };
 
 // Which vendor initialization table an ST77916 panel gets. Waveshare's 1.85C
 // tables are chosen by the panel ID the driver reads; the ESP-VoCat's glass
@@ -234,7 +234,7 @@ struct CodecAudioConfig {
 
 // Capacitive touch on the I2C bus: hold to talk, tap, swipe down to cancel.
 // St7123: the ST7123/ST7121 panels' built-in touch at 0x55 (M5Stack Tab5).
-enum class TouchController { Cst9217, Box3, Ft5x06, Cst816, Gt911, Spd2010, Axs5106, St7123 };
+enum class TouchController { Cst9217, Box3, Ft5x06, Cst816, Gt911, Spd2010, Axs5106, St7123, Cst226 };
 
 struct TouchConfig {
   bool enabled = false;

@@ -10,6 +10,7 @@ Firmware builds and simulator tests check software behavior. A physical verifica
 
 | Model | Display and input | Audio | Power support | Verification |
 |---|---|---|---|---|
+| OpenGND S1 (SKU-01) | NV3031A 320×240 IPS SPI; CST226SE touch (`0x5A`); top quadrature rotary dial + push (`KNOB`), `SW3` (`BACK`), `SW4` (screen sleep / power off) | ES7210 microphones (MIC1+MIC2) and ES8311 speaker (`amp_supply_v=3.3`, NS4150B PA on GPIO 45) | RTC-held `IO7` soft-power latch, 4:1 VBAT ADC, TP4056 `CHRG_STAT`, 2-stage RWDT supervisor (`ognd_pwr_sup`), UVLO < 3.25 V | Experimental; [partial physical report](#opengnd-s1-partial-physical-report) (boot, display, touch, encoder, Wi-Fi, settings, battery verified on one unit; live Hermes voice turn & OTA pending) |
 | M5Stack Cardputer ADV, K132-Adv / Stamp-S3A | ST7789 240x135; G0 and TCA8418 keyboard; local ASCII editor | ES8311 microphone and speaker, BCLK-derived clock | Calibrated battery voltage and screen timeout; mechanical power switch; no charge-state or percentage | Experimental; [port status](#cardputer-adv-port-status); full physical checklist pending |
 | ESP32-S3-DevKitC-1 N8R8 breadboard | Wired ST7789, TALK and CANCEL buttons | Wired I2S microphone; optional MAX98357A speaker | External power | CI build; physical report not recorded |
 | Waveshare ESP32-S3-LCD-1.54, SKUs 33866/33867, and Touch-LCD-1.54, SKUs 33868/33869 | ST7789 240×240; BOOT, PLUS and PWR (screen on/off, hold to power off); CST816 touch on the touch SKUs | ES7210 microphones and ES8311 speaker | Calibrated voltage, charging signal, battery latch and screen timeout; idle CPU at 80 MHz and light sleep while dozing on battery; USB bypasses shutdown | CI build; physical report not recorded |
@@ -826,6 +827,17 @@ contributor with the serial console (entry, capture and leaving by hand).
   re-configuring frame sizes. The pipeline starts on demand and stops with the
   mode (or, with the mode closed, 60 s after the last capture); `camera.capture`
   reuses it as before.
+
+## OpenGND S1 partial physical report
+
+- **Board:** OpenGND S1 (SKU-01, ESP32-S3-WROOM-1U-N16R8 rev v0.2, 16 MB flash, 8 MB octal PSRAM)
+- **Firmware:** `0.7.0` (`opengnd-s1`, ESP-IDF v6.1, base commit `5745de1fe0b46d78839cd107b67dd55bdbb30068` + PR #396 commit `4393d1c`, `elf_sha256: a556687f31311b89`)
+- **Checked on hardware:**
+  - Boot, PSRAM (8 MB, 4.85 MB free with 2.9 MB recording buffer), and `diag` over USB Serial/JTAG (`uptime_s: 3054`, zero crashes).
+  - `NV3031A` 320×240 landscape display orientation, colours, and backlight.
+  - `CST226SE` touch polling (`152,725` reads, `0` errors, `110` touch events), top quadrature encoder (`276` edges / `65` detents), knob push, `SW3`, and `SW4`.
+  - I²C bus probe (`0x18` ES8311, `0x40` ES7210, `0x44` sensor, `0x5A` CST226SE), codec initialization (`es7210` + `es8311`), Wi-Fi STA join, Settings UI, calibrated battery voltage (`4056 mV` charging → `4136 mV` full), and `ognd_pwr_sup` supervisor task.
+- **Not yet checked:** end-to-end voice turn against a live Hermes gateway and OTA update. Port remains **Experimental** until the full checklist is completed.
 
 ## Support labels
 

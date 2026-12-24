@@ -38,6 +38,7 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 | [LilyGO T-Display-S3](hardware.md#lilygo-t-display-s3) | BOOT and Button2; send text through the USB console | No onboard microphone or speaker |
 | [Elecrow CrowPanel 2.1-inch HMI](hardware.md#elecrow-crowpanel-21-inch-hmi) | Touch screen and rotary knob; send text through the USB console | No onboard microphone or speaker |
 | [Elecrow CrowPanel 5.0-inch HMI](hardware.md#elecrow-crowpanel-50-inch-hmi) | Touch screen; send text through the USB console | No onboard microphone or speaker |
+| [OpenGND S1](hardware.md#opengnd-s1) | Hold the top knob or touch screen to talk; rotary dial scrolls; SW3 cancels; SW4 toggles screen / holds to power off. Experimental | Onboard ES7210 dual microphones and ES8311 speaker (NS4150B amplifier); battery latch and voltage telemetry |
 | [ESP32-S3 breadboard build](hardware.md#esp32-s3-breadboard) | Hold the wired TALK button | Wire the microphone and optional speaker |
 
 ## Classic ESP32 boards

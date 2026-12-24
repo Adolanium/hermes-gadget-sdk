@@ -2145,3 +2145,38 @@ The pin map comes from FoloToy's own BSP (`components/bsp/include/bsp_pins.h` in
 4. **Sound:** the reply is audible; silence means the ES8311's path or the amplifier, not the panel.
 5. **Microphone:** the level meter moves while talking. Flat means the ES8311's ADC settings need the vendor's `mic_gain_db`.
 6. **Battery:** the status bar shows a plausible percentage and the log shows `CW2017 reporting version 0x..`. Without a plausible SOC the port falls back to the voltage curve.
+
+---
+
+## OpenGND S1
+
+An ESP32-S3-WROOM-1U-N16R8 desk unit with 16 MB flash, 8 MB octal PSRAM, a 2.8-inch 320×240 NV3031A IPS display over SPI, Hynitron CST226SE capacitive touch, an ES8311 speaker codec (NS4150B amplifier) and ES7210 dual-microphone ADC, a top quadrature rotary dial with push button, back (`SW3`) and power/settings (`SW4`) keys, and an `IO7` soft-power battery latch with 4:1 VBAT ADC.
+
+### Wiring
+
+| Subsystem | Pins / Address | Notes |
+|---|---|---|
+| Display (`NV3031A` 320×240 SPI) | `MOSI 13`, `SCLK 10`, `CS 12`, `DC 11`, `RST 9`, `BL 8` | 40 MHz SPI, `swap_xy=true`, `mirror_x=true`, `invert=false`, active-high PWM backlight |
+| Shared I²C bus | `SDA 2`, `SCL 1` (100 kHz) | `0x18` ES8311, `0x40` ES7210, `0x5A` CST226SE |
+| Touch (`CST226SE`) | `0x5A`, `INT 46`, shared `RST 9` | 7-byte `0xD000` read + `0xD000AB` frame clear; `ppi=143` |
+| Audio (`ES8311` + `ES7210`) | `MCLK 42`, `BCLK 40`, `WS 39`, `DOUT 41`, `DIN 38`, `PA 45` | `amp_supply_v=3.3`, `es7210_mics=0x03` (MIC1+MIC2) |
+| Controls | `TALK 14` (knob push), `CANCEL 48` (SW3), `ENC_A 47`, `ENC_B 21`, `PWR 18` (SW4) | Quadrature dial (4 steps/detent); SW4 short press toggles screen, long press powers off |
+| Battery & Power | `PWR_HOLD 7` (RTC-held active high), `VBAT_ADC 5` (4:1), `CHRG_STAT 6` (active low) | `port_opengnd_s1.cpp` latches `IO7` early, arms 2-stage RWDT (15 s + 5 s), and provides `LatchPower::power_off()` (SW4 2.5 s hold) plus independent supervisor fallback chords (SW4 ≥ 4 s / SW4+SW3 ≥ 2 s) and 3× < 3.25 V UVLO |
+
+### Build and flash
+
+```bash
+cd firmware/esp32
+idf.py -DIDF_TARGET=esp32s3 -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/opengnd-s1/sdkconfig.defaults" build
+idf.py -p <PORT> flash
+```
+
+Or with PlatformIO: `pio run -e opengnd-s1 -t upload`.
+
+### First flash: what to check
+
+1. **Boot log & diag:** `nv3031a 320x240 ready`, `codecs: speaker ready, microphones ready (es7210)`, `touch ready, key off, encoder ready`, and `ognd_pwr_sup armed`.
+2. **Display & touch:** landscape 320×240 picture with normal colours; tapping and swiping follows the finger.
+3. **Controls:** rotating the top dial scrolls lists, pressing the dial acts as `KNOB` (`TALK`), `SW3` acts as `BACK` (`CANCEL`), and short-pressing `SW4` sleeps/wakes the screen.
+4. **Power off:** unplug USB, hold `SW4` for 2.5 s (or `SW4 + SW3` for 2 s / `SW4` for 4 s via the independent supervisor fallback) and verify `IO7` cuts battery power cleanly. On USB the board keeps running after either: unplug it to turn the board off, or press `SW4` again, which latches `IO7` again, to keep using it.
+5. **Power on held:** keep `SW4` held for 5 seconds while starting from the battery. The board stays on and the screen stays lit until the next press.

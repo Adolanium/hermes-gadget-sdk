@@ -477,3 +477,17 @@ Apache License 2.0, cross-checked against xiaozhi-esp32's sensecap-watcher
 board,
 https://github.com/78/xiaozhi-esp32/tree/aaf1eb7798cabee87a0c6a0649aabf4d17e9e383/main/boards/sensecap-watcher,
 MIT License. Only these hardware facts are used. No vendor source is copied.
+
+The OpenGND S1 (SKU-01) pin map, NV3031A display initialization sequence,
+CST226SE touch register protocol and IO7 soft-power latch timing in
+firmware/esp32/main/board.cpp, firmware/esp32/main/panel_nv3031a.hpp,
+firmware/esp32/main/port_touch.cpp and firmware/esp32/main/port_opengnd_s1.cpp
+come from OpenGND's official S1 board support package at commit
+a9048f3130e4983c10187c7548e28ca31036255a,
+https://github.com/OpenGND/s1-firmware/tree/a9048f3130e4983c10187c7548e28ca31036255a,
+Apache License 2.0, Copyright 2026 OpenGND Contributors. A copy of that license
+is in LICENSES/Apache-2.0.txt. panel_nv3031a.hpp carries the register table of
+components/opengnd_lcd_hil, with MADCTL (0x36) changed because esp_lcd sets the
+orientation. port_opengnd_s1.cpp is adapted from components/opengnd_board_power:
+the early latch, the watchdog supervisor and the power-off keys, without its
+reboot and USB download gestures or its deep sleep after a power-off.
