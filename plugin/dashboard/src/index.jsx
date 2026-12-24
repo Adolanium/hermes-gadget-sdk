@@ -1,5 +1,5 @@
-// The Gadgets tab of the Hermes web dashboard: the devices this Hermes knows, and a diagnostics
-// report from each connected one.
+// The Gadgets tab of the Hermes web dashboard: the devices this Hermes knows, pairing approval, a
+// diagnostics report from each connected device, and the status tiles.
 //
 // Source of dist/index.js. Build it with `npm run build:dashboard-tab` in site/ (esbuild, React
 // from the dashboard's plugin SDK, IIFE output); site's `npm test` fails when dist/index.js is
@@ -8,7 +8,7 @@
 const SDK = window.__HERMES_PLUGIN_SDK__;
 const React = SDK.React;
 const { useCallback, useEffect, useState } = SDK.hooks;
-const { Badge, Button, Card, CardContent, CardHeader, CardTitle } = SDK.components;
+const { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input } = SDK.components;
 const { timeAgo } = SDK.utils;
 
 const API = "/api/plugins/gadget";
@@ -19,17 +19,36 @@ const API = "/api/plugins/gadget";
 let latestRequest = 0;  // the number of the last /devices request the tab made
 let activeRequest = null;  // the AbortController of the request in flight, cancelled on leaving the tab
 
-function apiUrl(path) {
+function apiUrl(path, params) {
+  const query = new URLSearchParams(params);
   const profile = new URLSearchParams(window.location.search).get("profile");
-  return profile ? `${API}${path}?profile=${encodeURIComponent(profile)}` : `${API}${path}`;
+  if (profile) query.set("profile", profile);
+  const text = query.toString();
+  return text ? `${API}${path}?${text}` : `${API}${path}`;
+}
+
+// Every POST route answers {ok, error}: a refusal is an answer, not an HTTP error.
+function post(path, params, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), timeoutMs);
+  return SDK.fetchJSON(apiUrl(path, params), { method: "POST", signal: abort.signal })
+    .then((r) => {
+      if (!r || !r.ok) throw new Error((r && r.error) || "Hermes did not accept the change");
+      return r;
+    })
+    .catch((e) => { throw abort.signal.aborted ? new Error(TIMED_OUT) : e; })
+    .finally(() => clearTimeout(timeout));
 }
 
 function devicesUrl() {
   return apiUrl("/devices");
 }
 const REFRESH_MS = 10000;
-// The SDK's fetch has no timeout: a request that never answers would stop the polling for good.
+// The SDK's fetch has no timeout: a request that never answers would stop the polling for good,
+// or leave a button disabled.
 const REQUEST_TIMEOUT_MS = 15000;
+const REPORT_TIMEOUT_MS = 60000;  // the device collects its report first
+const TIMED_OUT = "The Hermes dashboard did not answer in time";
 
 function errorText(err) {
   return String((err && err.message) || err).replace(/^Error:\s*/, "");
@@ -84,9 +103,8 @@ function SaveReport({ device }) {
   const save = useCallback(() => {
     setBusy(true);
     setError("");
-    SDK.fetchJSON(apiUrl(`/devices/${encodeURIComponent(device.id)}/diag`), { method: "POST" })
+    post(`/devices/${encodeURIComponent(device.id)}/diag`, undefined, REPORT_TIMEOUT_MS)
       .then((r) => {
-        if (!r || !r.ok) throw new Error((r && r.error) || "The report could not be taken");
         const url = URL.createObjectURL(new Blob([r.text || ""], { type: "text/plain" }));
         const link = document.createElement("a");
         link.href = url;
@@ -149,8 +167,123 @@ function DeviceTable({ devices }) {
   );
 }
 
+// Devices showing a pairing code. The code is on the device's screen too, so whoever approves can
+// check that it is the one in front of them.
+function Pairing({ waiting, onChange }) {
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState("");
+  const approve = (device) => {
+    setBusy(device.id);
+    setError("");
+    post(`/pairing/${encodeURIComponent(device.id)}/approve`, { code: device.code })
+      .catch((e) => setError(errorText(e)))
+      .finally(() => { setBusy(""); onChange(); });
+  };
+  if (!waiting.length && !error) return null;
+  return (
+    <Card>
+      <CardHeader><CardTitle>Waiting to pair</CardTitle></CardHeader>
+      <CardContent>
+        <div className="flex flex-col gap-3">
+          <p className="text-sm text-muted-foreground">
+            Approve a gadget only when its screen shows the same code.
+          </p>
+          {waiting.map((d) => (
+            <div key={d.id} className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="font-medium">{d.name}</div>
+                <div className="font-mono text-xs text-muted-foreground">{d.id}{d.board && `, ${d.board}`}</div>
+              </div>
+              <div className="flex items-center gap-3">
+                <span className="font-mono">{d.code}</span>
+                <Button size="sm" onClick={() => approve(d)} disabled={!!busy} aria-label={`Approve ${d.name}`}>
+                  {busy === d.id ? "Approving..." : "Approve"}
+                </Button>
+              </div>
+            </div>
+          ))}
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+const STATE_TEXT = { ok: "OK", warn: "Warning", bad: "Problem" };
+const STATE_TONE = { ok: "success", warn: "warning", bad: "destructive" };
+const NEW_TILE = { name: "", value: "", state: "" };
+
+// The status tiles, as `hermes gadget tile` sets them.
+function Tiles({ data, onChange }) {
+  const [draft, setDraft] = useState(NEW_TILE);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const change = (path, params, done) => {
+    setBusy(true);
+    setError("");
+    post(path, params)
+      .then(() => { if (done) done(); })
+      .catch((e) => setError(errorText(e)))
+      .finally(() => { setBusy(false); onChange(); });
+  };
+  const field = (key) => (e) => { const value = e.target.value; setDraft((d) => ({ ...d, [key]: value })); };
+  const save = (e) => {
+    e.preventDefault();
+    // Typing on while it saves makes a new draft, which stays.
+    change("/tiles", draft, () => setDraft((d) => (d === draft ? NEW_TILE : d)));
+  };
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Status tiles</CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Up to {data.max} lines every gadget shows on its dashboard. Setting a name again replaces that tile.
+        </p>
+      </CardHeader>
+      <CardContent>
+        <div className="flex flex-col gap-3">
+          {data.tiles.map((t) => (
+            <div key={t.id} className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-sm">
+              <span>
+                <span className="font-medium">{t.label}</span>
+                {t.label !== t.id && <span className="font-mono text-xs text-muted-foreground"> {t.id}</span>}
+              </span>
+              <span className="flex items-center gap-3">
+                <span>{t.value}</span>
+                {t.state && <Badge tone={STATE_TONE[t.state]} variant="outline">{STATE_TEXT[t.state]}</Badge>}
+                <Button variant="outline" size="sm" disabled={busy} aria-label={`Remove ${t.label}`}
+                  onClick={() => change("/tiles/clear", { name: t.id })}>Remove</Button>
+              </span>
+            </div>
+          ))}
+          <form onSubmit={save} className="flex flex-wrap items-end gap-2 text-sm">
+            <label className="flex flex-col gap-1">Name
+              <Input value={draft.name} onChange={field("name")} placeholder="nas" required />
+            </label>
+            <label className="flex flex-col gap-1">Value
+              <Input value={draft.value} onChange={field("value")} placeholder="up" required />
+            </label>
+            <label className="flex flex-col gap-1">State
+              <select value={draft.state} onChange={field("state")}
+                className="h-9 border border-border bg-background px-2 text-foreground">
+                <option value="">None</option>
+                {data.states.map((s) => <option key={s} value={s}>{STATE_TEXT[s] || s}</option>)}
+              </select>
+            </label>
+            <Button type="submit" size="sm" disabled={busy}>{busy ? "Saving..." : "Set tile"}</Button>
+          </form>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function GadgetsPage() {
   const [data, setData] = useState(null);
+  const [waiting, setWaiting] = useState([]);
+  const [tiles, setTiles] = useState(null);
+  const [failed, setFailed] = useState({});  // why pairing or tiles could not be loaded
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -161,20 +294,38 @@ function GadgetsPage() {
     const abort = new AbortController();
     activeRequest = abort;
     const timeout = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
+    // The devices are the page; pairing and tiles keep their last answer when they fail, and say so.
+    const extra = (path, name, show) => SDK.fetchJSON(apiUrl(path), { signal: abort.signal })
+      .then((r) => {
+        if (!r || !r.ok) throw new Error((r && r.error) || "Hermes gave no answer");
+        if (request === latestRequest) { show(r); setFailed((f) => ({ ...f, [name]: "" })); }
+      })
+      .catch((e) => {
+        if (request === latestRequest)
+          setFailed((f) => ({ ...f, [name]: abort.signal.aborted ? TIMED_OUT : errorText(e) }));
+      });
+    const extras = [extra("/pairing", "pairing", (r) => setWaiting(r.waiting)), extra("/tiles", "tiles", setTiles)];
     return SDK.fetchJSON(devicesUrl(), { signal: abort.signal })
       .then((d) => { if (request === latestRequest) { setData(d); setError(""); } })
       .catch((e) => {
         // The SDK wraps an abort before the response headers in its own error, so ask the signal.
         if (request === latestRequest)
-          setError(abort.signal.aborted ? "The Hermes dashboard did not answer in time" : errorText(e));
+          setError(abort.signal.aborted ? TIMED_OUT : errorText(e));
       })
+      .finally(() => Promise.all(extras))
       .finally(() => {
         clearTimeout(timeout);
         if (request === latestRequest) setLoading(false);
       });
   }, []);
 
+  // An approval or tile change can finish after the tab is left: it must not start a load then,
+  // which would replace the one a reopened tab is waiting for.
+  const mounted = React.useRef(false);
+  const changed = useCallback(() => { if (mounted.current) load(); }, [load]);
+
   useEffect(() => {
+    mounted.current = true;
     // The next poll starts REFRESH_MS after this one settles, not on a fixed clock: a response
     // slower than REFRESH_MS is then still shown, rather than replaced by the next request's.
     let timer = null;
@@ -184,6 +335,7 @@ function GadgetsPage() {
     return () => {
       // Leaving the tab: no next poll, and the request in flight is cancelled and its answer ignored.
       stopped = true;
+      mounted.current = false;
       clearTimeout(timer);
       ++latestRequest;
       if (activeRequest) activeRequest.abort();
@@ -195,6 +347,7 @@ function GadgetsPage() {
 
   return (
     <div className="flex flex-col gap-4">
+      <Pairing waiting={waiting} onChange={changed} />
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
@@ -210,17 +363,22 @@ function GadgetsPage() {
         <CardContent>
           <div className="flex flex-col gap-3">
             {error && <p className="text-sm text-destructive">Could not load the devices: {error}</p>}
+            {failed.pairing && (
+              <p className="text-sm text-destructive">Could not load the gadgets waiting to pair: {failed.pairing}</p>
+            )}
+            {failed.tiles && <p className="text-sm text-destructive">Could not load the status tiles: {failed.tiles}</p>}
             {data && <GatewayNote gateway={data.gateway} count={devices.length} />}
             {data && !devices.length && (
               <p className="text-sm text-muted-foreground">
                 No gadgets have connected yet. Set up a board from the installer, then approve it
-                with <code>hermes gadget pair</code>.
+                here or with <code>hermes gadget pair</code>.
               </p>
             )}
             {devices.length > 0 && <DeviceTable devices={devices} />}
           </div>
         </CardContent>
       </Card>
+      {tiles && <Tiles data={tiles} onChange={changed} />}
     </div>
   );
 }

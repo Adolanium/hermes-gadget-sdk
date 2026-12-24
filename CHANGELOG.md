@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The Gadgets tab of the Hermes web dashboard approves a gadget that shows a pairing code, and sets and removes status tiles, so neither needs a terminal on the Hermes computer. Approving there or on the Desktop page applies only to the code the page showed: if the gadget has a new one by then, the page asks you to check it again. (#249) [The Gadgets tab](docs/hermes-integration.md#the-gadgets-tab-in-the-hermes-dashboard)
 - New `stream_speech` setting for the gadget platform. Hermes gives streamed speech 10 s after a reply's text is complete to finish, then aborts it, so a long reply from a provider that synthesizes slower than that (xAI, for a one-minute story) stopped partway through on the device. `stream_speech: false` leaves every reply to whole-file speech, which plays to the end but starts once the whole reply is synthesized. The default, `true`, keeps streaming.
 - SD card logging keeps what it wrote when the device is reset or loses power. The log file's length was saved only when the file closed, so such a session was missing from the card.
 - Add the experimental `waveshare-esp32-s31-touch-lcd-4.3c` profile for Waveshare's ESP32-S31-Touch-LCD-4.3C: an 800×480 RGB565 panel through `esp_lcd_rgb`, GT911 touch, an ES8389 codec for the microphone and speaker, a microSD slot for the device log, and battery voltage, percentage and charging from its BQ27220 fuel gauge. Source build only (ESP-IDF 6.1.1) until the next release. [Hardware](docs/hardware.md#waveshare-esp32-s31-touch-lcd-43c)

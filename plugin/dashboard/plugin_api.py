@@ -11,6 +11,8 @@ already share, in the plugin's data directory, and never calls into the gateway:
 - ``desk/`` (``desk.Desk``): cards and device actions the Desktop page sends, and diagnostics
   reports the Gadgets tab saves, which the running gateway carries to the device and answers.
 
+- ``dashboard.json`` (``dashboard.TileStore``): the status tiles, as ``hermes gadget tile`` sets them.
+
 Pairing approval goes through Hermes's own pairing store, as ``hermes gadget pair`` does.
 
 Device keys never leave the store: only the fields listed in ``_device`` are returned.
@@ -49,6 +51,7 @@ def _plugin_package():
 
 _plugin_package()
 from hermes_gadget_dashboard_plugin import status as live_status  # noqa: E402
+from hermes_gadget_dashboard_plugin.dashboard import MAX_TILES, TILE_STATES, TileStore  # noqa: E402
 from hermes_gadget_dashboard_plugin.desk import Desk  # noqa: E402
 from hermes_gadget_dashboard_plugin.store import DeviceStore  # noqa: E402
 
@@ -109,15 +112,54 @@ def devices() -> dict[str, Any]:
     }
 
 
+def _error(message: str, status: int = 400) -> dict[str, Any]:
+    return {"ok": False, "error": message, "status": status}
+
+
+# -- the status tiles ------------------------------------------------------------------------------
+# The same file as `hermes gadget tile`; the running gateway sends a change on within a few seconds.
+
+
+@router.get("/tiles")
+def tiles() -> dict[str, Any]:
+    """The status tiles gadgets show on their dashboard, for every device."""
+    try:
+        return {"ok": True, "tiles": TileStore(_data_dir()).tiles(), "max": MAX_TILES, "states": list(TILE_STATES)}
+    except OSError as exc:
+        return _error(f"Could not read the tiles: {exc}", 500)
+
+
+@router.post("/tiles")
+def set_tile(name: str = "", value: str = "", state: str = "", label: str = "") -> dict[str, Any]:
+    """Add a tile, or replace the one with that name."""
+    if not value.strip():
+        return _error("a tile needs a value")
+    try:
+        TileStore(_data_dir()).set(name, value.strip(), state=state or None, label=label.strip() or None)
+    except ValueError as exc:
+        return _error(str(exc))
+    except OSError as exc:
+        return _error(f"Could not save the tile: {exc}", 500)
+    return {"ok": True}
+
+
+@router.post("/tiles/clear")
+def clear_tile(name: str = "") -> dict[str, Any]:
+    """Remove one tile. The name is required, so a request without it never clears them all."""
+    if not name:
+        return _error("which tile?")
+    try:
+        if not TileStore(_data_dir()).clear(name):
+            return _error("There is no tile with that name.", 404)
+    except OSError as exc:
+        return _error(f"Could not remove the tile: {exc}", 500)
+    return {"ok": True}
+
 
 # -- the Hermes Desktop page ---------------------------------------------------------------------
 # The page shows the same devices with what each screen is showing, approves pairing codes, and
 # sends cards and actions. Pairing goes through Hermes's own pairing store, as `hermes gadget pair`
 # does; cards and actions go through desk/inbox/, which the running gateway carries to the device.
-
-
-def _error(message: str, status: int = 400) -> dict[str, Any]:
-    return {"ok": False, "error": message, "status": status}
 
 
 @router.get("/pairing")
@@ -136,14 +178,19 @@ def pairing() -> dict[str, Any]:
 
 
 @router.post("/pairing/{device_id}/approve")
-def approve(device_id: str) -> dict[str, Any]:
-    """Approve the code a device is showing. Only a device that is waiting can be approved."""
+def approve(device_id: str, code: str = "") -> dict[str, Any]:
+    """Approve the code a device is showing. Only a device that is waiting can be approved.
+
+    ``code`` is the one the page showed: when the device has a newer one, nobody has checked that
+    yet, so it is refused. A Desktop page from before it was sent leaves it out."""
     from gateway.pairing import PairingStore
 
     store, approvals = DeviceStore(_data_dir()), PairingStore()
     found = store.pairing_for(device_id)
     if not found or approvals.is_approved("gadget", device_id):
         return _error("That gadget isn't waiting to pair. It gets a new code when it reconnects.", 404)
+    if code and code != found[0]:
+        return _error("The gadget has a new code since this page loaded. Check it against the screen, then approve again.", 409)
     if approvals.approve_code("gadget", found[0]) is None:
         return _error("Hermes didn't accept the code: it may have expired. The gadget gets a new one when it reconnects.", 409)
     return {"ok": True, "approved": device_id}
