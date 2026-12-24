@@ -652,14 +652,16 @@ void TouchInput::task(void* arg) {
       if (s.touching || was_touching) {
         const bool posted = events::post(EventType::Touch, &s, sizeof(s));
         (posted ? self->posted_ : self->post_drops_).fetch_add(1, std::memory_order_relaxed);
-        // CST816: keep the delivered state until enqueue succeeds, including a lift.
+        // Raw polling controllers: keep the delivered state until enqueue succeeds, including a lift.
         const bool raw = self->touch_.controller == TouchController::Cst816 ||
-                         self->touch_.controller == TouchController::Axs5106;
+                         self->touch_.controller == TouchController::Axs5106 ||
+                         self->touch_.controller == TouchController::Cst226;
         if (posted || !raw) was_touching = s.touching;
       }
       last = s;
     } else if ((self->touch_.controller == TouchController::Cst816 ||
-                self->touch_.controller == TouchController::Axs5106) &&
+                self->touch_.controller == TouchController::Axs5106 ||
+                self->touch_.controller == TouchController::Cst226) &&
                fault.release_due(was_touching)) {
       // Five failed polls (~100–200 ms plus scheduler delay): release once.
       // Retry if the event queue is full; do not silently lose the release.
@@ -667,7 +669,9 @@ void TouchInput::task(void* arg) {
       if (events::post(EventType::Touch, &last, sizeof(last))) {
         was_touching = false;
         ESP_LOGW(TAG, "%s fault: held touch released after five failed polls",
-                 self->touch_.controller == TouchController::Axs5106 ? "AXS5106" : "CST816");
+                 self->touch_.controller == TouchController::Axs5106   ? "AXS5106"
+                 : self->touch_.controller == TouchController::Cst226 ? "CST226"
+                                                                       : "CST816");
       }
     }
     const bool pressed = port_ok && self->key_level(port);

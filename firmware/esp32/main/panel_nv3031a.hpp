@@ -1,6 +1,7 @@
 // NV3031A 240x320 IPS panel initialization sequence for OpenGND S1 (SKU-01).
-// Adapted from OpenGND/s1-firmware (Apache-2.0):
-//   https://github.com/OpenGND/s1-firmware (firmware/muse-gadget-bsp/board_opengnd_sku01.c)
+// Hardware register values from OpenGND/s1-firmware (Apache-2.0) at commit
+// a9048f3130e4983c10187c7548e28ca31036255a:
+//   https://github.com/OpenGND/s1-firmware/tree/a9048f3130e4983c10187c7548e28ca31036255a
 #pragma once
 
 #include <cstddef>

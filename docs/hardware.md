@@ -2057,7 +2057,7 @@ An ESP32-S3-WROOM-1U-N16R8 desk unit with 16 MB flash, 8 MB octal PSRAM, a 2.8-i
 | Touch (`CST226SE`) | `0x5A`, `INT 46`, shared `RST 9` | 7-byte `0xD000` read + `0xD000AB` frame clear; `ppi=143` |
 | Audio (`ES8311` + `ES7210`) | `MCLK 42`, `BCLK 40`, `WS 39`, `DOUT 41`, `DIN 38`, `PA 45` | `amp_supply_v=3.3`, `es7210_mics=0x03` (MIC1+MIC2) |
 | Controls | `TALK 14` (knob push), `CANCEL 48` (SW3), `ENC_A 47`, `ENC_B 21`, `PWR 18` (SW4) | Quadrature dial (4 steps/detent); SW4 short press toggles screen, long press powers off |
-| Battery & Power | `PWR_HOLD 7` (RTC-held active high), `VBAT_ADC 5` (4:1), `CHRG_STAT 6` (active low) | `port_opengnd_s1.cpp` latches `IO7` early, arms 2-stage RWDT (15 s + 5 s), and enforces SW4 ≥ 4 s / SW4+SW3 ≥ 2 s power-off and 3× < 3.25 V UVLO |
+| Battery & Power | `PWR_HOLD 7` (RTC-held active high), `VBAT_ADC 5` (4:1), `CHRG_STAT 6` (active low) | `port_opengnd_s1.cpp` latches `IO7` early, arms 2-stage RWDT (15 s + 5 s), and provides `LatchPower::power_off()` (SW4 2.5 s hold) plus independent supervisor fallback chords (SW4 ≥ 4 s / SW4+SW3 ≥ 2 s) and 3× < 3.25 V UVLO |
 
 ### Build and flash
 
@@ -2074,4 +2074,4 @@ Or with PlatformIO: `pio run -e opengnd-s1 -t upload`.
 1. **Boot log & diag:** `nv3031a 320x240 ready`, `codecs: speaker ready, microphones ready (es7210)`, `touch ready, key off, encoder ready`, and `ognd_pwr_sup armed`.
 2. **Display & touch:** landscape 320×240 picture with normal colours; tapping and swiping follows the finger.
 3. **Controls:** rotating the top dial scrolls lists, pressing the dial acts as `KNOB` (`TALK`), `SW3` acts as `BACK` (`CANCEL`), and short-pressing `SW4` sleeps/wakes the screen.
-4. **Power off:** unplug USB, hold `SW4` for 4 s (or `SW4 + SW3` for 2 s) and verify `IO7` cuts battery power cleanly.
+4. **Power off:** unplug USB, hold `SW4` for 2.5 s (or `SW4 + SW3` for 2 s / `SW4` for 4 s via the independent supervisor fallback) and verify `IO7` cuts battery power cleanly.

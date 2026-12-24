@@ -128,6 +128,10 @@ bool hard_power_off() {
   gpio_set_direction(kPwrHoldGpio, GPIO_MODE_OUTPUT);
   gpio_set_level(kPwrHoldGpio, 0);
   vTaskDelay(pdMS_TO_TICKS(600));
+  // If USB power kept the chip running after cutting IO7, re-arm the watchdog
+  // so the device is never left unsupervised.
+  ESP_LOGI(TAG, "still powered after IO7 release (USB attached); re-arming RWDT");
+  rwdt_arm();
   return true;
 }
 
@@ -144,24 +148,14 @@ void supervisor_task(void*) {
   configure_input_pullup(kSw3Gpio);
   configure_input_pullup(kChrgGpio);
 
-  // Wait for startup key release (150 ms clean release gate) before arming chords.
-  int64_t release_since = -1;
-  while (true) {
-    const bool any_down = (gpio_get_level(kSw4Gpio) == 0) || (gpio_get_level(kSw3Gpio) == 0);
-    const int64_t now = esp_timer_get_time() / 1000;
-    if (!any_down) {
-      if (release_since < 0) release_since = now;
-      if (now - release_since >= kReleaseGateMs) break;
-    } else {
-      release_since = -1;
-    }
-    vTaskDelay(pdMS_TO_TICKS(25));
-  }
-
-  rwdt_arm();
+  // Install the power-off hook and arm RWDT immediately so startup key holds
+  // never bypass watchdog feeding, UVLO checks, or LatchPower::power_off().
   if (s_latch_power) s_latch_power->board_power_off = &hard_power_off;
+  rwdt_arm();
   ESP_LOGI(TAG, "ognd_pwr_sup armed (RWDT 15s+5s, UVLO 3x<%umV)", kUvloMv);
 
+  bool chords_armed = false;
+  int64_t release_since = -1;
   int64_t sw4_since = -1;
   int64_t chord_since = -1;
   int64_t last_uvlo_ms = 0;
@@ -173,26 +167,36 @@ void supervisor_task(void*) {
     const bool sw4 = (gpio_get_level(kSw4Gpio) == 0);
     const bool sw3 = (gpio_get_level(kSw3Gpio) == 0);
 
-    if (sw4 && sw3) {
-      if (chord_since < 0) chord_since = now;
-      if (now - chord_since >= kOffChordMs) {
-        ESP_LOGW(TAG, "SW4+SW3 >= 2s power-off");
-        hard_power_off();
-        chord_since = now;
+    // 150 ms clean key-release gate applies only to arming physical chords.
+    if (!chords_armed) {
+      if (!sw4 && !sw3) {
+        if (release_since < 0) release_since = now;
+        if (now - release_since >= kReleaseGateMs) chords_armed = true;
+      } else {
+        release_since = -1;
       }
     } else {
-      chord_since = -1;
-    }
+      if (sw4 && sw3) {
+        if (chord_since < 0) chord_since = now;
+        if (now - chord_since >= kOffChordMs) {
+          ESP_LOGW(TAG, "SW4+SW3 >= 2s power-off");
+          hard_power_off();
+          chord_since = now;
+        }
+      } else {
+        chord_since = -1;
+      }
 
-    if (sw4 && !sw3) {
-      if (sw4_since < 0) sw4_since = now;
-      if (now - sw4_since >= kOffSw4Ms) {
-        ESP_LOGW(TAG, "SW4 >= 4s power-off");
-        hard_power_off();
-        sw4_since = now;
+      if (sw4 && !sw3) {
+        if (sw4_since < 0) sw4_since = now;
+        if (now - sw4_since >= kOffSw4Ms) {
+          ESP_LOGW(TAG, "SW4 >= 4s power-off");
+          hard_power_off();
+          sw4_since = now;
+        }
+      } else {
+        sw4_since = -1;
       }
-    } else {
-      sw4_since = -1;
     }
 
     // Check UVLO every 2 seconds when running on battery only.
@@ -238,6 +242,7 @@ namespace hgp {
 
 void opengnd_s1_start_supervisor(LatchPower& latch_power) {
   s_latch_power = &latch_power;
+  s_latch_power->board_power_off = &hard_power_off;
   xTaskCreatePinnedToCore(&supervisor_task, "ognd_pwr_sup", 3072, nullptr, configMAX_PRIORITIES - 1, nullptr, 0);
 }
 

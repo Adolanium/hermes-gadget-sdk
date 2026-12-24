@@ -470,6 +470,8 @@ The OpenGND S1 (SKU-01) pin map, NV3031A display initialization sequence,
 CST226SE touch register protocol and IO7 soft-power latch timing in
 firmware/esp32/main/board.cpp, firmware/esp32/main/panel_nv3031a.hpp,
 firmware/esp32/main/port_touch.cpp and firmware/esp32/main/port_opengnd_s1.cpp
-follow OpenGND's official S1 board support package,
-https://github.com/OpenGND/s1-firmware, Apache License 2.0, Copyright (c) 2026
-OpenGND.
+follow OpenGND's official S1 board support package at commit
+a9048f3130e4983c10187c7548e28ca31036255a,
+https://github.com/OpenGND/s1-firmware/tree/a9048f3130e4983c10187c7548e28ca31036255a,
+Apache License 2.0, Copyright (c) 2026 OpenGND. Only these hardware facts are
+used; the drivers are independent implementations and no vendor source is copied.

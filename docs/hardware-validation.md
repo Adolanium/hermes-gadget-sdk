@@ -814,7 +814,7 @@ contributor with the serial console (entry, capture and leaving by hand).
 ## OpenGND S1 partial physical report
 
 - **Board:** OpenGND S1 (SKU-01, ESP32-S3-WROOM-1U-N16R8 rev v0.2, 16 MB flash, 8 MB octal PSRAM)
-- **Firmware:** `0.7.0` (`opengnd-s1`, ESP-IDF v6.1, `elf_sha256: a556687f31311b89`)
+- **Firmware:** `0.7.0` (`opengnd-s1`, ESP-IDF v6.1, base commit `5745de1fe0b46d78839cd107b67dd55bdbb30068` + PR #396 commit `4393d1c`, `elf_sha256: a556687f31311b89`)
 - **Checked on hardware:**
   - Boot, PSRAM (8 MB, 4.85 MB free with 2.9 MB recording buffer), and `diag` over USB Serial/JTAG (`uptime_s: 3054`, zero crashes).
   - `NV3031A` 320×240 landscape display orientation, colours, and backlight.

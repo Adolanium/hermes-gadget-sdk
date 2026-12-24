@@ -159,3 +159,5 @@ ES8311 clock and the battery divider. No vendor driver or register table is
 included; the existing managed Espressif codec driver initializes the ES8311.
 
 The FoloToy AI Passport pin map, resistor-ladder thresholds, ES8311 parameters and CW2017 register use follow FoloToy's [AI Passport BSP](https://github.com/FoloToy/ai-passport/tree/c1edee11d69904eb9ff5040f368ad4980f40eeb5/components/bsp) at commit `c1edee11d69904eb9ff5040f368ad4980f40eeb5` (MIT License, Copyright (c) 2026 FoloToy), cross-checked against the CellWise CW2017 datasheet. Only hardware facts are used; the drivers are independent implementations and no vendor source is copied. See [NOTICE](NOTICE).
+
+The OpenGND S1 (SKU-01) pin map, NV3031A display initialization sequence, CST226SE touch register protocol and IO7 soft-power latch timing follow OpenGND's [S1 Firmware](https://github.com/OpenGND/s1-firmware/tree/a9048f3130e4983c10187c7548e28ca31036255a) at commit `a9048f3130e4983c10187c7548e28ca31036255a` (Apache License 2.0, Copyright (c) 2026 OpenGND). Only hardware facts are used; the drivers are independent implementations and no vendor source is copied. See [NOTICE](NOTICE).

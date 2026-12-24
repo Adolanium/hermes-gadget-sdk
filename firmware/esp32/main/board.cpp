@@ -2139,7 +2139,7 @@ BoardConfig make() {
   b.latch_power.power_off_supported = true;
   b.latch_power.charging_active_high = false;
   b.latch_power.usb_external_power = true;
-  b.latch_power.key = 18;      // SW4 short press: screen sleep/wake; hold: power off
+  b.latch_power.key = 18;      // SW4 short press: screen sleep/wake; 2.5 s hold powers off (ognd_pwr_sup also enforces 4 s / SW4+SW3 2 s fallback)
   b.talk_label = "KNOB";
   b.cancel_label = "BACK";
   return b;
