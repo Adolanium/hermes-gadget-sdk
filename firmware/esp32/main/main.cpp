@@ -83,6 +83,7 @@ hgp::TouchInput g_touch;
 hgp::MotionInput g_motion;
 hgp::AxpPower g_power;
 hgp::Cw2017Power g_cw2017;
+hgp::Bq27220Power g_bq27220;
 hgp::LatchPower g_latch_power;
 hgp::CoreS3Board g_cores3;
 hgp::StickS3Board g_sticks3;
@@ -579,6 +580,10 @@ void dispatch(hg::App& app, hgp::Event& ev) {
 }  // namespace
 
 /** Initialize the selected board and serialize App, input and display work on this task. */
+#if CONFIG_HG_BOARD_OPENGND_S1
+namespace hgp { void opengnd_s1_start_supervisor(LatchPower& latch_power); }
+#endif
+
 extern "C" void app_main(void) {
   hgp::diag::begin();  // first, so `diag log` has the whole boot
   init_nvs();
@@ -602,6 +607,9 @@ extern "C" void app_main(void) {
                             hgp::tca9554_levels_begin(hgp::i2c::bus(board.i2c), board.expander_levels);
   const bool latch_power = board.latch_power.enabled && g_latch_power.begin(board.latch_power);
   if (early_levels && board.expander_levels.power_hold) g_latch_power.board_power_off = [] { return hgp::expander_power_off(); };
+#if CONFIG_HG_BOARD_OPENGND_S1
+  hgp::opengnd_s1_start_supervisor(g_latch_power);
+#endif
 #endif
 #if SOC_MIPI_DSI_SUPPORTED
   // The Tab5's C6 is unpowered until its expander switches it on: before Wi-Fi.
@@ -738,6 +746,10 @@ extern "C" void app_main(void) {
   if (peripherals_ready && board.stc8_battery && g_stc8_power.begin(i2c_bus)) hal.power = &g_stc8_power;
 #endif
   if (peripherals_ready && board.cw2017 && g_cw2017.begin(i2c_bus)) hal.power = &g_cw2017;
+  if (peripherals_ready && board.bq27220 && g_bq27220.begin(i2c_bus)) {
+    hal.power = &g_bq27220;
+    g_wifi.on_battery = [] { return g_bq27220.external_power() == std::optional<bool>(false); };
+  }
   if (board.sticks3 && peripherals_ready) {  // peripherals_ready includes g_sticks3.begin()
     hal.power = &g_sticks3;
     g_wifi.on_battery = [] { return g_sticks3.external_power() == std::optional<bool>(false); };
@@ -757,7 +769,8 @@ extern "C" void app_main(void) {
   if (board.codec.enabled && audio_power && g_codec.begin(board.codec, i2c_bus)) {
     if (g_codec_mic.begin(g_codec.in(), board.codec, g_codec.mic_link())) hal.mic = &g_codec_mic;
     g_codec_speaker.es8311_fade_ramp = board.codec.dac_fade_ramp && board.codec.speaker == hgp::SpeakerCodec::Es8311;
-    if (g_codec_speaker.begin(g_codec.out(), board.codec.stereo32, board.codec.speaker_pa ? board.codec.pa : -1)) hal.speaker = &g_codec_speaker;
+    g_codec_speaker.es8389 = board.codec.speaker == hgp::SpeakerCodec::Es8389;
+    if (g_codec_speaker.begin(g_codec.out(), board.codec.stereo32, board.codec.speaker_pa ? board.codec.pa : -1, board.codec.sample_rate)) hal.speaker = &g_codec_speaker;
     // Light-sleep boards power the DAC down while dozing, if the mics don't share it.
     if (board.light_sleep && g_codec.mic_link().switchable) g_codec_speaker.allow_power_down(g_codec.out_format());
   }
@@ -790,7 +803,8 @@ extern "C" void app_main(void) {
 #endif
   parts.speaker = hal.speaker == &g_codec_speaker ?
       (board.codec.speaker == hgp::SpeakerCodec::Aw88298 ? "aw88298" :
-       board.codec.speaker == hgp::SpeakerCodec::Es8388 ? "es8388" : "es8311") :
+       board.codec.speaker == hgp::SpeakerCodec::Es8388 ? "es8388" :
+       board.codec.speaker == hgp::SpeakerCodec::Es8389 ? "es8389" : "es8311") :
       hal.speaker == &g_speaker ? "i2s" : "none";
   parts.touch = touch && g_touch.has_touch();
   parts.key = touch && g_touch.has_key();
@@ -824,7 +838,7 @@ extern "C" void app_main(void) {
   // From PSRAM only, after the framebuffer: without room there, one-colour faces.
   if (profile.faces)
     profile.colour_face_alloc = [](size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT); };
-  // The recording buffer (2 MB for 60 s at 16 kHz, 3 MB at 24 kHz), PSRAM only, and only when
+  // The recording buffer (2 MB for 60 s at 16 kHz, 3 MB at 24 kHz, 6 MB at 48 kHz), PSRAM only, and only when
   // about 1 MB of PSRAM stays free after it (RecordingBuffer::leaves_headroom). Otherwise the board
   // streams as before, and a connection lost mid-recording ends the recording.
   if (esp_psram_is_initialized())
@@ -871,11 +885,11 @@ extern "C" void app_main(void) {
   profile.motion_sensor = imu;
 #if !CONFIG_HG_BOARD_ESP32_CYD
   if (hal.mic == &g_codec_mic) {
-    profile.mic_rate = hgp::CodecAudio::kRate;
+    profile.mic_rate = board.codec.sample_rate;
     profile.vad_min_rms = board.codec.vad_min_rms;
     profile.drop_silent_recordings = board.codec.drop_silent_recordings;
   }
-  if (hal.speaker == &g_codec_speaker) profile.speaker_rate = hgp::CodecAudio::kRate;
+  if (hal.speaker == &g_codec_speaker) profile.speaker_rate = board.codec.sample_rate;
   profile.tailnet = hgp::TailnetLink::supported();
   profile.sd_log = board.sd.enabled;
 #endif

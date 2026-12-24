@@ -1,4 +1,4 @@
-// The shared I2C bus, and audio through codec chips: an ES8311 or ES8388 DAC,
+// The shared I2C bus, and audio through codec chips: an ES8311, ES8388 or ES8389 DAC,
 // an AW88298 speaker amplifier, and an ES7210 ADC for the microphones, on one
 // duplex I2S bus (esp_codec_dev does the codec register work).
 #include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
@@ -21,9 +21,21 @@ namespace hgp {
 namespace {
 
 const char* TAG = "hg.codec";
-constexpr size_t kMicChunk = 320;             // about 13 ms at 24 kHz
+constexpr size_t kMicChunk = 320; // 6.7 ms at 48 kHz
 constexpr size_t kSpeakerBuffer = 192 * 1024;  // absorbs WiFi-burst backlog without dropping; PSRAM, 8 MB free
 constexpr size_t kSpeakerChunk = 512;         // samples per codec write
+
+// esp_codec_dev 1.5.11's ES8389 mute sets the ADC's mute bits (register 0x20), which
+// silences the microphone and leaves the speaker playing. The DAC's are in 0x40.
+void set_dac_mute(esp_codec_dev_handle_t dev, bool es8389, bool mute) {
+  if (!es8389) {
+    esp_codec_dev_set_out_mute(dev, mute);
+    return;
+  }
+  int value = 0;
+  if (esp_codec_dev_read_reg(dev, 0x40, &value) != ESP_CODEC_DEV_OK) return;
+  esp_codec_dev_write_reg(dev, 0x40, (value & ~0x03) | (mute ? 0x03 : 0));
+}
 
 }  // namespace
 
@@ -102,7 +114,7 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
     return false;
   }
   i2s_std_config_t std_cfg = {};
-  std_cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(kRate);  // MCLK = 256 x fs
+  std_cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(cfg.sample_rate);  // MCLK = 256 x fs
   // The classic-ESP32 macro compares its arguments without parenthesizing them,
   // so a ternary passed straight in would bind wrong; name them first.
   const auto bits = cfg.stereo32 ? I2S_DATA_BIT_WIDTH_32BIT : I2S_DATA_BIT_WIDTH_16BIT;
@@ -133,14 +145,16 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
   dac_i2c.addr = cfg.dac_addr                         ? static_cast<uint8_t>(cfg.dac_addr << 1)
                : cfg.speaker == SpeakerCodec::Aw88298 ? AW88298_CODEC_DEFAULT_ADDR
                : cfg.speaker == SpeakerCodec::Es8388  ? ES8388_CODEC_DEFAULT_ADDR
+               : cfg.speaker == SpeakerCodec::Es8389  ? ES8389_CODEC_DEFAULT_ADDR
                                                       : ES8311_CODEC_DEFAULT_ADDR;
   dac_i2c.bus_handle = bus;
   es8311_codec_cfg_t dac = {};
   dac.ctrl_if = audio_codec_new_i2c_ctrl(&dac_i2c);
   dac.gpio_if = gpio_if;
-  // The ES8311 has an ADC too. A board that wires an analog microphone to it
-  // uses one codec handle for both directions instead of an ES7210.
-  const bool shared = cfg.mic == MicCodec::Es8311 && cfg.speaker == SpeakerCodec::Es8311;
+  // The ES8311 and ES8389 have an ADC too. A board that wires an analog microphone to the
+  // speaker codec uses one codec handle for both directions instead of an ES7210.
+  const bool shared = (cfg.mic == MicCodec::Es8311 && cfg.speaker == SpeakerCodec::Es8311) ||
+                      (cfg.mic == MicCodec::Es8389 && cfg.speaker == SpeakerCodec::Es8389);
   dac.codec_mode = shared ? ESP_CODEC_DEV_WORK_MODE_BOTH : ESP_CODEC_DEV_WORK_MODE_DAC;
   // With pa_pin, esp_codec_dev turns the amplifier on in esp_codec_dev_open()
   // and leaves it on; muting only writes a DAC register. speaker_pa boards
@@ -180,6 +194,24 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
     es8388.hw_gain.pa_voltage = cfg.amp_supply_v;
     es8388.hw_gain.codec_dac_voltage = 3.3;
     out_cfg.codec_if = es8388_codec_new(&es8388);
+  } else if (cfg.speaker == SpeakerCodec::Es8389) {
+    // no_dac_ref stays false although nothing reads the reference (the DAC's output in the
+    // right slot; the microphone is the left one): it also picks the driver's clock settings.
+    // With it true they are the 32 x fs row, which on the Waveshare S31 filled the microphone,
+    // the speaker or both with noise on most starts. The 64 x fs row was clean on all of 14.
+    es8389_codec_cfg_t es8389 = {};
+    es8389.ctrl_if = dac.ctrl_if;
+    es8389.gpio_if = gpio_if;
+    es8389.codec_mode = shared ? ESP_CODEC_DEV_WORK_MODE_BOTH : ESP_CODEC_DEV_WORK_MODE_DAC;
+    es8389.pa_pin = cfg.speaker_pa ? -1 : static_cast<int16_t>(cfg.pa);
+    es8389.pa_reverted = false;
+    es8389.master_mode = false;
+    es8389.use_mclk = cfg.dac_mclk;
+    es8389.no_dac_ref = false;
+    es8389.hw_gain.pa_voltage = cfg.amp_supply_v;
+    es8389.hw_gain.codec_dac_voltage = 3.3;
+    es8389.hw_gain.pa_gain = cfg.amp_reserve_db;
+    out_cfg.codec_if = es8389_codec_new(&es8389);
   } else {
     out_cfg.codec_if = es8311_codec_new(&dac);
   }
@@ -233,7 +265,7 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
 
   // Both stay open at one rate: they share the I2S clocks.
   esp_codec_dev_sample_info_t fs = {};
-  fs.sample_rate = kRate;
+  fs.sample_rate = cfg.sample_rate;
   fs.channel = cfg.stereo32 ? 2 : 1;
   fs.bits_per_sample = cfg.stereo32 ? 32 : 16;
   // esp_codec_dev turns a 1-channel open into "2 channels, keep channel 0" and sets the
@@ -249,7 +281,7 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
   else if (in_ && esp_codec_dev_open(in_, &in_fs) != ESP_CODEC_DEV_OK) in_ = nullptr;
   if (out_) {
     esp_codec_dev_set_out_vol(out_, 70);
-    esp_codec_dev_set_out_mute(out_, true);  // unmuted while something plays
+    set_dac_mute(out_, cfg.speaker == SpeakerCodec::Es8389, true);  // unmuted while something plays
     // A board that asks for it: the ES8311's DAC ramps volume on mute/unmute (reg 0x37, ramp
     // rate in bits 4-7). Another speaker codec has some other register there.
     if (cfg.dac_fade_ramp && cfg.speaker == SpeakerCodec::Es8311) esp_codec_dev_write_reg(out_, 0x37, 0x38);
@@ -257,12 +289,12 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
   if (in_) esp_codec_dev_set_in_gain(in_, cfg.mic_gain_db);
   mic_link_ = {in_ && in_ != out_, rx_, shared ? fs : in_fs, cfg.mic_gain_db};
   out_format_ = fs;
-  mic_name_ = shared                         ? "es8311"
+  mic_name_ = shared                         ? (cfg.speaker == SpeakerCodec::Es8389 ? "es8389" : "es8311")
               : es7243_fitted_               ? "es7243"
               : cfg.mic == MicCodec::Es7243e ? "es7243e"
                                              : "es7210";
-  ESP_LOGI(TAG, "codecs: speaker %s, microphones %s (%s)", out_ ? "ready" : "missing", in_ ? "ready" : "missing",
-           shared ? "es8311 analog" : mic_name_);
+  ESP_LOGI(TAG, "codecs: speaker %s, microphones %s (%s%s), %u Hz", out_ ? "ready" : "missing", in_ ? "ready" : "missing",
+           mic_name_, shared ? " analog" : "", static_cast<unsigned>(cfg.sample_rate));
   return out_ || in_;
 }
 
@@ -287,8 +319,8 @@ bool CodecMic::begin(esp_codec_dev_handle_t dev, const CodecAudioConfig& cfg, co
 
 bool CodecMic::start(uint32_t sample_rate) {
   if (!dev_) return false;
-  if (sample_rate != CodecAudio::kRate) {
-    ESP_LOGW(TAG, "microphone runs at %u Hz only", static_cast<unsigned>(CodecAudio::kRate));
+  if (sample_rate != link_.format.sample_rate) {
+    ESP_LOGW(TAG, "microphone runs at %u Hz only", static_cast<unsigned>(link_.format.sample_rate));
     return false;
   }
   capturing_ = true;
@@ -343,7 +375,7 @@ void CodecMic::task(void* arg) {
 // --------------------------------------------------------------------------
 // Speaker
 
-bool CodecSpeaker::begin(esp_codec_dev_handle_t dev, bool stereo32, int pa) {
+bool CodecSpeaker::begin(esp_codec_dev_handle_t dev, bool stereo32, int pa, uint32_t sample_rate) {
   if (!dev) return false;
   dev_ = dev;
   uint8_t* storage = static_cast<uint8_t*>(heap_caps_malloc(kSpeakerBuffer + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -353,6 +385,7 @@ bool CodecSpeaker::begin(esp_codec_dev_handle_t dev, bool stereo32, int pa) {
   if (!buffer_) return false;
   capacity_ = storage ? kSpeakerBuffer : 16 * 1024;
   stereo32_ = stereo32;
+  rate_ = sample_rate;
   if (pa >= 0) {
     const auto pin = static_cast<gpio_num_t>(pa);
     pa_.emplace([this](void* chunk, size_t bytes) { return xStreamBufferReceive(buffer_, chunk, bytes, 0); },
@@ -384,16 +417,16 @@ void CodecSpeaker::power_up() {
     return;
   }
   esp_codec_dev_set_out_vol(dev_, volume_);
-  esp_codec_dev_set_out_mute(dev_, true);  // unmuted while something plays
+  set_dac_mute(dev_, es8389, true);  // unmuted while something plays
   if (es8311_fade_ramp) esp_codec_dev_write_reg(dev_, 0x37, 0x38);  // reopening reset it (CodecAudio::begin)
   powered_ = true;
 }
 
 bool CodecSpeaker::begin(uint32_t sample_rate) {
   if (!dev_) return false;
-  if (sample_rate != CodecAudio::kRate) {
+  if (sample_rate != rate_) {
     // The host resamples to the rate the device declares, so this is not expected.
-    ESP_LOGW(TAG, "speaker runs at %u Hz only", static_cast<unsigned>(CodecAudio::kRate));
+    ESP_LOGW(TAG, "speaker runs at %u Hz only", static_cast<unsigned>(rate_));
     return false;
   }
   // A stream still open, draining, queued or being reset is aborted first. Without the PA
@@ -471,7 +504,7 @@ void CodecSpeaker::task(void* arg) {
       gaps.finish();  // an aborted stream isn't reported
       if (pa) {
         // abort() already emptied the queue and turned the amplifier off.
-        esp_codec_dev_set_out_mute(self->dev_, true);
+        set_dac_mute(self->dev_, self->es8389, true);
         playing = false;
       } else {
         xStreamBufferReset(self->buffer_);
@@ -492,7 +525,7 @@ void CodecSpeaker::task(void* arg) {
         // played). Push silence exceeding DMA ring depth before muting, else the
         // final phoneme clips. I2S_CHANNEL_DEFAULT_CONFIG gives 6 DMA descriptors
         // x 240 frames, in the codec's actual frame width: mono 16-bit = 2880 B
-        // (60 ms at 24 kHz); stereo 32-bit = 11520 B. Silence is written in that
+        // (30 ms at 48 kHz); stereo 32-bit = 11520 B. Silence is written in that
         // same width, sized to exceed the ring with margin (3 x 1 KB for mono16,
         // 3 x 4 KB through the stereo conversion for stereo32).
         int errs = 0, first_rc = 0;
@@ -511,7 +544,7 @@ void CodecSpeaker::task(void* arg) {
             if (rc != ESP_CODEC_DEV_OK) { errs++; if (!first_rc) first_rc = rc; }
           }
         }
-        esp_codec_dev_set_out_mute(self->dev_, true);
+        set_dac_mute(self->dev_, self->es8389, true);
         if (pa) vTaskDelay(pdMS_TO_TICKS(20));  // DAC decays to silence before PA off
         self->draining_ = false;  // busy() stays true until the tail is played and muted
         if (errs) ESP_LOGW(TAG, "spk tail drain: %d/3 writes failed (rc of first=%d), tail may clip", errs, first_rc);
@@ -526,7 +559,7 @@ void CodecSpeaker::task(void* arg) {
                  static_cast<unsigned long long>(stream_bytes), static_cast<unsigned>(self->drop_bytes_.exchange(0)),
                  static_cast<long long>(elapsed),
                  elapsed > 0 ? static_cast<double>(stream_bytes) / elapsed /
-                     (CodecAudio::kRate * sizeof(int16_t) / 1000.0) : 0.0);
+                     (self->rate_ * sizeof(int16_t) / 1000.0) : 0.0);
         stream_t0 = 0;
         stream_bytes = 0;
         playing = false;
@@ -550,7 +583,7 @@ void CodecSpeaker::task(void* arg) {
         if (!pa->enable(generation)) continue;
         vTaskDelay(pdMS_TO_TICKS(20));  // PA settles while the DAC is still muted
       }
-      esp_codec_dev_set_out_mute(self->dev_, false);
+      set_dac_mute(self->dev_, self->es8389, false);
       playing = true;
     } else if (pa && !pa->enable(generation)) {
       continue;  // a chunk taken before an abort(): drop it rather than play it

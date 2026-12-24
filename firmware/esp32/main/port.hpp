@@ -30,6 +30,7 @@
 #include "shared_reply.hpp"
 #include "sticks3.hpp"
 #include "stopwatch.hpp"
+#include "power_key.hpp"
 #include "speaker_pa.hpp"
 #include "speaker_underruns.hpp"
 #include "tag_scanner.hpp"
@@ -52,6 +53,7 @@
 #if SOC_LCD_RGB_SUPPORTED
 #include "esp_lcd_panel_rgb.h"
 #endif
+#include "bq27220.hpp"
 #if SOC_MIPI_DSI_SUPPORTED
 #include "esp_lcd_mipi_dsi.h"
 #include "stc8_battery.hpp"
@@ -238,7 +240,7 @@ class WsTransport final : public hg::Transport {
   std::atomic<size_t> sending_bytes_{0};
 };
 
-// ESP-IDF RGB timing bus with ST7701 command initialization on 3-wire SPI.
+// ESP-IDF RGB timing bus; ST7701 additionally uses 3-wire SPI commands.
 class RgbDisplay final : public hg::Display {
  public:
   bool begin(const LcdConfig& cfg, i2c_master_bus_handle_t bus);
@@ -247,7 +249,8 @@ class RgbDisplay final : public hg::Display {
   void flush(uint16_t y0, uint16_t y1) override;
   void set_backlight(uint8_t percent) override;
   const char* controller_name() const {
-    return cfg_.rgb.controller == RgbController::St7701 ? "st7701-rgb" : "ili6122-rgb";
+    return cfg_.rgb.controller == RgbController::St7701 ? "st7701-rgb"
+           : cfg_.rgb.controller == RgbController::St7262 ? "st7262-rgb" : "ili6122-rgb";
   }
 
  private:
@@ -504,15 +507,10 @@ i2c_master_bus_handle_t bus(const I2cBusConfig& cfg);
 i2c_master_bus_handle_t touch_bus(const I2cBusConfig& cfg);
 }
 
-// ES8311 + ES7210 on one duplex I2S bus through esp_codec_dev. Both directions
-// run at one fixed rate (they share the bit clock).
+// Codec ADC/DAC on one duplex I2S bus through esp_codec_dev. Both directions
+// run at the board's configured rate because they share the bit clock.
 class CodecAudio {
  public:
-  // 24000: the known-good xiaozhi aipi-lite pipeline is validated at 24 kHz on
-  // this silicon (coeff {3072000,24000}); at 16000 playback ran ~2.3x slow.
-  // Every codec board shares it; the ES8311, ES7210 and AW88298 drivers all
-  // support 24 kHz as CodecAudio::begin() configures them.
-  static constexpr uint32_t kRate = 24000;
   bool begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus);
   esp_codec_dev_handle_t out() const { return out_; }
   esp_codec_dev_handle_t in() const { return in_; }
@@ -558,7 +556,7 @@ class CodecMic final : public hg::AudioIn {
 
 class CodecSpeaker final : public hg::AudioOut {
  public:
-  bool begin(esp_codec_dev_handle_t dev, bool stereo32, int pa);
+  bool begin(esp_codec_dev_handle_t dev, bool stereo32, int pa, uint32_t sample_rate);
   bool begin(uint32_t sample_rate) override;
   void write(const int16_t* samples, size_t count) override;
   void end() override;
@@ -581,6 +579,9 @@ class CodecSpeaker final : public hg::AudioOut {
   // The board's ES8311 DAC fade ramp (CodecAudioConfig::dac_fade_ramp), written again when
   // power_up() reopens the codec. Set it before begin().
   bool es8311_fade_ramp = false;
+  // The codec is an ES8389, whose driver mutes the microphone instead of the DAC
+  // (set_dac_mute in port_codec.cpp). Set it before begin().
+  bool es8389 = false;
 
  private:
   static void task(void* arg);
@@ -590,6 +591,7 @@ class CodecSpeaker final : public hg::AudioOut {
   uint8_t volume_ = 70;
   TaskHandle_t task_ = nullptr;
   bool stereo32_ = false;
+  uint32_t rate_ = 24000;
   int32_t* stereo_ = nullptr;
   std::optional<hg::SpeakerPa> pa_;  // set when this speaker, not esp_codec_dev, drives the PA pin
   StreamBufferHandle_t buffer_ = nullptr;
@@ -762,6 +764,24 @@ class Cw2017Power final : public hg::Power {
   uint16_t last_mv_ = 0;
 };
 
+// The BQ27220 fuel gauge (drivers/bq27220.hpp). Starts without a cell fitted too.
+class Bq27220Power final : public hg::Power {
+ public:
+  Bq27220Power();
+  bool begin(i2c_master_bus_handle_t bus);
+  std::optional<hg::PowerStatus> read() override;
+  bool can_power_off() const override { return false; }
+  bool power_off() override { return false; }
+  std::optional<bool> external_power() override { return chip_.external_power(); }
+
+ private:
+  i2c_master_bus_handle_t bus_ = nullptr;
+  i2c_master_dev_handle_t dev_ = nullptr;
+  hg::Bq27220 chip_;
+  int logged_ma_ = 0;  // the current last logged
+  int quiet_reads_ = 0;
+};
+
 class AxpPower final : public hg::Power {
  public:
   bool begin(i2c_master_bus_handle_t bus);
@@ -895,7 +915,6 @@ class LatchPower final : public hg::Power {
   bool power_off() override;
   std::optional<bool> external_power() override;
   bool take_key_press() override;
-  static constexpr int64_t kKeyHoldMs = 2500;
   // A supply latch that isn't an ESP32 pin (the SenseCAP Watcher's PCA9535 P1.2).
   // Used by power_off() when the config has no enable pin; set it before the app starts.
   std::function<bool()> board_power_off;
@@ -903,8 +922,7 @@ class LatchPower final : public hg::Power {
  private:
   bool charging_signal() const;
   LatchPowerConfig cfg_{};
-  bool key_down_ = false, key_held_ = false;
-  int64_t key_since_ms_ = 0;
+  hg::PowerKey key_;
   adc_oneshot_unit_handle_t adc_ = nullptr;
   adc_cali_handle_t calibration_ = nullptr;
   adc_channel_t channel_ = ADC_CHANNEL_0;

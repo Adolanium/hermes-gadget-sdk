@@ -136,7 +136,7 @@ The table shows what each board profile drives. In the battery column, "Voltage"
 | ESP32-S3 breadboard build | No | Wired | Optional | No | TALK and CANCEL buttons | No report yet |
 | Waveshare ESP32-S3-LCD-1.54 | Touch SKUs | Yes | Yes | Voltage | Light sleep | Partial report |
 | Waveshare ESP32-S3-Touch-LCD-1.83 | Yes | Yes | Yes | Gauge | | Not run on a board |
-| Waveshare ESP32-S3-Touch-LCD-1.46 | Yes | Yes | Yes | No | | Not run on a board |
+| Waveshare ESP32-S3-Touch-LCD-1.46 | Yes | Yes | Yes | Voltage | | No report yet |
 | Waveshare ESP32-S3-Touch-LCD-1.47 | Yes | No | No | No | | Picture, Wi-Fi, one card and swipe-down cancel checked; colour, a tap, a prompt and a silent timer not checked |
 | Waveshare ESP32-S3-Touch-AMOLED-1.32 | Yes | Yes | Yes | No | | Not run on a board |
 | Waveshare ESP32-S3-Touch-AMOLED-1.43C | Yes | Yes | Yes | Voltage | | Not run on a board |
@@ -165,6 +165,8 @@ The table shows what each board profile drives. In the battery column, "Voltage"
 | Elecrow CrowPanel Advanced 10.1-inch ESP32-P4 | Yes | Yes | Yes | Estimate (STC8) | | Partial report, earlier build |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-7B | Not yet checked | Initialised, not yet checked | Initialised, not yet checked | No | Camera | Smoke test |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C | Yes | Yes | Yes | No | | Partial report |
+| Waveshare ESP32-S31-Touch-LCD-4.3C | Yes | Yes | Yes | Gauge | Clock chip | Partial report |
+| OpenGND S1 | Yes | Yes | Yes | Voltage | Knob | Partial report |
 | Raspberry Pi 4 or 5 | Optional screen | USB audio | USB audio | No | GPIO buttons and outputs | No report yet |
 
 Every board with a display can show the resting clock and run timers. Boards with PSRAM also keep a recording through a lost connection (when the recording buffer fits), show colour faces, and show each profile's picture in the profile grid. Voice needs [speech recognition and text-to-speech in Hermes](connect-hermes.md#4-enable-speech); boards without audio show replies as text.

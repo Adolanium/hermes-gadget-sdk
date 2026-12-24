@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "bq27220.hpp"
 #include "check.hpp"
 #include "hg/app.hpp"
 #include "hg/crypto.hpp"
@@ -2669,7 +2670,12 @@ TEST("settings: hardware checks are local and prompts release the microphone") {
   r.app.console("release");
   CHECK(r.fake.mic_on);
   const int16_t samples[] = {32767, -32767, 32767, -32767};
-  r.app.on_mic_samples(samples, 4);
+  // Drawing is left to tick(): a slow panel takes longer to draw than a chunk lasts.
+  const int flushes = r.fake.flushes;
+  for (int i = 0; i < 5; ++i) r.app.on_mic_samples(samples, 4);
+  CHECK_EQ(r.fake.flushes, flushes);
+  r.advance(100);
+  CHECK(r.fake.flushes > flushes);
   CHECK_EQ(r.app.model().level, uint8_t(99));
   CHECK(r.app.model().body.find("Local only") != std::string::npos);
   CHECK(r.fake.sent_binary.empty());
@@ -4015,6 +4021,42 @@ TEST("full battery: on the StopWatch a charger pausing below a full cell is not 
   r.advance(5000);
   CHECK(r.app.charged_notice());
   CHECK(r.app.screen() == hg::Screen::Charged);
+}
+
+TEST("full battery: on a BQ27220 the end of the charge shows once, below 100% too, and a voltage alone never does") {
+  // The board has no pin that sees USB: the driver tells it from the current.
+  std::array<uint16_t, 256> words{};
+  hg::Bq27220 gauge([] { return std::optional<bool>(true); }, [&](uint8_t command, uint16_t& value) {
+    value = words[command];
+    return true;
+  });
+  const auto set = [&](uint16_t mv, int16_t ma, uint16_t soc) {
+    words[0x08] = mv;
+    words[0x0C] = static_cast<uint16_t>(ma);
+    words[0x2C] = soc;
+  };
+  for (const uint16_t capacity : {uint16_t(1000), uint16_t(3000)}) {  // 3000: never told its cell's capacity
+    words[0x3C] = capacity;
+    Rig r;
+    r.hal.power = &gauge;
+    r.fake.backlight = true;
+    r.bring_online(true);
+    set(3900, -430, 60);
+    r.advance(5000);
+    set(4110, 450, 90);  // plugged in
+    r.advance(10000);
+    CHECK(!r.app.charging_notice());
+    set(4200, 200, 96);  // the charger holds 4.2 V long before the cell is full
+    for (int i = 0; i < 4; ++i) {  // the notice stays for 5 s: look after every reading
+      r.advance(5000);
+      CHECK(!r.app.charged_notice());
+    }
+    set(4180, 0, 98);  // the charger stopped
+    r.advance(15000);
+    CHECK(r.app.charged_notice());
+    r.advance(30000);
+    CHECK(!r.app.charged_notice());
+  }
 }
 
 TEST("full battery: the screen is on by default and the chime off, so a charge ending at night is silent") {

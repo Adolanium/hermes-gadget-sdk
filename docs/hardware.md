@@ -79,7 +79,7 @@ The [device settings menu](using-gadget.md#device-settings-and-hardware-checks) 
 
 After confirming a compatible single-cell 3.7 V Li-ion battery is fitted, opt into a rough display-only percentage with `set battery_estimate liion`, then `set battery_display percentage`. See [battery indicator settings and limitations](using-gadget.md#device-settings-and-hardware-checks). It is off by default, stays visible while charging, and does not change raw gateway telemetry or establish charge completion. Do not enable it merely because this node has voltage; USB can energize the node without a battery. Simulator checks and firmware compilation do not calibrate or physically verify this estimate.
 
-Select **Power off** twice to lower GPIO 2 and disconnect battery power. **USB continues to power the board.** Disconnect USB to turn it off, and hold PWR to turn it back on from battery. Holding PWR for 2.5 seconds while the board runs does the same as **Power off**; on USB the screen goes dark instead. BOOT and PLUS retain their TALK and CANCEL roles. The optional screen timeout dims and darkens the display while keeping Wi-Fi connected.
+Select **Power off** twice to lower GPIO 2 and disconnect battery power. **USB continues to power the board.** Disconnect USB to turn it off, and hold PWR to turn it back on from battery. Holding PWR for 2.5 seconds while the board runs does the same as **Power off**; on USB the screen goes dark instead, and the next short press raises GPIO 2 again so that unplugging no longer turns the board off. BOOT and PLUS retain their TALK and CANCEL roles. The optional screen timeout dims and darkens the display while keeping Wi-Fi connected.
 
 While the screen is dark, on battery and idle, the chip dozes: the CPU drops to 80 MHz when idle at any time, and while dozing it takes light sleep between Wi-Fi beacons, waking every 100 ms to read the keys and, on the touch version, the touchscreen. The battery latch, the panel's control lines and the amplifier enable keep their level through light sleep. Light sleep never runs while a USB host is connected (the console and JTAG would stop), so a doze shows only on battery.
 
@@ -189,7 +189,7 @@ References: [Waveshare V2 documentation](https://docs.waveshare.com/ESP32-S3-Tou
 
 ## Waveshare ESP32-S3-Touch-LCD-1.46
 
-Use `esp32-s3-touch-lcd-146` for the Waveshare ESP32-S3-Touch-LCD-1.46. The same pin table on the wiki covers the 1.46B and the 1.46C. The module is an ESP32-S3R8 with 16 MB flash and 8 MB stacked PSRAM, a round 412×412 SPD2010 LCD over QSPI, SPD2010 touch, an I2S microphone and a PCM5101 speaker. This port is experimental. It was built and not run on a board.
+Use `esp32-s3-touch-lcd-146` for the Waveshare ESP32-S3-Touch-LCD-1.46. The same pin table on the wiki covers the 1.46B and the 1.46C. The module is an ESP32-S3R8 with 16 MB flash and 8 MB stacked PSRAM, a round 412×412 SPD2010 LCD over QSPI, SPD2010 touch, an I2S microphone and a PCM5101 speaker. This port is experimental. No physical report is recorded.
 
 Octal PSRAM at 80 MHz follows the S3R8 pairing used on the other S3R8 boards in this tree. The wiki does not print a flash part order code.
 
@@ -202,12 +202,18 @@ Octal PSRAM at 80 MHz follows the S3R8 pairing used on the other S3R8 boards in 
 | Microphone | I2S SCK 15, WS 2, SD 39. MSM261S4030H0R, right slot |
 | PCM5101 speaker | BCLK 48, LRCK 38, DIN 47. No MCLK pin and no amplifier-enable pin |
 | BOOT | GPIO 0, TALK. The wiki names the button and does not print this GPIO |
+| Power latch | GPIO 7 held high. PWR is GPIO 6, active low |
+| Battery voltage | GPIO 8, through a divider of three (200 kΩ and 100 kΩ) |
 
-**Audio.** The speaker path is the existing I2S speaker, 16-bit Philips, on I2S0. The microphone is an MSM261S4030H0R on I2S1. The schematic names it U6. Pin 5 (L/R) is net MIC_LRCK_U, and that net is tied to 3V3, so the reader takes the right 32-bit slot. The sample is still 24 bits inside that slot. This has not been heard on a board.
+**Audio.** The speaker path is the existing I2S speaker on I2S0: 16-bit Philips samples in 32-bit slots, so BCLK is 64 times the sample rate (1.024 MHz at 16 kHz). The PCM5101 has no MCLK here and makes its clock from BCLK, and Table 11 of [TI's datasheet](https://www.ti.com/lit/ds/symlink/pcm5101a.pdf) lists no 32 × fs clock at 16 kHz. The microphone is an MSM261S4030H0R on I2S1. The schematic names it U6. Pin 5 (L/R) is net MIC_LRCK_U, and that net is tied to 3V3, so the reader takes the right 32-bit slot. The sample is still 24 bits inside that slot.
 
-QSPI runs at 20 MHz in SPI mode 3. Espressif's QSPI example macro uses that clock. The factory ESP-IDF header sets mode 0 and 80 MHz, which this driver does not follow. Color order is RGB. Color inversion, axis swap and both mirrors stay off, matching that example. The width 412 is a multiple of 4, which the SPD2010 driver requires. About 282 pixels per inch, from the 412 pixel diameter divided by 1.46 inches. Touch INT is sampled once after the falling-edge handler is installed. The SPD2010 holds that line low until a read sends its CPU-start command and clears INT. A failed read is tried again on the next poll while the line stays low.
+QSPI runs at 20 MHz in SPI mode 3. Espressif's QSPI example macro uses that clock. The factory ESP-IDF header sets mode 0 and 80 MHz, which this driver does not follow. Color order is RGB. Color inversion, axis swap and both mirrors stay off, matching that example. The width 412 is a multiple of 4, which the SPD2010 driver requires. About 282 pixels per inch, from the 412 pixel diameter divided by 1.46 inches. Touch INT is sampled once after the falling-edge handler is installed. The SPD2010 holds that line low until a read sends its CPU-start command and clears INT. The controller is read only when INT reports something new: between reports it answers "no points", which would end a held touch and turn one tap into two. A failed read is tried again on the next poll while the line stays low.
 
-Hold the screen or BOOT to talk, tap to answer yes, and swipe down to cancel. The QMI8658, the PCF85063, the TF card, the battery header, the volume knob and the PWR button stay off. The wiki does not give GPIO numbers for the knob, the battery sense or PWR. TF card chip select is EXIO3. RTC interrupt is GPIO 9. IMU interrupts are EXIO4 and EXIO5.
+Hold the screen or BOOT to talk, tap to answer yes, and swipe down to cancel. A short press on PWR turns the screen off and on. Holding PWR for 2.5 seconds drops GPIO 7, which releases the battery latch. USB can still power the board after that: unplug it to turn the board off, or press PWR again to keep using it, which raises GPIO 7 again. To start on battery, hold PWR until the firmware is running and has raised GPIO 7; that first hold does nothing else, however long it lasts.
+
+**Battery.** The settings menu's **Battery and power** page shows the battery voltage. This board has no fuel gauge; a percentage needs the opt-in estimate described under [device settings](using-gadget.md#device-settings-and-hardware-checks). The voltage has not been compared with a meter. The demo divides its reading by 0.990476, about 1 percent higher than this profile reports. No charging signal is used, so charging is not reported. The board reports external power while a USB host is connected to the USB-C port, and battery otherwise, so a charger without data counts as battery.
+
+The QMI8658, the PCF85063, the TF card and the volume knob stay off. The wiki does not give GPIO numbers for the knob. TF card chip select is EXIO3. RTC interrupt is GPIO 9. IMU interrupts are EXIO4 and EXIO5.
 
 ```bash
 cd firmware/esp32
@@ -223,10 +229,11 @@ For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32-s3-touch-l
 3. **Touch:** holding the centre and each edge starts a recording. A tap answers yes and a swipe down cancels.
 4. **Microphone:** the waves move with your voice and Hermes's transcript is right. The right slot comes from the schematic and has not been heard on a board.
 5. **Speaker:** replies are clear. Cancelling a reply stops it at once.
+6. **Power:** the boot log has `battery latch enabled; calibrated voltage available`. A short PWR press turns the screen off and on. On battery, the board stays on after PWR is released, and holding PWR powers it off. Keep PWR held for 5 seconds while starting: the board stays on and the screen stays lit. The battery voltage is close to a meter's reading at the cell.
 
 Record the results with the [hardware checklist](hardware-validation.md#record-a-physical-test).
 
-References: [Waveshare documentation](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.46), the [schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.46/ESP32-S3-Touch-LCD-1.46.pdf) and the [factory demo at fda89ff](https://github.com/waveshareteam/ESP32-S3-Touch-LCD-1.46/tree/fda89ff2ff32eb1bce561901225c6a36fa684237). The demo repository has no license. Pin numbers come from the wiki. The microphone part and the L/R tie to 3V3 come from the schematic. The expander address, the EXIO bit map and the backlight on-level come from the demo. Display and touch drivers are Espressif components. See [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md).
+References: [Waveshare documentation](https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.46), the [schematic](https://files.waveshare.com/wiki/ESP32-S3-Touch-LCD-1.46/ESP32-S3-Touch-LCD-1.46.pdf) and the [factory demo at fda89ff](https://github.com/waveshareteam/ESP32-S3-Touch-LCD-1.46/tree/fda89ff2ff32eb1bce561901225c6a36fa684237). The demo repository has no license. Pin numbers come from the wiki. The microphone part and the L/R tie to 3V3 come from the schematic. The expander address, the EXIO bit map and the backlight on-level come from the demo. The PWR, battery latch and battery voltage pins, their levels and the divider ratio come from the demo, and the schematic names the same pins Key_BAT, BAT_Control and BAT_ADC. Display and touch drivers are Espressif components. See [THIRD_PARTY_NOTICES](../THIRD_PARTY_NOTICES.md).
 
 ## SenseCAP Watcher W1-A
 
@@ -1569,7 +1576,7 @@ Board option `esp-mosaico`, for Espressif's [ESP-Mosaico](https://docs.espressif
 | POWER key | SAM8108 | Hardware power switch only; the firmware does not read it |
 | Not used | BMI270 IMU (0x69), BMM150 magnetometers (0x11, 0x12), BQ27220 fuel gauge (0x55), vibration motor (GPIO 8), SPI NAND, expansion modules (second I2C bus on GPIO 0/1), POWER_SWITCH (GPIO 57) | |
 
-The battery percentage, charging state and software power-off are not implemented: the BQ27220 fuel gauge has no driver here yet. The POWER key turns the board on and off in hardware.
+The battery percentage, charging state and software power-off are not implemented: this profile does not turn on the BQ27220 driver (`BoardConfig::bq27220`), which has not been tried on this board. The POWER key turns the board on and off in hardware.
 
 **Controls.** Hold the screen or the Function key to talk, tap to answer "yes", swipe down to cancel.
 
@@ -1600,6 +1607,103 @@ This port is **experimental**. One owner has run it and reports that the screen,
 6. **Function key:** holding it records like holding the screen.
 
 The pins, the supply sequence and the CO5300 start-up table (the same as this project's 480×480 table, without its MADCTL 0xA0) come from Espressif's [esp-mosaico-bsp](https://github.com/esp-mosaico/esp-mosaico-bsp/tree/d1eef04db4c96f027891cdb05aa6c1c5f2cbc5e8/components/esp-mosaico-bsp) at commit `d1eef04` and the [esp-brookesia V1.2 board files](https://github.com/espressif/esp-brookesia/tree/ff6e05fcc9362bbf1d608108b5a0779087396650/hal/brookesia_hal_boards/boards/espressif/esp_mosaico_v1_2) at commit `ff6e05f`, checked against the [V1.2 user guide](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide.html). Only hardware facts are used; no Espressif source is copied.
+
+## Waveshare ESP32-S31-Touch-LCD-4.3C
+
+Board option `waveshare-esp32-s31-touch-lcd-4.3c` (`CONFIG_HG_BOARD_WS_ESP32S31_TOUCH_LCD_43C`) for Waveshare's [ESP32-S31-Touch-LCD-4.3C](https://docs.waveshare.com/ESP32-S31-Touch-LCD-4.3C). It is an ESP32-S31NRV16 with 16 MB flash and 16 MB in-package PSRAM, a 4.3-inch 800×480 IPS RGB panel, GT911 capacitive touch, an ES8389 codec with two analog microphone inputs (MIC1 and MIC2) and a speaker amplifier, and a USB-C port whose CH343 carries the console on UART0. SKUs 36107 (Standard), 36105 (BOX) and 36106 (BOX-EN).
+
+**Status: experimental, source build only** until the next release, when the release pipeline builds and packages it. On one unit the screen, touch, microphone, speaker, SD logging and running from the battery work; see the [partial report](hardware-validation.md#waveshare-esp32-s31-touch-lcd-43c-partial-physical-report) for what was and was not checked.
+
+Hold the screen or BOOT to talk and swipe down to cancel. BOOT and RESET are the only keys, so settings open by holding the title for one second.
+
+### Probe
+
+A connected unit identified over esptool as ESP32-S31NRV16 rev v0.0, with 16 MB flash and 16 MB PSRAM. No PCB revision has been established.
+
+### Pins
+
+| Function | Pins | Notes |
+|---|---|---|
+| RGB data | Blue on GPIO 8–12, green on 13–18, red on 19, 33, 34, 35, 36 | 16-bit RGB565 over `esp_lcd_rgb`, through `RgbDisplay` with the St7262 controller setting |
+| Pixel clock, DE, HSYNC, VSYNC | GPIO 40, 43, 44, 45 | 26 MHz pixel clock, active-negative PCLK |
+| Backlight | GPIO 47 | LEDC PWM, 5 kHz, 10-bit. **Active low** (`output_invert: true`); the profile sets `backlight_invert` |
+| Touch, GT911 | I2C SDA 0, SCL 1 at 400 kHz; 0x5D; INT GPIO 2; RST GPIO 46 | The driver probes both reset-selected addresses (0x5D and 0x14) |
+| Codec, ES8389 | I2C 0x10 on the same bus; I2S BCLK 37, WS 38, DOUT 39, DIN 42; PA enable GPIO 57, high | No MCLK pin is wired; the codec takes its clock from BCLK |
+| RTC, PCF85063 | I2C 0x51 | Enabled in the profile. Answers; its time was invalid on the first boot, so the clock waits for the network |
+| Fuel gauge, BQ27220 | I2C 0x55 on the same bus, 10 mΩ sense resistor | Powered by the cell, so it answers only with a battery fitted |
+| Charger, ETA6098 | None | 0.5 A. Its status pin drives the CHG LED only; no GPIO sees it or USB power |
+| TALK | BOOT, GPIO 61 | Shares the RS485 RTS line. RS485 is not used by the firmware |
+| Console | UART0, TX 58 and RX 59 through the CH343 on USB-C | Not native USB Serial/JTAG |
+| MicroSD | SDMMC slot 0, 4-bit: CLK 24, CMD 25, D0–D3 20–23; GPIO 56 low powers the card | For [the device log](using-gadget.md#device-settings-and-hardware-checks), `set sd_log on` |
+| RS485 | UART1, TX 6, RX 7, RTS 61 | Vendor half-duplex RS485. Unused |
+
+GPIO 48–53 are 3.3 V logic only, with no level shifting on this board and a common ground. Do not use them as power outputs (vendor wiki).
+
+The panel's sync timings, from the vendor board config, are the same on both axes: a pulse of 4, a back porch of 8 and a front porch of 8, for 800×480 pixels.
+
+The profile uses 200 MHz octal PSRAM. The vendor reference uses 250 MHz; this profile does not claim 250 MHz.
+
+The LCD's DMA reads the framebuffer straight from PSRAM (`bounce_rows = 0`), as in the vendor's configuration. With the 20-row bounce buffers the CrowPanel boards use, the picture slipped and glitched after a while: a late interrupt leaves it 20 rows out of place, and ESP-IDF 6.1.1 puts that right only on the ESP32-S3.
+
+Audio runs at 48 kHz through the ES8389, recording MIC1. Three settings matter, all measured by playing a tone and recording it on one unit:
+
+- The driver's `no_dac_ref` stays false, for the clock settings it brings: 44 to 47 dB of signal over noise and distortion on most starts and never under 39 dB. With it true, a start gave anything from 20 dB to noise louder than the tone.
+- Muting the speaker writes the DAC's register 0x40. The driver's own mute (esp_codec_dev 1.5.11) writes 0x20, the microphone's, which recorded only zeros.
+- 100% volume stays 7 dB below full scale, because the amplifier distorts above that.
+
+Power comes from USB-C, an external DC supply or a 3.7 V single-cell Li-ion battery on the MX1.25 connector, with a mechanical power switch. The firmware has no software shutdown. IMU, CAN, RS485 and USB host are not implemented.
+
+### Battery on the ESP32-S31-Touch-LCD-4.3C
+
+The profile reads the BQ27220 every 5 seconds: battery fitted or not, voltage, percentage and charging.
+
+- **Percentage:** the gauge's own, once it has been told the cell's capacity. The factory firmware sets 1000 mAh, and the gauge keeps that only while a cell powers it. After the battery has been unplugged it is back at TI's 3000 mAh default and would count against the wrong size, so the profile then reports the voltage alone. `set battery_estimate liion` shows a rough percentage from it ([device settings](using-gadget.md#device-settings-and-hardware-checks)). This firmware never writes to the gauge.
+- **Charging:** more than 10 mA flowing into the cell. With the screen lit on a weak USB port the board can use more than the port gives; the cell then makes up the difference and the device says "Not charging" although USB is connected.
+- **USB power:** no GPIO sees USB, so the battery current tells. Charging means USB is in, and it stays that way when the charge ends: no current, in either direction, with the cell above 4.05 V. A drain of 200 mA or more means the battery runs the board, until it falls below 100 mA; anything between is unknown and counts as plugged in. On one unit the drain was 419 to 441 mA without USB and at most 92 mA with it. The low battery alert, the charging screen and Wi-Fi power saving follow this. A USB port too weak for the board can look like no USB.
+- **Log:** the voltage, current and percentage go to the device log when the current moves by 50 mA, and once a minute otherwise.
+
+The flash is partitioned by `partitions-16mb.csv`: two 4 MB OTA slots, `ota_0` at 0x20000 and `ota_1` at 0x420000, as on ESP-Mosaico.
+
+### Back up the factory firmware
+
+Before the first flash, back up the whole flash on the USB-C port. Replace `<PORT>` with the serial port:
+
+```bash
+esptool --chip esp32s31 --port <PORT> --baud 921600 read-flash 0 ALL s31-4.3c-factory.bin
+stat -c %s s31-4.3c-factory.bin   # expect 16777216 (16 MiB), the flash size the probe reported
+```
+
+The backup holds the board's settings and any calibration in flash. Keep it private: never commit, share or upload it.
+
+### Build and flash natively
+
+This board needs ESP-IDF 6.1.1 for the ESP32-S31 target. PlatformIO has no ESP32-S31 platform, so there is no `pio` path. Run these from `firmware/esp32`:
+
+```bash
+export IDF_TARGET=esp32s31
+idf.py -B build/waveshare-esp32-s31-touch-lcd-4.3c \
+  -D SDKCONFIG=build/waveshare-esp32-s31-touch-lcd-4.3c/sdkconfig \
+  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/waveshare-esp32-s31-touch-lcd-4.3c/sdkconfig.defaults" \
+  set-target esp32s31 build
+idf.py -B build/waveshare-esp32-s31-touch-lcd-4.3c -p <PORT> flash monitor
+```
+
+The browser installer does not offer this board until a release includes it. Until then, this source build is the only way to run it.
+
+### First flash: what to check
+
+These are checks to run, not results. Record each one as pass, fail or not reached.
+
+1. **Boot log** (UART0): the board name is `waveshare-esp32-s31-touch-lcd-4.3c`, the PSRAM is found, and the boot does not stop on an allocation failure.
+2. **Screen:** the picture fills the 800×480 panel with no tearing, shifted columns or swapped colours. If the screen stays dark while the firmware runs, check the backlight polarity first: GPIO 47 is active low.
+3. **Touch:** the GT911 answers at 0x5D or 0x14, taps land where they are drawn, and a swipe down cancels.
+4. **Codec and RTC:** the `i2c` report includes `0x10` (ES8389), and `0x51` (PCF85063) if the RTC is reported.
+5. **Speaker:** a reply plays clearly at a normal volume, with no hiss between replies.
+6. **Microphone and TALK:** BOOT starts and ends a turn, and the recording is not silence. Check whether a press or a hold starts a turn before the screen or the docs say so.
+7. **Battery:** with a cell fitted, the boot log shows `BQ27220 fuel gauge:` with a plausible voltage, and `status` lists `battery_mv`, and `battery_percent` unless the log says `capacity not set`. Without a cell it says `no battery fitted`. Unplug USB with the screen lit: within 5 seconds the log shows a drain of 200 mA or more and `external_power` is false. With a lighter drain it can stay unknown. Leave it on USB until the charge ends: the **Charged** screen shows once.
+8. **Display under load:** with `perf bench all` and network traffic running, the console shows no `LCD underrun` and the picture stays in place.
+
+The pins and vendor timings come from Waveshare's [waveshare_boards](https://github.com/waveshareteam/waveshare_boards/tree/ea1460dd27fbe620810666b599d283141ce2b08b/boards/esp32_s31_touch_lcd_4_3c) board config at commit `ea1460dd` (Apache-2.0), cross-checked against the [ESP32-S31-Touch-LCD-4.3C wiki](https://docs.waveshare.com/ESP32-S31-Touch-LCD-4.3C), an unpinned web page, and the schematic in Waveshare's [ESP32-S31-Touch-LCD-4.3C repository](https://github.com/waveshareteam/ESP32-S31-Touch-LCD-4.3C) at commit `aeafb2ce1c37fc05409856cff1bfed7d83fc0d58` (Apache-2.0). Only hardware facts are used; no vendor source is copied.
 
 ## Build and flash
 
@@ -2041,3 +2145,38 @@ The pin map comes from FoloToy's own BSP (`components/bsp/include/bsp_pins.h` in
 4. **Sound:** the reply is audible; silence means the ES8311's path or the amplifier, not the panel.
 5. **Microphone:** the level meter moves while talking. Flat means the ES8311's ADC settings need the vendor's `mic_gain_db`.
 6. **Battery:** the status bar shows a plausible percentage and the log shows `CW2017 reporting version 0x..`. Without a plausible SOC the port falls back to the voltage curve.
+
+---
+
+## OpenGND S1
+
+An ESP32-S3-WROOM-1U-N16R8 desk unit with 16 MB flash, 8 MB octal PSRAM, a 2.8-inch 320×240 NV3031A IPS display over SPI, Hynitron CST226SE capacitive touch, an ES8311 speaker codec (NS4150B amplifier) and ES7210 dual-microphone ADC, a top quadrature rotary dial with push button, back (`SW3`) and power/settings (`SW4`) keys, and an `IO7` soft-power battery latch with 4:1 VBAT ADC.
+
+### Wiring
+
+| Subsystem | Pins / Address | Notes |
+|---|---|---|
+| Display (`NV3031A` 320×240 SPI) | `MOSI 13`, `SCLK 10`, `CS 12`, `DC 11`, `RST 9`, `BL 8` | 40 MHz SPI, `swap_xy=true`, `mirror_x=true`, `invert=false`, active-high PWM backlight |
+| Shared I²C bus | `SDA 2`, `SCL 1` (100 kHz) | `0x18` ES8311, `0x40` ES7210, `0x5A` CST226SE |
+| Touch (`CST226SE`) | `0x5A`, `INT 46`, shared `RST 9` | 7-byte `0xD000` read + `0xD000AB` frame clear; `ppi=143` |
+| Audio (`ES8311` + `ES7210`) | `MCLK 42`, `BCLK 40`, `WS 39`, `DOUT 41`, `DIN 38`, `PA 45` | `amp_supply_v=3.3`, `es7210_mics=0x03` (MIC1+MIC2) |
+| Controls | `TALK 14` (knob push), `CANCEL 48` (SW3), `ENC_A 47`, `ENC_B 21`, `PWR 18` (SW4) | Quadrature dial (4 steps/detent); SW4 short press toggles screen, long press powers off |
+| Battery & Power | `PWR_HOLD 7` (RTC-held active high), `VBAT_ADC 5` (4:1), `CHRG_STAT 6` (active low) | `port_opengnd_s1.cpp` latches `IO7` early, arms 2-stage RWDT (15 s + 5 s), and provides `LatchPower::power_off()` (SW4 2.5 s hold) plus independent supervisor fallback chords (SW4 ≥ 4 s / SW4+SW3 ≥ 2 s) and 3× < 3.25 V UVLO |
+
+### Build and flash
+
+```bash
+cd firmware/esp32
+idf.py -DIDF_TARGET=esp32s3 -DSDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/opengnd-s1/sdkconfig.defaults" build
+idf.py -p <PORT> flash
+```
+
+Or with PlatformIO: `pio run -e opengnd-s1 -t upload`.
+
+### First flash: what to check
+
+1. **Boot log & diag:** `nv3031a 320x240 ready`, `codecs: speaker ready, microphones ready (es7210)`, `touch ready, key off, encoder ready`, and `ognd_pwr_sup armed`.
+2. **Display & touch:** landscape 320×240 picture with normal colours; tapping and swiping follows the finger.
+3. **Controls:** rotating the top dial scrolls lists, pressing the dial acts as `KNOB` (`TALK`), `SW3` acts as `BACK` (`CANCEL`), and short-pressing `SW4` sleeps/wakes the screen.
+4. **Power off:** unplug USB, hold `SW4` for 2.5 s (or `SW4 + SW3` for 2 s / `SW4` for 4 s via the independent supervisor fallback) and verify `IO7` cuts battery power cleanly. On USB the board keeps running after either: unplug it to turn the board off, or press `SW4` again, which latches `IO7` again, to keep using it.
+5. **Power on held:** keep `SW4` held for 5 seconds while starting from the battery. The board stays on and the screen stays lit until the next press.

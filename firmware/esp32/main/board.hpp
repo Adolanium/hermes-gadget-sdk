@@ -22,13 +22,10 @@ struct LcdBus {
   int pclk_mhz = 16;
 };
 
-// A 16-bit RGB panel that is scanned out continuously. Two bring-up styles
-// exist in the CrowPanel family: the 2.1-inch ST7701 takes its init commands
-// over a separate 3-wire SPI and is powered/reset through a PCF8574 expander,
-// while the 5.0-inch ILI6122 needs no command sequence, expander or enable
-// line. Set `controller` to pick the bring-up; the scanout contract is
-// identical for both.
-enum class RgbController { St7701, Ili6122 };
+// A 16-bit RGB panel scanned continuously. The ST7701 needs 3-wire SPI
+// commands and a PCF8574 reset/power sequence; the ILI6122 and ST7262 need
+// only the RGB scanout.
+enum class RgbController { St7701, Ili6122, St7262 };
 
 // RGB scanout timings. Each CrowPanel's datasheet differs, so the values live
 // in the board config rather than being hardcoded in the driver.
@@ -52,6 +49,11 @@ struct RgbPanelConfig {
   uint32_t pclk_hz = 12000000;
   RgbController controller = RgbController::St7701;
   RgbTimings timings{};   // panel scanout timings (per-datasheet)
+  // Rows in each of the two internal-RAM buffers an interrupt refills from the PSRAM
+  // framebuffer. 0: DMA reads the PSRAM directly. Use 0 where the PSRAM keeps up and the
+  // chip isn't an ESP32-S3: only there does ESP-IDF resynchronise after a late refill, so
+  // elsewhere each one leaves the picture this many rows out of place for good.
+  uint8_t bounce_rows = 20;
 };
 
 // MIPI-DSI panel controller. Only meaningful when bus.type == Type::Dsi.
@@ -78,7 +80,7 @@ struct DsiPanelConfig {
   int vsync_pulse_width = 10, vsync_back_porch = 23, vsync_front_porch = 12;
 };
 
-enum class LcdController { St7789, Box3, CoreS3, St77916, Gc9a01, Sh8601, Ili9341, Spd2010 };
+enum class LcdController { St7789, Box3, CoreS3, St77916, Gc9a01, Sh8601, Ili9341, Spd2010, Nv3031a };
 
 // Which vendor initialization table an ST77916 panel gets. Waveshare's 1.85C
 // tables are chosen by the panel ID the driver reads; the ESP-VoCat's glass
@@ -139,6 +141,9 @@ struct I2sMicConfig {
 struct I2sSpeakerConfig {
   bool enabled = false;
   int bclk = -1, ws = -1, dout = -1;
+  // Send each 16-bit sample in a 32-bit slot, so BCLK is 64 x fs instead of 32 x fs. A
+  // PCM510x without MCLK makes its clock from BCLK, and at 16 kHz supports only 64 x fs.
+  bool slot32 = false;
 };
 
 // P4-only speaker controls; the pin tuple remains in I2sSpeakerConfig.
@@ -180,20 +185,20 @@ struct I2cBusConfig {
   uint32_t hz = 400000;
 };
 
-// ES8311, ES8388 or AW88298 (speaker) and the microphone ADC sharing one duplex
-// I2S bus, controlled over the I2C bus. Es8388 is the speaker only. No board
-// selects Es8388 yet.
-enum class SpeakerCodec { Es8311, Aw88298, Es8388 };
+// Speaker and microphone codecs sharing one duplex I2S bus, controlled over
+// I2C. ES8311 and ES8389 can use one handle for both directions; ES8388 is
+// speaker-only here.
+enum class SpeakerCodec { Es8311, Aw88298, Es8388, Es8389 };
 
-// The microphone ADC: an ES7210 or ES7243E for MEMS microphones, or the
-// ES8311's own ADC when the board wires an analog microphone to the speaker codec.
-enum class MicCodec { Es7210, Es7243e, Es8311 };
+// Separate microphone ADCs, or the speaker codec's own analog microphone ADC.
+enum class MicCodec { Es7210, Es7243e, Es8311, Es8389 };
 
 struct CodecAudioConfig {
   bool enabled = false;
   int mclk = -1, bclk = -1, ws = -1, dout = -1, din = -1;
   int pa = -1;               // speaker amplifier enable, active high
   float amp_supply_v = 5.0f;  // amplifier supply; the ES8311 driver sets its output level from it
+  float amp_reserve_db = 0;   // ES8389 only: how far below full scale 100% volume stays, for an amplifier that clips
   float mic_gain_db = 24.0f;
   float vad_min_rms = 500.0f;  // tap mode's speech floor for this mic (DeviceProfile::vad_min_rms)
   bool drop_silent_recordings = false;  // vad_min_rms was measured here: hold mode drops recordings without speech
@@ -208,7 +213,7 @@ struct CodecAudioConfig {
   uint8_t mic_eq_stages = 0;
   bool speaker_pa = false;    // CodecSpeaker drives `pa`, not esp_codec_dev (see CodecAudio::begin)
   bool dac_fade_ramp = false; // ES8311 speaker only: its DAC ramps volume on mute/unmute (reg 0x37)
-  bool dac_mclk = true;       // false: the ES8311 derives its clock from BCLK
+  bool dac_mclk = true;       // false: ES8311/ES8389 derive their clock from BCLK
   // The speaker codec's 7-bit I2C address when its address pin moves it off the driver's
   // default (an ES8311 at 0x19 instead of 0x18). 0 keeps the default.
   uint8_t dac_addr = 0;
@@ -222,11 +227,14 @@ struct CodecAudioConfig {
   uint8_t mic_addr = 0x10;
   // Read the microphone from the right I2S slot instead of the left (mono 16-bit only).
   bool mic_right_slot = false;
+  // Both directions share clocks. The ES8389 without MCLK runs at 48 kHz on the
+  // Waveshare S31 (its driver has no BCLK setting for the other boards' 24 kHz).
+  uint32_t sample_rate = 24000;
 };
 
 // Capacitive touch on the I2C bus: hold to talk, tap, swipe down to cancel.
 // St7123: the ST7123/ST7121 panels' built-in touch at 0x55 (M5Stack Tab5).
-enum class TouchController { Cst9217, Box3, Ft5x06, Cst816, Gt911, Spd2010, Axs5106, St7123 };
+enum class TouchController { Cst9217, Box3, Ft5x06, Cst816, Gt911, Spd2010, Axs5106, St7123, Cst226 };
 
 struct TouchConfig {
   bool enabled = false;
@@ -394,7 +402,7 @@ struct LatchPowerConfig {
   // without data that has finished charging then counts as battery.
   bool usb_external_power = false;
   // A power key on a GPIO, active low: a short press turns the screen off and on,
-  // holding it for LatchPower::kKeyHoldMs releases the latch (power off on battery).
+  // holding it for hg::PowerKey::kHoldMs releases the latch (power off on battery).
   int key = -1;
 };
 
@@ -427,6 +435,7 @@ struct BoardConfig {
   uint16_t power_rails_settle_ms = 0;  // wait after switching the rails on
   bool axp2101 = false;
   bool cw2017 = false;  // an I2C fuel gauge on the shared bus (the AI Passport)
+  bool bq27220 = false;  // TI fuel gauge at 0x55 on the shared bus, powered by the cell
   bool stc8_battery = false;  // CrowPanel P4 STC8 companion on the shared I2C0 bus
   bool axp_audio_supply = false;
   bool axp_power_key = false;  // PWR reaches only the AXP2101: read its short press there

@@ -11,7 +11,7 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 | [M5Stack Cardputer ADV / Stamp-S3A](hardware.md#m5stack-cardputer-adv) | Hold G0 to talk; keyboard to type; Fn+Esc cancels; Fn+; / Fn+. scroll; Tab opens settings | Onboard ES8311 microphone and speaker. Experimental; ADV only |
 | [Waveshare ESP32-S3-LCD-1.54](hardware.md#waveshare-esp32-s3-lcd-154) | Hold BOOT to talk | Onboard microphones and speaker |
 | [Waveshare ESP32-S3-Touch-LCD-1.83](hardware.md#waveshare-esp32-s3-touch-lcd-183) | Hold the screen or BOOT to talk; PWR turns the screen off and on | Onboard microphones and speaker. Experimental |
-| [Waveshare ESP32-S3-Touch-LCD-1.46](hardware.md#waveshare-esp32-s3-touch-lcd-146) | Hold the screen or BOOT to talk | Onboard microphone and speaker. Experimental |
+| [Waveshare ESP32-S3-Touch-LCD-1.46](hardware.md#waveshare-esp32-s3-touch-lcd-146) | Hold the screen or BOOT to talk; PWR turns the screen off and on, and a hold powers off on battery | Onboard microphone and speaker; battery voltage. Experimental |
 | [Seeed Studio SenseCAP Watcher W1-A](hardware.md#sensecap-watcher-w1-a) | Hold the screen to talk; rotate the wheel to scroll; press the wheel or swipe down to cancel | ES8311 speaker and ES7243E microphone. Battery voltage and power-off. Keeps Seeed's factory data partition. Experimental |
 | [Waveshare ESP32-S3-Touch-LCD-1.47](hardware.md#waveshare-esp32-s3-touch-lcd-147) | Hold the screen or BOOT to talk (no microphone, so it reports that); swipe down cancels; USB console for text | No onboard microphone or speaker. Experimental |
 | [Waveshare ESP32-S3-Touch-AMOLED-1.32](hardware.md#waveshare-esp32-s3-touch-amoled-132) | Hold the screen or BOOT to talk; PWR turns the screen off and on, and a hold powers off on battery | Onboard microphone and speaker. Experimental |
@@ -38,6 +38,7 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 | [LilyGO T-Display-S3](hardware.md#lilygo-t-display-s3) | BOOT and Button2; send text through the USB console | No onboard microphone or speaker |
 | [Elecrow CrowPanel 2.1-inch HMI](hardware.md#elecrow-crowpanel-21-inch-hmi) | Touch screen and rotary knob; send text through the USB console | No onboard microphone or speaker |
 | [Elecrow CrowPanel 5.0-inch HMI](hardware.md#elecrow-crowpanel-50-inch-hmi) | Touch screen; send text through the USB console | No onboard microphone or speaker |
+| [OpenGND S1](hardware.md#opengnd-s1) | Hold the top knob or touch screen to talk; rotary dial scrolls; SW3 cancels; SW4 toggles screen / holds to power off. Experimental | Onboard ES7210 dual microphones and ES8311 speaker (NS4150B amplifier); battery latch and voltage telemetry |
 | [ESP32-S3 breadboard build](hardware.md#esp32-s3-breadboard) | Hold the wired TALK button | Wire the microphone and optional speaker |
 
 ## Classic ESP32 boards
@@ -67,6 +68,7 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 | Board | Controls | Audio |
 |---|---|---|
 | [Espressif ESP-Mosaico V1.2](hardware.md#esp-mosaico) | Hold the screen or the Function key to talk; swipe down to cancel | One ES8311 for the onboard microphone and speaker. Source build only (ESP-IDF 6.1.1); the USB-C port carries no console, so the console is on the back UART pads. Battery not read. Experimental: one owner reports that it works, without a full report yet |
+| [Waveshare ESP32-S31-Touch-LCD-4.3C](hardware.md#waveshare-esp32-s31-touch-lcd-43c) | Hold the screen or BOOT to talk; swipe down to cancel, hold the title for settings | One ES8389 codec for the microphone and speaker; USB-C, DC or battery power, with the [battery level](hardware.md#battery-on-the-esp32-s31-touch-lcd-43c) read; microSD for the log. Source build only (ESP-IDF 6.1.1) until the next release; experimental, with a partial report from one unit |
 
 Check the exact model and connections in [Hardware and wiring](hardware.md), then follow [Set up a board](setup-board.md). The browser installer lists profiles included in the latest published release. Newly merged profiles may need a [source build](development.md) until the next release.
 

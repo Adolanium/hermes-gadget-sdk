@@ -1,0 +1,6 @@
+{
+  "title": "Waveshare ESP32-S31-Touch-LCD-4.3C",
+  "summary": "4.3\" 800x480 RGB touch display with ES8389 microphone and speaker audio. ESP32-S31 N16R16; not the S3 model. Experimental.",
+  "docs": "docs/hardware.md#waveshare-esp32-s31-touch-lcd-43c",
+  "ready_made": true
+}
