@@ -15,9 +15,9 @@
     "build:dashboard-tab": "node scripts/dashboard-tab.mjs"
   },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "esbuild": "0.28.2",
     "esptool-js": "0.7.1",
-    "marked": "18.4.0"
+    "marked": "18.4.1"
   }
 }
