@@ -139,6 +139,9 @@ struct I2sMicConfig {
 struct I2sSpeakerConfig {
   bool enabled = false;
   int bclk = -1, ws = -1, dout = -1;
+  // Send each 16-bit sample in a 32-bit slot, so BCLK is 64 x fs instead of 32 x fs. A
+  // PCM510x without MCLK makes its clock from BCLK, and at 16 kHz supports only 64 x fs.
+  bool slot32 = false;
 };
 
 // P4-only speaker controls; the pin tuple remains in I2sSpeakerConfig.
