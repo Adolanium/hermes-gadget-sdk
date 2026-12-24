@@ -652,6 +652,7 @@ void TouchInput::task(void* arg) {
         self->error_streak_.fetch_add(1, std::memory_order_relaxed);
       }
     }
+    if (cst226 && read && !ok) delivery.read_failed();
     if (read && ok) {
       // Glass rows above the UI inset still belong to the top bar, not off-screen.
       s.y = static_cast<int16_t>(std::max(0, s.y - self->touch_.offset_y));

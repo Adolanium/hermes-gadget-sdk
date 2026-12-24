@@ -19,6 +19,10 @@ class TouchDelivery {
     }
   }
 
+  // The controller can't be read: a touch still waiting for the queue may be over, and delivering
+  // it late could press something drawn since. The next good read offers it again.
+  void read_failed() { down_due_ = false; }
+
   // Call on every poll, also without a new sample. `post` returns false when the queue is full.
   template <class Post>
   void flush(Post&& post) {
