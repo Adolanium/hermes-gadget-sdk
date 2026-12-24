@@ -200,6 +200,7 @@ struct CodecAudioConfig {
   float amp_supply_v = 5.0f;  // amplifier supply; the ES8311 driver sets its output level from it
   float amp_reserve_db = 0;   // ES8389 only: how far below full scale 100% volume stays, for an amplifier that clips
   float mic_gain_db = 24.0f;
+  uint32_t vad_end_silence_ms = 900;  // tap mode's end-of-speech pause (DeviceProfile::vad_end_silence_ms)
   float vad_min_rms = 500.0f;  // tap mode's speech floor for this mic (DeviceProfile::vad_min_rms)
   bool drop_silent_recordings = false;  // vad_min_rms was measured here: hold mode drops recordings without speech
   SpeakerCodec speaker = SpeakerCodec::Es8311;
