@@ -30,6 +30,7 @@
 #include "shared_reply.hpp"
 #include "sticks3.hpp"
 #include "stopwatch.hpp"
+#include "power_key.hpp"
 #include "speaker_pa.hpp"
 #include "speaker_underruns.hpp"
 #include "tag_scanner.hpp"
@@ -895,7 +896,6 @@ class LatchPower final : public hg::Power {
   bool power_off() override;
   std::optional<bool> external_power() override;
   bool take_key_press() override;
-  static constexpr int64_t kKeyHoldMs = 2500;
   // A supply latch that isn't an ESP32 pin (the SenseCAP Watcher's PCA9535 P1.2).
   // Used by power_off() when the config has no enable pin; set it before the app starts.
   std::function<bool()> board_power_off;
@@ -903,8 +903,7 @@ class LatchPower final : public hg::Power {
  private:
   bool charging_signal() const;
   LatchPowerConfig cfg_{};
-  bool key_down_ = false, key_held_ = false;
-  int64_t key_since_ms_ = 0;
+  hg::PowerKey key_;
   adc_oneshot_unit_handle_t adc_ = nullptr;
   adc_cali_handle_t calibration_ = nullptr;
   adc_channel_t channel_ = ADC_CHANNEL_0;

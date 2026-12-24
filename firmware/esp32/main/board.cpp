@@ -623,6 +623,12 @@ BoardConfig make() {
   b.touch.addr = 0x53;
   b.touch.int_gpio = 4;
   b.touch.width = b.touch.height = 412;
+  // GPIO 7 held high keeps the board powered from the battery. A short press
+  // on GPIO 6 turns the screen off and on. Holding it releases the latch.
+  // GPIO 8 reads the cell through a divider of three.
+  b.latch_power = {true, 8, 7, -1};
+  b.latch_power.key = 6;
+  b.latch_power.usb_external_power = true;
   b.buttons = {0, -1, -1, -1};  // wiki lists BOOT and does not print the GPIO
   b.talk_label = "BOOT";
   b.cancel_label = "Swipe down";
