@@ -5,14 +5,23 @@
   var SDK = window.__HERMES_PLUGIN_SDK__;
   var React = SDK.React;
   var { useCallback, useEffect, useState } = SDK.hooks;
-  var { Badge, Button, Card, CardContent, CardHeader, CardTitle } = SDK.components;
+  var { Badge, Button, Card, CardContent, CardHeader, CardTitle, Input } = SDK.components;
   var { timeAgo } = SDK.utils;
   var API = "/api/plugins/gadget";
   var latestRequest = 0;
   var activeRequest = null;
-  function apiUrl(path) {
+  function apiUrl(path, params) {
+    const query = new URLSearchParams(params);
     const profile = new URLSearchParams(window.location.search).get("profile");
-    return profile ? `${API}${path}?profile=${encodeURIComponent(profile)}` : `${API}${path}`;
+    if (profile) query.set("profile", profile);
+    const text = query.toString();
+    return text ? `${API}${path}?${text}` : `${API}${path}`;
+  }
+  function post(path, params) {
+    return SDK.fetchJSON(apiUrl(path, params), { method: "POST" }).then((r) => {
+      if (!r || !r.ok) throw new Error(r && r.error || "Hermes did not accept the change");
+      return r;
+    });
   }
   function devicesUrl() {
     return apiUrl("/devices");
@@ -57,8 +66,7 @@
     const save = useCallback(() => {
       setBusy(true);
       setError("");
-      SDK.fetchJSON(apiUrl(`/devices/${encodeURIComponent(device.id)}/diag`), { method: "POST" }).then((r) => {
-        if (!r || !r.ok) throw new Error(r && r.error || "The report could not be taken");
+      post(`/devices/${encodeURIComponent(device.id)}/diag`).then((r) => {
         const url = URL.createObjectURL(new Blob([r.text || ""], { type: "text/plain" }));
         const link = document.createElement("a");
         link.href = url;
@@ -76,8 +84,70 @@
     const cell = "px-3 py-2 text-left align-top";
     return /* @__PURE__ */ React.createElement("div", { className: "overflow-x-auto" }, /* @__PURE__ */ React.createElement("table", { className: "w-full text-sm" }, /* @__PURE__ */ React.createElement("thead", { className: "text-xs uppercase text-muted-foreground" }, /* @__PURE__ */ React.createElement("tr", null, /* @__PURE__ */ React.createElement("th", { className: cell }, "Device"), /* @__PURE__ */ React.createElement("th", { className: cell }, "Status"), /* @__PURE__ */ React.createElement("th", { className: cell }, "Battery"), /* @__PURE__ */ React.createElement("th", { className: cell }, "Board"), /* @__PURE__ */ React.createElement("th", { className: cell }, "Firmware"), /* @__PURE__ */ React.createElement("th", { className: cell }, "Last seen"), /* @__PURE__ */ React.createElement("th", { className: cell }, /* @__PURE__ */ React.createElement("span", { className: "sr-only" }, "Report")))), /* @__PURE__ */ React.createElement("tbody", null, devices.map((d) => /* @__PURE__ */ React.createElement("tr", { key: d.id, className: "border-t border-border" }, /* @__PURE__ */ React.createElement("td", { className: cell }, /* @__PURE__ */ React.createElement("div", { className: "font-medium" }, d.name || d.id), /* @__PURE__ */ React.createElement("div", { className: "font-mono text-xs text-muted-foreground" }, d.id)), /* @__PURE__ */ React.createElement("td", { className: cell }, /* @__PURE__ */ React.createElement(Status, { device: d })), /* @__PURE__ */ React.createElement("td", { className: cell }, /* @__PURE__ */ React.createElement(Battery, { battery: d.online ? d.battery : null })), /* @__PURE__ */ React.createElement("td", { className: cell }, d.board || "-"), /* @__PURE__ */ React.createElement("td", { className: cell + " font-mono" }, d.firmware || "-"), /* @__PURE__ */ React.createElement("td", { className: cell, title: fullDate(d.online ? d.connected_at : d.last_seen) }, d.online ? "now" : when(d.last_seen)), /* @__PURE__ */ React.createElement("td", { className: cell }, /* @__PURE__ */ React.createElement(SaveReport, { device: d })))))));
   }
+  function Pairing({ waiting, onChange }) {
+    const [busy, setBusy] = useState("");
+    const [error, setError] = useState("");
+    const approve = (device) => {
+      setBusy(device.id);
+      setError("");
+      post(`/pairing/${encodeURIComponent(device.id)}/approve`).catch((e) => setError(errorText(e))).finally(() => {
+        setBusy("");
+        onChange();
+      });
+    };
+    if (!waiting.length && !error) return null;
+    return /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement(CardHeader, null, /* @__PURE__ */ React.createElement(CardTitle, null, "Waiting to pair")), /* @__PURE__ */ React.createElement(CardContent, null, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-3" }, /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, "Approve a gadget only when its screen shows the same code."), waiting.map((d) => /* @__PURE__ */ React.createElement("div", { key: d.id, className: "flex flex-wrap items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "font-medium" }, d.name), /* @__PURE__ */ React.createElement("div", { className: "font-mono text-xs text-muted-foreground" }, d.id, d.board && `, ${d.board}`)), /* @__PURE__ */ React.createElement("div", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("span", { className: "font-mono" }, d.code), /* @__PURE__ */ React.createElement(Button, { size: "sm", onClick: () => approve(d), disabled: !!busy, "aria-label": `Approve ${d.name}` }, busy === d.id ? "Approving..." : "Approve")))), error && /* @__PURE__ */ React.createElement("p", { role: "alert", className: "text-sm text-destructive" }, error))));
+  }
+  var STATE_TEXT = { ok: "OK", warn: "Warning", bad: "Problem" };
+  var STATE_TONE = { ok: "success", warn: "warning", bad: "destructive" };
+  var NEW_TILE = { name: "", value: "", state: "" };
+  function Tiles({ data, onChange }) {
+    const [draft, setDraft] = useState(NEW_TILE);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState("");
+    const change = (path, params, done) => {
+      setBusy(true);
+      setError("");
+      post(path, params).then(() => {
+        if (done) done();
+      }).catch((e) => setError(errorText(e))).finally(() => {
+        setBusy(false);
+        onChange();
+      });
+    };
+    const field = (key) => (e) => {
+      const value = e.target.value;
+      setDraft((d) => ({ ...d, [key]: value }));
+    };
+    const save = (e) => {
+      e.preventDefault();
+      change("/tiles", draft, () => setDraft(NEW_TILE));
+    };
+    return /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement(CardHeader, null, /* @__PURE__ */ React.createElement(CardTitle, null, "Status tiles"), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, "Up to ", data.max, " lines every gadget shows on its dashboard. Setting a name again replaces that tile.")), /* @__PURE__ */ React.createElement(CardContent, null, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-3" }, data.tiles.map((t) => /* @__PURE__ */ React.createElement("div", { key: t.id, className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-sm" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("span", { className: "font-medium" }, t.label), t.label !== t.id && /* @__PURE__ */ React.createElement("span", { className: "font-mono text-xs text-muted-foreground" }, " ", t.id)), /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("span", null, t.value), t.state && /* @__PURE__ */ React.createElement(Badge, { tone: STATE_TONE[t.state], variant: "outline" }, STATE_TEXT[t.state]), /* @__PURE__ */ React.createElement(
+      Button,
+      {
+        variant: "outline",
+        size: "sm",
+        disabled: busy,
+        "aria-label": `Remove ${t.label}`,
+        onClick: () => change("/tiles/clear", { name: t.id })
+      },
+      "Remove"
+    )))), /* @__PURE__ */ React.createElement("form", { onSubmit: save, className: "flex flex-wrap items-end gap-2 text-sm" }, /* @__PURE__ */ React.createElement("label", { className: "flex flex-col gap-1" }, "Name", /* @__PURE__ */ React.createElement(Input, { value: draft.name, onChange: field("name"), placeholder: "nas", required: true })), /* @__PURE__ */ React.createElement("label", { className: "flex flex-col gap-1" }, "Value", /* @__PURE__ */ React.createElement(Input, { value: draft.value, onChange: field("value"), placeholder: "up", required: true })), /* @__PURE__ */ React.createElement("label", { className: "flex flex-col gap-1" }, "State", /* @__PURE__ */ React.createElement(
+      "select",
+      {
+        value: draft.state,
+        onChange: field("state"),
+        className: "h-9 border border-border bg-background px-2 text-foreground"
+      },
+      /* @__PURE__ */ React.createElement("option", { value: "" }, "None"),
+      data.states.map((s) => /* @__PURE__ */ React.createElement("option", { key: s, value: s }, STATE_TEXT[s] || s))
+    )), /* @__PURE__ */ React.createElement(Button, { type: "submit", size: "sm", disabled: busy }, busy ? "Saving..." : "Set tile")), error && /* @__PURE__ */ React.createElement("p", { role: "alert", className: "text-sm text-destructive" }, error))));
+  }
   function GadgetsPage() {
     const [data, setData] = useState(null);
+    const [waiting, setWaiting] = useState([]);
+    const [tiles, setTiles] = useState(null);
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
     const load = useCallback(() => {
@@ -86,6 +156,11 @@
       const abort = new AbortController();
       activeRequest = abort;
       const timeout = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
+      const extra = (path, show) => SDK.fetchJSON(apiUrl(path), { signal: abort.signal }).then((r) => {
+        if (request === latestRequest && r && r.ok) show(r);
+      }).catch(() => {
+      });
+      const extras = [extra("/pairing", (r) => setWaiting(r.waiting)), extra("/tiles", setTiles)];
       return SDK.fetchJSON(devicesUrl(), { signal: abort.signal }).then((d) => {
         if (request === latestRequest) {
           setData(d);
@@ -94,7 +169,7 @@
       }).catch((e) => {
         if (request === latestRequest)
           setError(abort.signal.aborted ? "The Hermes dashboard did not answer in time" : errorText(e));
-      }).finally(() => {
+      }).finally(() => Promise.all(extras)).finally(() => {
         clearTimeout(timeout);
         if (request === latestRequest) setLoading(false);
       });
@@ -115,7 +190,7 @@
     }, [load]);
     const devices = data && data.devices || [];
     const online = devices.filter((d) => d.online).length;
-    return /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-4" }, /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement(CardHeader, null, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement(CardTitle, null, "Gadgets"), /* @__PURE__ */ React.createElement(Button, { variant: "outline", size: "sm", onClick: load, disabled: loading }, "Refresh")), data && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, devices.length, " known, ", online, " online.")), /* @__PURE__ */ React.createElement(CardContent, null, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-3" }, error && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the devices: ", error), data && /* @__PURE__ */ React.createElement(GatewayNote, { gateway: data.gateway, count: devices.length }), data && !devices.length && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, "No gadgets have connected yet. Set up a board from the installer, then approve it with ", /* @__PURE__ */ React.createElement("code", null, "hermes gadget pair"), "."), devices.length > 0 && /* @__PURE__ */ React.createElement(DeviceTable, { devices })))));
+    return /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-4" }, /* @__PURE__ */ React.createElement(Pairing, { waiting, onChange: load }), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement(CardHeader, null, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement(CardTitle, null, "Gadgets"), /* @__PURE__ */ React.createElement(Button, { variant: "outline", size: "sm", onClick: load, disabled: loading }, "Refresh")), data && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, devices.length, " known, ", online, " online.")), /* @__PURE__ */ React.createElement(CardContent, null, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-3" }, error && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the devices: ", error), data && /* @__PURE__ */ React.createElement(GatewayNote, { gateway: data.gateway, count: devices.length }), data && !devices.length && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, "No gadgets have connected yet. Set up a board from the installer, then approve it here or with ", /* @__PURE__ */ React.createElement("code", null, "hermes gadget pair"), "."), devices.length > 0 && /* @__PURE__ */ React.createElement(DeviceTable, { devices })))), tiles && /* @__PURE__ */ React.createElement(Tiles, { data: tiles, onChange: load }));
   }
   window.__HERMES_PLUGINS__.register("gadget", GadgetsPage);
 })();

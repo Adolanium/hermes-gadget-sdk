@@ -198,6 +198,44 @@ def test_devices_takes_online_and_battery_from_a_fresh_status_file(api):
     assert all(d["online"] is False and d["battery"] is None for d in body["devices"])
 
 
+def test_the_tab_sets_lists_and_clears_the_tiles_the_command_line_uses(api):
+    from hermes_gadget_plugin.dashboard import MAX_TILES, TileStore
+
+    base = "/api/plugins/gadget/tiles"
+    assert api.client.get(base).json() == {"ok": True, "tiles": [], "max": MAX_TILES, "states": ["ok", "warn", "bad"]}
+    assert api.client.post(base, params={"name": "nas", "value": "up", "state": "ok", "label": "NAS"}).json()["ok"]
+    assert TileStore(api.dir).tiles() == [{"id": "nas", "label": "NAS", "value": "up", "state": "ok"}]
+    # The same name again replaces the tile; a tile set from the command line shows in the tab.
+    assert api.client.post(base, params={"name": "nas", "value": "down", "state": "bad"}).json()["ok"]
+    TileStore(api.dir).set("a/b", "1")
+    assert [(t["id"], t["value"]) for t in api.client.get(base).json()["tiles"]] == [("nas", "down"), ("a/b", "1")]
+
+    assert api.client.post(f"{base}/clear", params={"name": "a/b"}).json()["ok"]
+    assert api.client.post(f"{base}/clear", params={"name": "a/b"}).json()["ok"] is False
+    # Without a name nothing is cleared.
+    assert api.client.post(f"{base}/clear").json()["ok"] is False
+    assert [t["id"] for t in TileStore(api.dir).tiles()] == ["nas"]
+
+
+@pytest.mark.parametrize("params", [{"value": "up"}, {"name": " ", "value": "up"}, {"name": "nas", "value": " "},
+                                    {"name": "nas", "value": "up", "state": "purple"}])
+def test_the_tab_refuses_a_tile_it_cannot_show(api, params):
+    from hermes_gadget_plugin.dashboard import TileStore
+
+    answer = api.client.post("/api/plugins/gadget/tiles", params=params).json()
+    assert answer["ok"] is False and answer["error"]
+    assert TileStore(api.dir).tiles() == []
+
+
+def test_the_tab_reports_a_full_dashboard(api):
+    from hermes_gadget_plugin.dashboard import MAX_TILES
+
+    for i in range(MAX_TILES):
+        assert api.client.post("/api/plugins/gadget/tiles", params={"name": f"t{i}", "value": "x"}).json()["ok"]
+    answer = api.client.post("/api/plugins/gadget/tiles", params={"name": "more", "value": "x"}).json()
+    assert answer["ok"] is False and "clear one first" in answer["error"]
+
+
 def test_the_dashboard_folder_leaves_the_plugin_dashboard_module_importable():
     # plugin/dashboard/ (the tab) sits next to plugin/dashboard.py (the device's dashboard); the
     # gateway imports the module, and a directory without __init__.py must not shadow it.
