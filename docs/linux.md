@@ -64,7 +64,7 @@ until `sudo systemctl restart hermes-gadget`.
 
 ## Build from source
 
-On Linux, install Python 3.10 or later, a C++17 compiler, CMake and Git. For
+On Linux, install Python 3.11 or later, a C++17 compiler, CMake and Git. For
 Raspberry Pi OS:
 
 ```bash

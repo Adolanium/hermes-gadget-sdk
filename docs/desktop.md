@@ -6,7 +6,7 @@ Run the same device core as the firmware in a desktop window. Start with a scrip
 
 ## 1. Check your tools
 
-Install Python 3.10+, CMake 3.16+, Git, and a C++17 compiler on the computer that runs the simulator.
+Install Python 3.11+, CMake 3.16+, Git, and a C++17 compiler on the computer that runs the simulator.
 
 | Platform | Compiler and desktop support |
 |---|---|
