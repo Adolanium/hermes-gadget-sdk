@@ -32,6 +32,8 @@ class Bq27220 final : public Power {
   int16_t current_ma_ = 0;
   bool present_ = false;  // the last read() found the gauge
   bool on_cell_ = false;  // the cell runs the device (kOnCellMa, kOffCellMa)
+  bool on_usb_ = false;   // the cell charges, or a charge just ended
+  uint16_t last_mv_ = 0;
 };
 
 }  // namespace hg

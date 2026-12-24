@@ -2,10 +2,17 @@
 #include "port.hpp"
 
 #include <cstdlib>
+#include <string>
 
 #include "esp_log.h"
 
 namespace hgp {
+namespace {
+// "64%", or why there is none: the gauge was never told the cell's capacity.
+std::string percent_text(const hg::PowerStatus& status) {
+  return status.battery_percent ? std::to_string(*status.battery_percent) + "%" : "capacity not set";
+}
+}  // namespace
 
 Bq27220Power::Bq27220Power()
     : chip_(
@@ -38,8 +45,8 @@ bool Bq27220Power::begin(i2c_master_bus_handle_t bus) {
   } else if (status->battery_present == false) {
     ESP_LOGI("hg.power", "BQ27220 fuel gauge: no answer, no battery fitted");
   } else {
-    ESP_LOGI("hg.power", "BQ27220 fuel gauge: %u mV, %u%%, %s", status->battery_mv.value_or(0),
-             status->battery_percent.value_or(0), status->charging == true ? "charging" : "not charging");
+    ESP_LOGI("hg.power", "BQ27220 fuel gauge: %u mV, %s, %s", status->battery_mv.value_or(0),
+             percent_text(*status).c_str(), status->charging == true ? "charging" : "not charging");
   }
   return true;
 }
@@ -51,7 +58,7 @@ std::optional<hg::PowerStatus> Bq27220Power::read() {
   constexpr int kStepMa = 50, kQuietReads = 12;
   const int ma = chip_.current_ma();
   if (std::abs(ma - logged_ma_) >= kStepMa || ++quiet_reads_ >= kQuietReads) {
-    ESP_LOGI("hg.power", "battery %u mV, %d mA, %u%%", *status->battery_mv, ma, status->battery_percent.value_or(0));
+    ESP_LOGI("hg.power", "battery %u mV, %d mA, %s", *status->battery_mv, ma, percent_text(*status).c_str());
     logged_ma_ = ma;
     quiet_reads_ = 0;
   }

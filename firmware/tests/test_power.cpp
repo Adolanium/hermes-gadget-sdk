@@ -146,13 +146,40 @@ TEST("BQ27220: running from the cell holds through a lighter load and ends when 
   CHECK(fake.gauge.external_power() == true);
 }
 
-TEST("BQ27220: a gauge never told its cell's capacity gives the voltage's percentage, not its own") {
+TEST("BQ27220: USB stays known when a charge ends in a full cell, not when a load takes the charge current") {
+  FakeBq27220 fake(4180, 60, 1000, 98);
+  CHECK(fake.gauge.read()->external_power == true);
+  fake.words[0x0C] = 0;  // the charger stopped
+  for (int i = 0; i < 4; ++i) {
+    const auto status = fake.gauge.read();
+    CHECK(status->external_power == true);
+    CHECK(status->charging == false);
+  }
+  CHECK(fake.gauge.external_power() == true);
+  fake.words[0x0C] = static_cast<uint16_t>(-430);  // unplugged
+  CHECK(fake.gauge.read()->external_power == false);
+
+  FakeBq27220 busy(3800, 60, 1000, 50);  // far from full
+  CHECK(busy.gauge.read()->external_power == true);
+  busy.words[0x0C] = 0;
+  CHECK(!busy.gauge.read()->external_power);
+
+  FakeBq27220 weak(4180, 60, 1000, 98);
+  CHECK(weak.gauge.read()->external_power == true);
+  weak.words[0x0C] = static_cast<uint16_t>(-76);  // the cell helps out: not the end of a charge
+  CHECK(!weak.gauge.read()->external_power);
+  weak.words[0x0C] = 0;
+  CHECK(!weak.gauge.read()->external_power);
+}
+
+TEST("BQ27220: a gauge never told its cell's capacity gives no percentage, only the voltage") {
   FakeBq27220 fake(3840, -200, 3000, 91);
-  CHECK(fake.gauge.read()->battery_percent == uint8_t(50));
+  CHECK(!fake.gauge.read()->battery_percent);
+  CHECK(fake.gauge.read()->battery_mv == uint16_t(3840));
   fake.words[0x3C] = 1000;
   CHECK(fake.gauge.read()->battery_percent == uint8_t(91));
   fake.words[0x2C] = 0xFFFF;  // junk
-  CHECK(fake.gauge.read()->battery_percent == uint8_t(50));
+  CHECK(!fake.gauge.read()->battery_percent);
 }
 
 TEST("BQ27220: no cell reads as no battery, without a transfer, and a cell plugged in later is found") {
