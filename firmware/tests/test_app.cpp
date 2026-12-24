@@ -2669,7 +2669,12 @@ TEST("settings: hardware checks are local and prompts release the microphone") {
   r.app.console("release");
   CHECK(r.fake.mic_on);
   const int16_t samples[] = {32767, -32767, 32767, -32767};
-  r.app.on_mic_samples(samples, 4);
+  // Drawing is left to tick(): a slow panel takes longer to draw than a chunk lasts.
+  const int flushes = r.fake.flushes;
+  for (int i = 0; i < 5; ++i) r.app.on_mic_samples(samples, 4);
+  CHECK_EQ(r.fake.flushes, flushes);
+  r.advance(100);
+  CHECK(r.fake.flushes > flushes);
   CHECK_EQ(r.app.model().level, uint8_t(99));
   CHECK(r.app.model().body.find("Local only") != std::string::npos);
   CHECK(r.fake.sent_binary.empty());
