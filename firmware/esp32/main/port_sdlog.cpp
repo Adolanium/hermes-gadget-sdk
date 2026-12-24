@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include "driver/sdmmc_host.h"
 #include "esp_app_desc.h"
@@ -152,7 +153,8 @@ void SdLogger::flush() {
   }
   xSemaphoreGive(g_lock);
   if (!n) return;
-  if (std::fwrite(drain, 1, n, file_) != n || std::fflush(file_) != 0) {
+  // fsync, or FAT keeps the file's old length and a reset or power cut loses the session.
+  if (std::fwrite(drain, 1, n, file_) != n || std::fflush(file_) != 0 || fsync(fileno(file_)) != 0) {
     // The card was pulled or failed: drop the stale mount so the task mounts it again
     // when a card answers. The bytes in this batch are lost either way.
     std::fclose(file_);
