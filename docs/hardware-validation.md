@@ -819,7 +819,7 @@ contributor with the serial console (entry, capture and leaving by hand).
   - Boot, PSRAM (8 MB, 4.85 MB free with 2.9 MB recording buffer), and `diag` over USB Serial/JTAG (`uptime_s: 3054`, zero crashes).
   - `NV3031A` 320×240 landscape display orientation, colours, and backlight.
   - `CST226SE` touch polling (`152,725` reads, `0` errors, `110` touch events), top quadrature encoder (`276` edges / `65` detents), knob push, `SW3`, and `SW4`.
-  - I²C bus probe (`0x18` ES8311, `0x40` ES7210, `0x44` sensor, `0x5A` CST226SE), codec initialization (`es7210` + `es8311`), Wi-Fi STA join (`192.168.31.161`), Settings UI, calibrated battery voltage (`4056 mV` charging → `4136 mV` full), and `ognd_pwr_sup` supervisor task.
+  - I²C bus probe (`0x18` ES8311, `0x40` ES7210, `0x44` sensor, `0x5A` CST226SE), codec initialization (`es7210` + `es8311`), Wi-Fi STA join, Settings UI, calibrated battery voltage (`4056 mV` charging → `4136 mV` full), and `ognd_pwr_sup` supervisor task.
 - **Not yet checked:** end-to-end voice turn against a live Hermes gateway and OTA update. Port remains **Experimental** until the full checklist is completed.
 
 ## Support labels

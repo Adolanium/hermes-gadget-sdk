@@ -1,5 +1,8 @@
 // OpenGND S1 (SKU-01) early soft-power latch and battery safety supervisor.
 // Compiled only when CONFIG_HG_BOARD_OPENGND_S1 is enabled.
+// Adapted from components/opengnd_board_power in OpenGND/s1-firmware (Apache-2.0,
+// Copyright 2026 OpenGND Contributors) at commit a9048f3130e4983c10187c7548e28ca31036255a;
+// see NOTICE.
 //
 // Hardware safety gates (Power Standard v1.2.0):
 //   1. Early boot latch on GPIO7 (RTC_GPIO7) with rtc_gpio_hold_en() before app_main.
@@ -10,6 +13,7 @@
 #include "sdkconfig.h"
 #if CONFIG_HG_BOARD_OPENGND_S1
 
+#include <atomic>
 #include <cstdint>
 
 #include "driver/gpio.h"
@@ -57,11 +61,15 @@ constexpr uint32_t kRwdtStage1Ms = 5000;
 wdt_hal_context_t s_rwdt;
 #endif
 bool s_rwdt_armed = false;
+// The app task (Settings, an SW4 hold) cuts the latch while the supervisor feeds. A feed inside
+// rwdt_disable() would write-protect the registers again and leave an unfed watchdog running.
+portMUX_TYPE s_rwdt_lock = portMUX_INITIALIZER_UNLOCKED;
 
 void rwdt_arm() {
   const uint32_t slow_hz = rtc_clk_slow_freq_get_hz();
   const uint32_t stg0_ticks = (uint32_t)(((uint64_t)kRwdtStage0Ms * slow_hz) / 1000U);
   const uint32_t stg1_ticks = (uint32_t)(((uint64_t)kRwdtStage1Ms * slow_hz) / 1000U);
+  portENTER_CRITICAL(&s_rwdt_lock);
 #if OGND_S1_HAS_WDT_HAL
   wdt_hal_init(&s_rwdt, WDT_RWDT, 0, false);
   wdt_hal_write_protect_disable(&s_rwdt);
@@ -90,34 +98,54 @@ void rwdt_arm() {
   RTCCNTL.wdt_wprotect = 0;
 #endif
   s_rwdt_armed = true;
+  portEXIT_CRITICAL(&s_rwdt_lock);
 }
 
 void rwdt_feed() {
-  if (!s_rwdt_armed) return;
+  portENTER_CRITICAL(&s_rwdt_lock);
+  if (s_rwdt_armed) {
 #if OGND_S1_HAS_WDT_HAL
-  wdt_hal_write_protect_disable(&s_rwdt);
-  wdt_hal_feed(&s_rwdt);
-  wdt_hal_write_protect_enable(&s_rwdt);
+    wdt_hal_write_protect_disable(&s_rwdt);
+    wdt_hal_feed(&s_rwdt);
+    wdt_hal_write_protect_enable(&s_rwdt);
 #else
-  RTCCNTL.wdt_wprotect = RTC_CNTL_WDT_WKEY_VALUE;
-  RTCCNTL.wdt_feed.feed = 1;
-  RTCCNTL.wdt_wprotect = 0;
+    RTCCNTL.wdt_wprotect = RTC_CNTL_WDT_WKEY_VALUE;
+    RTCCNTL.wdt_feed.feed = 1;
+    RTCCNTL.wdt_wprotect = 0;
 #endif
+  }
+  portEXIT_CRITICAL(&s_rwdt_lock);
 }
 
 void rwdt_disable() {
-  if (!s_rwdt_armed) return;
+  portENTER_CRITICAL(&s_rwdt_lock);
+  if (s_rwdt_armed) {
 #if OGND_S1_HAS_WDT_HAL
-  wdt_hal_write_protect_disable(&s_rwdt);
-  wdt_hal_disable(&s_rwdt);
-  wdt_hal_write_protect_enable(&s_rwdt);
+    wdt_hal_write_protect_disable(&s_rwdt);
+    wdt_hal_disable(&s_rwdt);
+    wdt_hal_write_protect_enable(&s_rwdt);
 #else
-  RTCCNTL.wdt_wprotect = RTC_CNTL_WDT_WKEY_VALUE;
-  RTCCNTL.wdt_config0.en = 0;
-  RTCCNTL.wdt_wprotect = 0;
+    RTCCNTL.wdt_wprotect = RTC_CNTL_WDT_WKEY_VALUE;
+    RTCCNTL.wdt_config0.en = 0;
+    RTCCNTL.wdt_wprotect = 0;
 #endif
-  s_rwdt_armed = false;
+    s_rwdt_armed = false;
+  }
+  portEXIT_CRITICAL(&s_rwdt_lock);
 }
+
+// IO7 high, held through resets and sleep: the board stays on from the battery.
+void latch_on() {
+  rtc_gpio_hold_dis(kPwrHoldGpio);
+  rtc_gpio_init(kPwrHoldGpio);
+  rtc_gpio_set_direction(kPwrHoldGpio, RTC_GPIO_MODE_OUTPUT_ONLY);
+  rtc_gpio_set_level(kPwrHoldGpio, 1);
+  rtc_gpio_hold_en(kPwrHoldGpio);
+  gpio_deep_sleep_hold_en();
+}
+
+// The latch was cut but USB kept the chip running.
+std::atomic<bool> s_latch_cut{false};
 
 bool hard_power_off() {
   ESP_LOGW(TAG, "cutting IO7 soft-power latch");
@@ -132,6 +160,7 @@ bool hard_power_off() {
   // so the device is never left unsupervised.
   ESP_LOGI(TAG, "still powered after IO7 release (USB attached); re-arming RWDT");
   rwdt_arm();
+  s_latch_cut = true;
   return true;
 }
 
@@ -160,12 +189,26 @@ void supervisor_task(void*) {
   int64_t chord_since = -1;
   int64_t last_uvlo_ms = 0;
   int uvlo_count = 0;
+  bool sw4_up_since_cut = false;
 
   while (true) {
     rwdt_feed();
     const int64_t now = esp_timer_get_time() / 1000;
     const bool sw4 = (gpio_get_level(kSw4Gpio) == 0);
     const bool sw3 = (gpio_get_level(kSw3Gpio) == 0);
+
+    // A new SW4 press after a cut that USB outlived means the board is in use again: latch it,
+    // or unplugging USB would cut the power.
+    if (s_latch_cut) {
+      if (!sw4) {
+        sw4_up_since_cut = true;
+      } else if (sw4_up_since_cut) {
+        sw4_up_since_cut = false;
+        s_latch_cut = false;
+        latch_on();
+        ESP_LOGI(TAG, "SW4 pressed after a power-off on USB: IO7 latched again");
+      }
+    }
 
     // 150 ms clean key-release gate applies only to arming physical chords.
     if (!chords_armed) {
@@ -229,12 +272,7 @@ void supervisor_task(void*) {
 
 // Engage IO7 battery latch as early as possible during ESP-IDF startup.
 ESP_SYSTEM_INIT_FN(opengnd_s1_early_latch, CORE, BIT(0), 120) {
-  rtc_gpio_hold_dis(kPwrHoldGpio);
-  rtc_gpio_init(kPwrHoldGpio);
-  rtc_gpio_set_direction(kPwrHoldGpio, RTC_GPIO_MODE_OUTPUT_ONLY);
-  rtc_gpio_set_level(kPwrHoldGpio, 1);
-  rtc_gpio_hold_en(kPwrHoldGpio);
-  gpio_deep_sleep_hold_en();
+  latch_on();
   return ESP_OK;
 }
 

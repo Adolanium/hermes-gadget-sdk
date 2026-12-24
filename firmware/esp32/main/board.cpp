@@ -2082,7 +2082,7 @@ BoardConfig make() {
 // top quadrature rotary dial with push (GPIO 14/47/21), back key SW3 (GPIO 48),
 // power/settings key SW4 (GPIO 18), and IO7 soft-power battery latch (GPIO 7)
 // with 4:1 VBAT ADC (GPIO 5) and TP4056 CHRG_STAT (GPIO 6).
-// Pinout and NV3031A init table follow github.com/OpenGND/s1-firmware (Apache-2.0).
+// Pinout follows github.com/OpenGND/s1-firmware at a9048f31 (Apache-2.0, see NOTICE).
 BoardConfig make() {
   BoardConfig b{};
   b.name = kBoardName;

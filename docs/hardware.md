@@ -2074,4 +2074,5 @@ Or with PlatformIO: `pio run -e opengnd-s1 -t upload`.
 1. **Boot log & diag:** `nv3031a 320x240 ready`, `codecs: speaker ready, microphones ready (es7210)`, `touch ready, key off, encoder ready`, and `ognd_pwr_sup armed`.
 2. **Display & touch:** landscape 320×240 picture with normal colours; tapping and swiping follows the finger.
 3. **Controls:** rotating the top dial scrolls lists, pressing the dial acts as `KNOB` (`TALK`), `SW3` acts as `BACK` (`CANCEL`), and short-pressing `SW4` sleeps/wakes the screen.
-4. **Power off:** unplug USB, hold `SW4` for 2.5 s (or `SW4 + SW3` for 2 s / `SW4` for 4 s via the independent supervisor fallback) and verify `IO7` cuts battery power cleanly.
+4. **Power off:** unplug USB, hold `SW4` for 2.5 s (or `SW4 + SW3` for 2 s / `SW4` for 4 s via the independent supervisor fallback) and verify `IO7` cuts battery power cleanly. On USB the board keeps running after either: unplug it to turn the board off, or press `SW4` again, which latches `IO7` again, to keep using it.
+5. **Power on held:** keep `SW4` held for 5 seconds while starting from the battery. The board stays on and the screen stays lit until the next press.

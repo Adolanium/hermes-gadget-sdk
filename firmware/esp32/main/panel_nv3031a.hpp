@@ -1,5 +1,6 @@
 // NV3031A 240x320 IPS panel initialization sequence for OpenGND S1 (SKU-01).
-// Hardware register values from OpenGND/s1-firmware (Apache-2.0) at commit
+// Register table from components/opengnd_lcd_hil in OpenGND/s1-firmware (Apache-2.0,
+// Copyright 2026 OpenGND Contributors), with MADCTL (0x36) changed, at commit
 // a9048f3130e4983c10187c7548e28ca31036255a:
 //   https://github.com/OpenGND/s1-firmware/tree/a9048f3130e4983c10187c7548e28ca31036255a
 #pragma once
