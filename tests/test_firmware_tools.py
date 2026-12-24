@@ -334,6 +334,31 @@ def test_esp32s31_image_has_its_bootloader_at_0x2000(project, tmp_path, monkeypa
     assert [(b["board"], b["chip"]) for b in builds] == [("s31", "ESP32-S31")]
 
 
+def test_ws_esp32s31_touch_lcd_43c_is_released_from_idf_boards(project, tmp_path):
+    """The Waveshare ESP32-S31-Touch-LCD-4.3C is registered in IDF_BOARDS (not patched in), so its staged
+    idf.py build packages with the ESP32-S31's bootloader at 0x2000."""
+    board = "waveshare-esp32-s31-touch-lcd-4.3c"
+    out_dir = project(board, flash="16MB", target="esp32s31", idf=True,
+                      meta={"title": "Waveshare ESP32-S31-Touch-LCD-4.3C"})
+    dist = tmp_path / "dist"
+    assert _package(project, "--board", board, "--out", str(dist)) == 0
+
+    image = (dist / f"hermes-gadget-{board}-0.2.0.bin").read_bytes()
+    app = (out_dir / "firmware.bin").read_bytes()
+    bootloader = (out_dir / "bootloader.bin").read_bytes()
+    assert image[:0x2000] == b"\xff" * 0x2000
+    assert image[0x2000:0x2000 + len(bootloader)] == bootloader
+    assert image[0x20000:] == app and len(image) == 0x20000 + len(app)
+    assert (dist / f"hermes-gadget-{board}-0.2.0-app.bin").read_bytes() == app
+    manifest = json.loads((dist / "manifest.json").read_text(encoding="utf-8"))
+    build = manifest["builds"][0]
+    assert (build["board"], build["chip"], build["flash_size"], build["title"]) == (
+        board, "ESP32-S31", "16MB", "Waveshare ESP32-S31-Touch-LCD-4.3C")
+    assert build["image"]["sha256"] == hashlib.sha256(image).hexdigest()
+    sums = (dist / "SHA256SUMS").read_text(encoding="utf-8")
+    assert f"{hashlib.sha256(image).hexdigest()}  hermes-gadget-{board}-0.2.0.bin" in sums
+
+
 def _idf_build(path: Path, chip: str = "esp32p4", bootloader: str = "0x2000") -> Path:
     """An idf.py build directory: the files and the flasher_args.json that names them."""
     from fakes.fake_firmware import fake_image

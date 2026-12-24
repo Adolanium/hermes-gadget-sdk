@@ -30,11 +30,12 @@ if(IDF_TARGET STREQUAL "esp32s3")
         list(APPEND HG_CORES3_CAMERA_SOURCES "port_camera_cores3.cpp")
         list(APPEND HG_CORES3_CAMERA_REQUIRES esp32-camera)
     endif()
+    if(CONFIG_HG_BOARD_OPENGND_S1)
+        list(APPEND HG_CORES3_CAMERA_SOURCES "port_opengnd_s1.cpp")
+    endif()
 endif()
-# The RGB panel driver (ST7701 over an I/O expander) is pulled in for the chips
-# whose boards have an RGB panel. port_rgb.cpp builds only where it is
-# (HG_RGB_PANEL below): the ESP32-S31 has an RGB scanout too, but no ESP32-S31 board
-# here has an RGB panel, so its build leaves the driver out.
+# ST7701 panels need additional command-bus drivers. The S31's ST7262 uses
+# ESP-IDF's bare RGB panel driver without those components.
 if(IDF_TARGET STREQUAL "esp32s3" OR IDF_TARGET STREQUAL "esp32p4")
     list(APPEND HG_RGB_REQUIRES esp_lcd_st7701 esp_lcd_panel_io_additions)
 endif()
@@ -68,9 +69,11 @@ idf_component_register(
         "port_sdlog.cpp"
         "port_power.cpp"
         "port_power_cw2017.cpp"
+        "port_power_bq27220.cpp"
         "port_latch_power.cpp"
         "port_opus.cpp"
         "../../drivers/axp2101.cpp"
+        "../../drivers/bq27220.cpp"
         "../../drivers/cores3.cpp"
         "../../drivers/sticks3.cpp"
         "../../drivers/stopwatch.cpp"
@@ -126,6 +129,6 @@ idf_component_register(
 # can turn them on without a rebuild. A line below its tag's level is skipped at run
 # time. Only this component: ESP-IDF's and the managed components' debug lines stay out.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=ESP_LOG_DEBUG)
-if(HG_RGB_REQUIRES)
+if(HG_RGB_REQUIRES OR CONFIG_HG_BOARD_WS_ESP32S31_TOUCH_LCD_43C)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE HG_RGB_PANEL=1)
 endif()

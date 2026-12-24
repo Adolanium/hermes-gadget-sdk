@@ -1,0 +1,353 @@
+diff -ruN a/tailtiny/src/ml_wg_mgr.c b/tailtiny/src/ml_wg_mgr.c
+--- a/tailtiny/src/ml_wg_mgr.c
++++ b/tailtiny/src/ml_wg_mgr.c
+@@ -310,7 +310,8 @@
+     netif->next = netif_list;
+     netif_list = netif;
+ 
+-    /* Bring interface up */
++    // Bring interface up. Hermes gadget patch: ESP-IDF's netif status callback takes
++    // netif->state for an esp_netif_t*, so it stays NULL (see wireguardif_device()).
+     netif_set_up(netif);
+     netif_set_link_up(netif);
+ 
+@@ -413,7 +414,7 @@
+ 
+     /* Verify WG device public key matches our expected key */
+     {
+-        struct wireguard_device *dev = (struct wireguard_device *)netif->state;
++        struct wireguard_device *dev = wireguardif_device(netif);
+         if (dev) {
+             bool match = (memcmp(dev->public_key, ml->wg_public_key, 32) == 0);
+             ESP_LOGI(TAG, "WG device pubkey: %02x%02x%02x%02x... %s ml->wg_public_key",
+@@ -731,7 +732,7 @@
+             p->wg_peer_index = wg_peer_idx;
+ 
+             /* Verify the WG internal peer key matches what we passed */
+-            struct wireguard_device *dev = (struct wireguard_device *)netif->state;
++            struct wireguard_device *dev = wireguardif_device(netif);
+             if (dev && wg_peer_idx < WIREGUARD_MAX_PEERS) {
+                 struct wireguard_peer *wp = &dev->peers[wg_peer_idx];
+                 bool key_match = (memcmp(wp->public_key, p->public_key, 32) == 0);
+@@ -1265,7 +1266,7 @@
+                          * If handshake succeeds, the response handler will
+                          * establish the session regardless of active flag. */
+                         {
+-                            struct wireguard_device *dev = (struct wireguard_device *)netif->state;
++                            struct wireguard_device *dev = wireguardif_device(netif);
+                             if (dev && p->wg_peer_index < WIREGUARD_MAX_PEERS) {
+                                 dev->peers[p->wg_peer_index].active = false;
+                             }
+@@ -1439,7 +1440,7 @@
+     }
+ 
+     struct netif *netif = (struct netif *)ml->wg_netif;
+-    void *device = netif->state;
++    void *device = wireguardif_device(netif);
+     if (!device) {
+         free(pkt->data);
+         return;
+@@ -1665,7 +1666,7 @@
+     bool up = wireguardif_peer_is_up(netif, (u8_t)p->wg_peer_index, &cur_ip, &cur_port) == ERR_OK;
+     if (up) {
+         /* Verify WG internal peer key matches our DISCO peer */
+-        struct wireguard_device *dev = (struct wireguard_device *)netif->state;
++        struct wireguard_device *dev = wireguardif_device(netif);
+         if (dev && p->wg_peer_index < WIREGUARD_MAX_PEERS) {
+             struct wireguard_peer *wp = &dev->peers[p->wg_peer_index];
+             bool key_match = (memcmp(wp->public_key, p->public_key, 32) == 0);
+diff -ruN a/tailtiny/src/ml_zerocopy.c b/tailtiny/src/ml_zerocopy.c
+--- a/tailtiny/src/ml_zerocopy.c
++++ b/tailtiny/src/ml_zerocopy.c
+@@ -114,7 +114,7 @@
+     } else if (len >= 4 && ml->wg_netif) {
+         /* WireGuard → ZERO COPY direct injection */
+         struct netif *wg_netif = (struct netif *)ml->wg_netif;
+-        void *device = wg_netif->state;
++        void *device = wireguardif_device(wg_netif);
+         if (device) {
+             /* wireguardif_network_rx takes ownership of pbuf */
+             wireguardif_network_rx(device, NULL, p, addr, port);
+diff -ruN a/wireguard_lwip/src/wireguardif.c b/wireguard_lwip/src/wireguardif.c
+--- a/wireguard_lwip/src/wireguardif.c
++++ b/wireguard_lwip/src/wireguardif.c
+@@ -71,6 +71,17 @@
+ // Flag to disable internal UDP socket binding (for magicsock mode)
+ static bool g_disable_socket_bind = false;
+ 
++// Hermes gadget patch: the interface's device. It isn't kept in netif->state: ESP-IDF's lwIP
++// status callback takes that for an esp_netif_t* and dereferences it whenever the interface or
++// its link goes up or down. Hiding it only around those calls would let another task read NULL
++// meanwhile, so netif->state is NULL from wireguardif_init() on. There is one WireGuard interface.
++static struct netif *s_device_netif = NULL;
++static struct wireguard_device *s_device = NULL;
++
++struct wireguard_device *wireguardif_device(const struct netif *netif) {
++	return (netif && netif == s_device_netif) ? s_device : NULL;
++}
++
+ void wireguardif_disable_socket_bind(void) {
+ 	g_disable_socket_bind = true;
+ }
+@@ -406,7 +417,7 @@
+ 
+ // Call without the device lock.
+ static err_t wireguardif_output_to_peer(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr, struct wireguard_peer *peer) {
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	struct pbuf *pbuf = NULL;
+ 	struct wg_endpoint ep;
+ 	WG_LOCK(device);
+@@ -418,7 +429,7 @@
+ // This is used as the output function for the Wireguard netif
+ // The ipaddr here is the one inside the VPN which we use to lookup the correct peer/endpoint
+ static err_t wireguardif_output(struct netif *netif, struct pbuf *q, const ip4_addr_t *ipaddr) {
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	// Send to peer that matches dest IP
+ 	// Convert ip4_addr_t to ip_addr_t for lookup
+ 	ip_addr_t addr;
+@@ -987,10 +998,10 @@
+ // Builds the initiation under the device lock and sends it after.
+ // Call without the lock.
+ static err_t wireguard_start_handshake(struct netif *netif, struct wireguard_peer *peer) {
+-	if (!netif || !netif->state) {
++	if (!wireguardif_device(netif)) {
+ 		return ERR_ARG;
+ 	}
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	err_t result;
+ 	struct pbuf *pbuf;
+ 	struct message_handshake_initiation msg;
+@@ -1027,8 +1038,8 @@
+ 
+ static err_t wireguardif_lookup_peer(struct netif *netif, u8_t peer_index, struct wireguard_peer **out) {
+ 	LWIP_ASSERT("netif != NULL", (netif != NULL));
+-	LWIP_ASSERT("state != NULL", (netif->state != NULL));
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	LWIP_ASSERT("device != NULL", (wireguardif_device(netif) != NULL));
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	struct wireguard_peer *peer = NULL;
+ 	err_t result;
+ 
+@@ -1048,7 +1059,7 @@
+ 
+ err_t wireguardif_connect(struct netif *netif, u8_t peer_index) {
+ 	struct wireguard_peer *peer;
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	WG_LOCK(device);
+ 	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
+ 	if (result == ERR_OK) {
+@@ -1073,7 +1084,7 @@
+ 
+ err_t wireguardif_disconnect(struct netif *netif, u8_t peer_index) {
+ 	struct wireguard_peer *peer;
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	WG_LOCK(device);
+ 	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
+ 	if (result == ERR_OK) {
+@@ -1099,7 +1110,7 @@
+ 
+ err_t wireguardif_peer_is_up(struct netif *netif, u8_t peer_index, ip_addr_t *current_ip, u16_t *current_port) {
+ 	struct wireguard_peer *peer;
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	WG_LOCK(device);
+ 	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
+ 	if (result == ERR_OK) {
+@@ -1121,7 +1132,7 @@
+ 
+ err_t wireguardif_remove_peer(struct netif *netif, u8_t peer_index) {
+ 	struct wireguard_peer *peer;
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	WG_LOCK(device);
+ 	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
+ 	if (result == ERR_OK) {
+@@ -1134,10 +1145,10 @@
+ }
+ 
+ void wireguardif_shutdown(struct netif *netif) {
+-	if (!netif || !netif->state) {
++	if (!wireguardif_device(netif)) {
+ 		return;
+ 	}
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 
+ 	// Cancel the periodic timer BEFORE freeing any resources
+ 	// This prevents use-after-free in wireguardif_tmr callback
+@@ -1145,11 +1156,12 @@
+ }
+ 
+ void wireguardif_free_device(struct netif *netif) {
+-	if (!netif || !netif->state) {
++	if (!wireguardif_device(netif)) {
+ 		return;
+ 	}
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
+-	netif->state = NULL;
++	struct wireguard_device *device = wireguardif_device(netif);
++	s_device = NULL;
++	s_device_netif = NULL;
+ 	void *lock = device->lock;
+ 	// Private key, session keys and handshake state
+ 	memset(device, 0, sizeof(*device));
+@@ -1159,7 +1171,7 @@
+ 
+ err_t wireguardif_update_endpoint(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, u16_t port) {
+ 	struct wireguard_peer *peer;
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	WG_LOCK(device);
+ 	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
+ 	if (result == ERR_OK) {
+@@ -1173,7 +1185,7 @@
+ 
+ bool wireguardif_clear_endpoint(struct netif *netif, u8_t peer_index) {
+ 	struct wireguard_peer *peer;
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	bool cleared = false;
+ 	WG_LOCK(device);
+ 	if (wireguardif_lookup_peer(netif, peer_index, &peer) == ERR_OK) {
+@@ -1191,9 +1203,9 @@
+ 
+ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t *peer_index) {
+ 	LWIP_ASSERT("netif != NULL", (netif != NULL));
+-	LWIP_ASSERT("state != NULL", (netif->state != NULL));
++	LWIP_ASSERT("device != NULL", (wireguardif_device(netif) != NULL));
+ 	LWIP_ASSERT("p != NULL", (p != NULL));
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	err_t result;
+ 	uint8_t public_key[WIREGUARD_PUBLIC_KEY_LEN];
+ 	size_t public_key_len = sizeof(public_key);
+@@ -1403,12 +1415,12 @@
+ }
+ 
+ void wireguardif_periodic(struct netif *netif) {
+-	if (!netif || !netif->state) {
++	if (!wireguardif_device(netif)) {
+ 		return;
+ 	}
+ 	// Perform the same work as wireguardif_tmr but from the caller's task context,
+ 	// avoiding heavy crypto (X25519, ChaCha20-Poly1305) on the lwIP TCPIP thread.
+-	wireguardif_run_timers((struct wireguard_device *)netif->state);
++	wireguardif_run_timers(wireguardif_device(netif));
+ }
+ 
+ err_t wireguardif_init(struct netif *netif) {
+@@ -1425,6 +1437,10 @@
+ 	// We need to initialise the wireguard module
+ 	wireguard_init();
+ 
++	if (s_device) {
++		return ERR_USE;
++	}
++
+ 	if (netif && netif->state) {
+ 
+ 		// The init data is passed into the netif_add call as the 'state' - we will replace this with our private state data
+@@ -1451,7 +1467,8 @@
+ #if LWIP_CHECKSUM_CTRL_PER_NETIF
+ 						NETIF_SET_CHECKSUM_CTRL(netif, NETIF_CHECKSUM_ENABLE_ALL);
+ #endif
+-						netif->state = device;
++						s_device_netif = netif;
++						s_device = device;
+ 						netif->name[0] = 'w';
+ 						netif->name[1] = 'g';
+ 						netif->output = wireguardif_output;
+@@ -1499,7 +1516,8 @@
+ #if LWIP_CHECKSUM_CTRL_PER_NETIF
+ 								NETIF_SET_CHECKSUM_CTRL(netif, NETIF_CHECKSUM_ENABLE_ALL);
+ #endif
+-								netif->state = device;
++								s_device_netif = netif;
++								s_device = device;
+ 								netif->name[0] = 'w';
+ 								netif->name[1] = 'g';
+ 								netif->output = wireguardif_output;
+@@ -1559,8 +1577,8 @@
+ 
+ void wireguardif_set_derp_output(struct netif *netif, wireguard_derp_output_fn fn, void *ctx) {
+ 	LWIP_ASSERT("netif != NULL", (netif != NULL));
+-	LWIP_ASSERT("state != NULL", (netif->state != NULL));
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	LWIP_ASSERT("device != NULL", (wireguardif_device(netif) != NULL));
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	if (device->valid) {
+ 		device->derp_output_fn = fn;
+ 		device->derp_output_ctx = ctx;
+@@ -1569,8 +1587,8 @@
+ 
+ void wireguardif_set_udp_output(struct netif *netif, wireguard_udp_output_fn fn, void *ctx) {
+ 	LWIP_ASSERT("netif != NULL", (netif != NULL));
+-	LWIP_ASSERT("state != NULL", (netif->state != NULL));
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	LWIP_ASSERT("device != NULL", (wireguardif_device(netif) != NULL));
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	if (device->valid) {
+ 		device->udp_output_fn = fn;
+ 		device->udp_output_ctx = ctx;
+@@ -1580,8 +1598,8 @@
+ 
+ void wireguardif_force_derp_output(struct netif *netif, bool force) {
+ 	LWIP_ASSERT("netif != NULL", (netif != NULL));
+-	LWIP_ASSERT("state != NULL", (netif->state != NULL));
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	LWIP_ASSERT("device != NULL", (wireguardif_device(netif) != NULL));
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	if (device->valid) {
+ 		device->force_derp_output = force;
+ 		printf("[WG] force_derp_output=%d\n", force);
+@@ -1590,7 +1608,7 @@
+ 
+ err_t wireguardif_connect_derp(struct netif *netif, u8_t peer_index) {
+ 	struct wireguard_peer *peer;
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 	WG_LOCK(device);
+ 	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
+ 	if (result == ERR_OK) {
+@@ -1618,11 +1636,11 @@
+ 
+ err_t wireguardif_inject_packet(struct netif *netif, uint32_t src_ip, uint16_t src_port,
+                                  const uint8_t *data, size_t len) {
+-	if (!netif || !netif->state || !data || len == 0) {
++	if (!wireguardif_device(netif) || !data || len == 0) {
+ 		return ERR_ARG;
+ 	}
+ 
+-	struct wireguard_device *device = (struct wireguard_device *)netif->state;
++	struct wireguard_device *device = wireguardif_device(netif);
+ 
+ 	// Allocate a pbuf for the data
+ 	struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, len, PBUF_RAM);
+diff -ruN a/wireguard_lwip/src/wireguardif.h b/wireguard_lwip/src/wireguardif.h
+--- a/wireguard_lwip/src/wireguardif.h
++++ b/wireguard_lwip/src/wireguardif.h
+@@ -107,6 +107,10 @@
+ // Initialise a new WireGuard network interface (netif)
+ err_t wireguardif_init(struct netif *netif);
+ 
++// The interface's device, NULL before wireguardif_init() and after wireguardif_free_device().
++// Hermes gadget patch: netif->state stays NULL, because ESP-IDF takes it for an esp_netif_t*.
++struct wireguard_device *wireguardif_device(const struct netif *netif);
++
+ // Helper to initialise the peer struct with defaults
+ void wireguardif_peer_init(struct wireguardif_peer *peer);
+ 
+@@ -121,7 +125,7 @@
+ err_t wireguardif_update_endpoint(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, u16_t port);
+ 
+ // Free the device (keys wiped) once the netif is out of lwIP's list and
+-// nothing calls into it any more. netif->state is NULL afterwards.
++// nothing calls into it any more. wireguardif_device() is NULL afterwards.
+ void wireguardif_free_device(struct netif *netif);
+ 
+ // Forget the peer's direct endpoint (current and "connect" one), so its packets

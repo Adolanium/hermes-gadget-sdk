@@ -136,6 +136,10 @@ bool I2sSpeaker::begin(const I2sSpeakerConfig& cfg) {
   chan.auto_clear = true;  // silence on underrun instead of repeating the last buffer
   if (i2s_new_channel(&chan, &tx_, nullptr) != ESP_OK) return false;
   i2s_std_config_t std_cfg = std_config(rate_, I2S_DATA_BIT_WIDTH_16BIT, cfg.bclk, cfg.ws, cfg.dout, -1);
+  if (cfg.slot32) {
+    std_cfg.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_32BIT;
+    std_cfg.slot_cfg.ws_width = 32;
+  }
   if (i2s_channel_init_std_mode(tx_, &std_cfg) != ESP_OK) return false;
   uint8_t* storage = static_cast<uint8_t*>(heap_caps_malloc(kSpeakerBuffer + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
   static StaticStreamBuffer_t control;
@@ -231,7 +235,8 @@ void I2sSpeaker::task(void* arg) {
     int vol = self->volume_.load();
     for (size_t i = 0; i < n; ++i) chunk[i] = static_cast<int16_t>(chunk[i] * vol / 100);
     size_t written = 0;
-    i2s_channel_write(self->tx_, chunk, n * sizeof(int16_t), &written, pdMS_TO_TICKS(200));
+    // The timeout is in ms, not ticks: one shorter than a DMA buffer (15 ms at 16 kHz) drops samples.
+    i2s_channel_write(self->tx_, chunk, n * sizeof(int16_t), &written, 200);
   }
 }
 

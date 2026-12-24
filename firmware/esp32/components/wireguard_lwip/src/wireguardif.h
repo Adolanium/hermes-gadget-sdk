@@ -107,6 +107,10 @@ struct wireguardif_peer {
 // Initialise a new WireGuard network interface (netif)
 err_t wireguardif_init(struct netif *netif);
 
+// The interface's device, NULL before wireguardif_init() and after wireguardif_free_device().
+// Hermes gadget patch: netif->state stays NULL, because ESP-IDF takes it for an esp_netif_t*.
+struct wireguard_device *wireguardif_device(const struct netif *netif);
+
 // Helper to initialise the peer struct with defaults
 void wireguardif_peer_init(struct wireguardif_peer *peer);
 
@@ -121,7 +125,7 @@ err_t wireguardif_remove_peer(struct netif *netif, u8_t peer_index);
 err_t wireguardif_update_endpoint(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, u16_t port);
 
 // Free the device (keys wiped) once the netif is out of lwIP's list and
-// nothing calls into it any more. netif->state is NULL afterwards.
+// nothing calls into it any more. wireguardif_device() is NULL afterwards.
 void wireguardif_free_device(struct netif *netif);
 
 // Forget the peer's direct endpoint (current and "connect" one), so its packets
