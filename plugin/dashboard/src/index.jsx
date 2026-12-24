@@ -28,19 +28,27 @@ function apiUrl(path, params) {
 }
 
 // Every POST route answers {ok, error}: a refusal is an answer, not an HTTP error.
-function post(path, params) {
-  return SDK.fetchJSON(apiUrl(path, params), { method: "POST" }).then((r) => {
-    if (!r || !r.ok) throw new Error((r && r.error) || "Hermes did not accept the change");
-    return r;
-  });
+function post(path, params, timeoutMs = REQUEST_TIMEOUT_MS) {
+  const abort = new AbortController();
+  const timeout = setTimeout(() => abort.abort(), timeoutMs);
+  return SDK.fetchJSON(apiUrl(path, params), { method: "POST", signal: abort.signal })
+    .then((r) => {
+      if (!r || !r.ok) throw new Error((r && r.error) || "Hermes did not accept the change");
+      return r;
+    })
+    .catch((e) => { throw abort.signal.aborted ? new Error(TIMED_OUT) : e; })
+    .finally(() => clearTimeout(timeout));
 }
 
 function devicesUrl() {
   return apiUrl("/devices");
 }
 const REFRESH_MS = 10000;
-// The SDK's fetch has no timeout: a request that never answers would stop the polling for good.
+// The SDK's fetch has no timeout: a request that never answers would stop the polling for good,
+// or leave a button disabled.
 const REQUEST_TIMEOUT_MS = 15000;
+const REPORT_TIMEOUT_MS = 60000;  // the device collects its report first
+const TIMED_OUT = "The Hermes dashboard did not answer in time";
 
 function errorText(err) {
   return String((err && err.message) || err).replace(/^Error:\s*/, "");
@@ -95,7 +103,7 @@ function SaveReport({ device }) {
   const save = useCallback(() => {
     setBusy(true);
     setError("");
-    post(`/devices/${encodeURIComponent(device.id)}/diag`)
+    post(`/devices/${encodeURIComponent(device.id)}/diag`, undefined, REPORT_TIMEOUT_MS)
       .then((r) => {
         const url = URL.createObjectURL(new Blob([r.text || ""], { type: "text/plain" }));
         const link = document.createElement("a");
@@ -274,6 +282,7 @@ function GadgetsPage() {
   const [data, setData] = useState(null);
   const [waiting, setWaiting] = useState([]);
   const [tiles, setTiles] = useState(null);
+  const [failed, setFailed] = useState({});  // why pairing or tiles could not be loaded
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -284,17 +293,23 @@ function GadgetsPage() {
     const abort = new AbortController();
     activeRequest = abort;
     const timeout = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
-    // The devices are the page; pairing and tiles are extras that keep their last answer when they fail.
-    const extra = (path, show) => SDK.fetchJSON(apiUrl(path), { signal: abort.signal })
-      .then((r) => { if (request === latestRequest && r && r.ok) show(r); })
-      .catch(() => {});
-    const extras = [extra("/pairing", (r) => setWaiting(r.waiting)), extra("/tiles", setTiles)];
+    // The devices are the page; pairing and tiles keep their last answer when they fail, and say so.
+    const extra = (path, name, show) => SDK.fetchJSON(apiUrl(path), { signal: abort.signal })
+      .then((r) => {
+        if (!r || !r.ok) throw new Error((r && r.error) || "Hermes gave no answer");
+        if (request === latestRequest) { show(r); setFailed((f) => ({ ...f, [name]: "" })); }
+      })
+      .catch((e) => {
+        if (request === latestRequest)
+          setFailed((f) => ({ ...f, [name]: abort.signal.aborted ? TIMED_OUT : errorText(e) }));
+      });
+    const extras = [extra("/pairing", "pairing", (r) => setWaiting(r.waiting)), extra("/tiles", "tiles", setTiles)];
     return SDK.fetchJSON(devicesUrl(), { signal: abort.signal })
       .then((d) => { if (request === latestRequest) { setData(d); setError(""); } })
       .catch((e) => {
         // The SDK wraps an abort before the response headers in its own error, so ask the signal.
         if (request === latestRequest)
-          setError(abort.signal.aborted ? "The Hermes dashboard did not answer in time" : errorText(e));
+          setError(abort.signal.aborted ? TIMED_OUT : errorText(e));
       })
       .finally(() => Promise.all(extras))
       .finally(() => {
@@ -340,6 +355,10 @@ function GadgetsPage() {
         <CardContent>
           <div className="flex flex-col gap-3">
             {error && <p className="text-sm text-destructive">Could not load the devices: {error}</p>}
+            {failed.pairing && (
+              <p className="text-sm text-destructive">Could not load the gadgets waiting to pair: {failed.pairing}</p>
+            )}
+            {failed.tiles && <p className="text-sm text-destructive">Could not load the status tiles: {failed.tiles}</p>}
             {data && <GatewayNote gateway={data.gateway} count={devices.length} />}
             {data && !devices.length && (
               <p className="text-sm text-muted-foreground">

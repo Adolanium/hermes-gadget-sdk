@@ -17,17 +17,23 @@
     const text = query.toString();
     return text ? `${API}${path}?${text}` : `${API}${path}`;
   }
-  function post(path, params) {
-    return SDK.fetchJSON(apiUrl(path, params), { method: "POST" }).then((r) => {
+  function post(path, params, timeoutMs = REQUEST_TIMEOUT_MS) {
+    const abort = new AbortController();
+    const timeout = setTimeout(() => abort.abort(), timeoutMs);
+    return SDK.fetchJSON(apiUrl(path, params), { method: "POST", signal: abort.signal }).then((r) => {
       if (!r || !r.ok) throw new Error(r && r.error || "Hermes did not accept the change");
       return r;
-    });
+    }).catch((e) => {
+      throw abort.signal.aborted ? new Error(TIMED_OUT) : e;
+    }).finally(() => clearTimeout(timeout));
   }
   function devicesUrl() {
     return apiUrl("/devices");
   }
   var REFRESH_MS = 1e4;
   var REQUEST_TIMEOUT_MS = 15e3;
+  var REPORT_TIMEOUT_MS = 6e4;
+  var TIMED_OUT = "The Hermes dashboard did not answer in time";
   function errorText(err) {
     return String(err && err.message || err).replace(/^Error:\s*/, "");
   }
@@ -66,7 +72,7 @@
     const save = useCallback(() => {
       setBusy(true);
       setError("");
-      post(`/devices/${encodeURIComponent(device.id)}/diag`).then((r) => {
+      post(`/devices/${encodeURIComponent(device.id)}/diag`, void 0, REPORT_TIMEOUT_MS).then((r) => {
         const url = URL.createObjectURL(new Blob([r.text || ""], { type: "text/plain" }));
         const link = document.createElement("a");
         link.href = url;
@@ -148,6 +154,7 @@
     const [data, setData] = useState(null);
     const [waiting, setWaiting] = useState([]);
     const [tiles, setTiles] = useState(null);
+    const [failed, setFailed] = useState({});
     const [error, setError] = useState("");
     const [loading, setLoading] = useState(false);
     const load = useCallback(() => {
@@ -156,11 +163,17 @@
       const abort = new AbortController();
       activeRequest = abort;
       const timeout = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
-      const extra = (path, show) => SDK.fetchJSON(apiUrl(path), { signal: abort.signal }).then((r) => {
-        if (request === latestRequest && r && r.ok) show(r);
-      }).catch(() => {
+      const extra = (path, name, show) => SDK.fetchJSON(apiUrl(path), { signal: abort.signal }).then((r) => {
+        if (!r || !r.ok) throw new Error(r && r.error || "Hermes gave no answer");
+        if (request === latestRequest) {
+          show(r);
+          setFailed((f) => ({ ...f, [name]: "" }));
+        }
+      }).catch((e) => {
+        if (request === latestRequest)
+          setFailed((f) => ({ ...f, [name]: abort.signal.aborted ? TIMED_OUT : errorText(e) }));
       });
-      const extras = [extra("/pairing", (r) => setWaiting(r.waiting)), extra("/tiles", setTiles)];
+      const extras = [extra("/pairing", "pairing", (r) => setWaiting(r.waiting)), extra("/tiles", "tiles", setTiles)];
       return SDK.fetchJSON(devicesUrl(), { signal: abort.signal }).then((d) => {
         if (request === latestRequest) {
           setData(d);
@@ -168,7 +181,7 @@
         }
       }).catch((e) => {
         if (request === latestRequest)
-          setError(abort.signal.aborted ? "The Hermes dashboard did not answer in time" : errorText(e));
+          setError(abort.signal.aborted ? TIMED_OUT : errorText(e));
       }).finally(() => Promise.all(extras)).finally(() => {
         clearTimeout(timeout);
         if (request === latestRequest) setLoading(false);
@@ -190,7 +203,7 @@
     }, [load]);
     const devices = data && data.devices || [];
     const online = devices.filter((d) => d.online).length;
-    return /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-4" }, /* @__PURE__ */ React.createElement(Pairing, { waiting, onChange: load }), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement(CardHeader, null, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement(CardTitle, null, "Gadgets"), /* @__PURE__ */ React.createElement(Button, { variant: "outline", size: "sm", onClick: load, disabled: loading }, "Refresh")), data && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, devices.length, " known, ", online, " online.")), /* @__PURE__ */ React.createElement(CardContent, null, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-3" }, error && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the devices: ", error), data && /* @__PURE__ */ React.createElement(GatewayNote, { gateway: data.gateway, count: devices.length }), data && !devices.length && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, "No gadgets have connected yet. Set up a board from the installer, then approve it here or with ", /* @__PURE__ */ React.createElement("code", null, "hermes gadget pair"), "."), devices.length > 0 && /* @__PURE__ */ React.createElement(DeviceTable, { devices })))), tiles && /* @__PURE__ */ React.createElement(Tiles, { data: tiles, onChange: load }));
+    return /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-4" }, /* @__PURE__ */ React.createElement(Pairing, { waiting, onChange: load }), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement(CardHeader, null, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement(CardTitle, null, "Gadgets"), /* @__PURE__ */ React.createElement(Button, { variant: "outline", size: "sm", onClick: load, disabled: loading }, "Refresh")), data && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, devices.length, " known, ", online, " online.")), /* @__PURE__ */ React.createElement(CardContent, null, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-3" }, error && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the devices: ", error), failed.pairing && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the gadgets waiting to pair: ", failed.pairing), failed.tiles && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the status tiles: ", failed.tiles), data && /* @__PURE__ */ React.createElement(GatewayNote, { gateway: data.gateway, count: devices.length }), data && !devices.length && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, "No gadgets have connected yet. Set up a board from the installer, then approve it here or with ", /* @__PURE__ */ React.createElement("code", null, "hermes gadget pair"), "."), devices.length > 0 && /* @__PURE__ */ React.createElement(DeviceTable, { devices })))), tiles && /* @__PURE__ */ React.createElement(Tiles, { data: tiles, onChange: load }));
   }
   window.__HERMES_PLUGINS__.register("gadget", GadgetsPage);
 })();
