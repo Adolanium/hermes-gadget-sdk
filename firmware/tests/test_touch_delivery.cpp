@@ -71,3 +71,23 @@ TEST("touch delivery: a tap that came and went while the queue was full leaves n
   d.flush(q);
   CHECK_EQ(q.sent, std::string("d1 u "));
 }
+
+TEST("touch delivery: a refused touch is not sent once reads fail, nor is a lift for it") {
+  hg::TouchDelivery<Sample> d;
+  Queue q;
+  q.full = true;
+  d.offer({true, 1});
+  d.flush(q);
+  q.full = false;
+  d.read_failed();
+  d.flush(q);
+  d.offer({false, 0});  // the port gives up on the held touch
+  d.flush(q);
+  CHECK_EQ(q.sent, std::string(""));
+  d.offer({true, 2});  // reads work again, finger still down
+  d.flush(q);
+  d.read_failed();
+  d.offer({false, 0});  // a lift the app is owed still goes out
+  d.flush(q);
+  CHECK_EQ(q.sent, std::string("d2 u "));
+}

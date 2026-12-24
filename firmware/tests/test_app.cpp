@@ -2677,6 +2677,15 @@ TEST("settings: hardware checks are local and prompts release the microphone") {
   r.advance(100);
   CHECK(r.fake.flushes > flushes);
   CHECK_EQ(r.app.model().level, uint8_t(99));
+  // A sound shorter than the time between two redraws still shows, then the level falls again.
+  const int16_t silence[] = {0, 0, 0, 0};
+  r.app.on_mic_samples(silence, 4);
+  r.advance(100);
+  CHECK_EQ(r.app.model().level, uint8_t(0));
+  r.app.on_mic_samples(samples, 4);
+  r.app.on_mic_samples(silence, 4);
+  r.advance(100);
+  CHECK_EQ(r.app.model().level, uint8_t(99));
   CHECK(r.app.model().body.find("Local only") != std::string::npos);
   CHECK(r.fake.sent_binary.empty());
   CHECK(r.fake.last("audio.start") == nullptr);
