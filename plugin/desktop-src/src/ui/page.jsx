@@ -407,6 +407,7 @@ export function GadgetsPage({ rest, storage }) {
   const [waiting, setWaiting] = useState([])
   const [selected, setSelected] = useState(null)
   const [approving, setApproving] = useState(null)
+  const [refusal, setRefusal] = useState('')
   const [virtualId, setVirtualId] = useState(null)
   const now = useNow(1000)
   const t = useStrings()
@@ -426,8 +427,12 @@ export function GadgetsPage({ rest, storage }) {
 
   const approve = async ({ id, code }) => {
     setApproving(id)
+    setRefusal('')
     try {
-      await rest(`/pairing/${id}/approve?code=${encodeURIComponent(code)}`, { method: 'POST' })
+      const answer = await rest(`/pairing/${id}/approve?code=${encodeURIComponent(code)}`, { method: 'POST' })
+      if (!answer?.ok) setRefusal(answer?.error || 'Hermes did not approve the gadget.')
+    } catch (err) {
+      setRefusal(String(err?.message ?? err))
     } finally {
       setApproving(null)
     }
@@ -455,7 +460,7 @@ export function GadgetsPage({ rest, storage }) {
         <div className="hg-grid">
           <VirtualGadget rest={rest} storage={storage} info={info} onDevice={setVirtualId} />
           <aside className="hg-list">
-            {waiting.length ? (
+            {waiting.length || refusal ? (
               <section className="hg-panel">
                 <h2>Waiting to pair</h2>
                 <div className="hg-list">
@@ -472,6 +477,7 @@ export function GadgetsPage({ rest, storage }) {
                     </div>
                   ))}
                 </div>
+                {refusal ? <div className="hg-result" role="alert">{refusal}</div> : null}
               </section>
             ) : null}
             <section className="hg-panel">
