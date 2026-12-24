@@ -2387,7 +2387,11 @@ void App::cancel_turn() {
 
 void App::on_mic_samples(const int16_t* samples, size_t count) {
   if (hardware_check_ == HardwareCheck::Microphone) {
-    level_ = level_percent(rms(samples, count));  // tick() draws it: a redraw per chunk can take longer than the chunk
+    // tick() draws it: a redraw per chunk can take longer than the chunk. Until then keep the loudest,
+    // or a short sound between two redraws would never show.
+    const uint8_t level = level_percent(rms(samples, count));
+    level_ = level_drawn_ ? level : std::max(level_, level);
+    level_drawn_ = false;
     return;
   }
   if (mode_ != Mode::Listening || count == 0 || cancel_revoked_recording()) return;
@@ -2984,6 +2988,7 @@ void App::update_model() {
   m.caption_lines = 1;
   m.scroll = scroll_;
   m.level = level_;
+  level_drawn_ = true;
   m.speaking = speaking();
   m.color_test = false;
   m.settings_hold = settings_hold_live();

@@ -940,6 +940,7 @@ class App {
   int scroll_ = -1;
   uint32_t page_at_ = 0;  // when long text turns its next page
   uint8_t level_ = 0;
+  bool level_drawn_ = true;  // the model has level_; the microphone check then starts a new peak
   Vad vad_;
   std::vector<uint8_t> frame_buf_;
   std::vector<int16_t> pcm_buf_;

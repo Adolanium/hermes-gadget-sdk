@@ -614,8 +614,10 @@ void TouchInput::task(void* arg) {
   }
   hg::Cst816Fault fault;
   TouchSample last{};
-  const bool spd2010 = self->touch_.controller == TouchController::Spd2010;
-  hg::TouchDelivery<TouchSample> delivery;  // SPD2010 only
+  // These two hand their samples to `delivery`, which posts a refused lift before a later touch.
+  const bool cst226 = self->touch_.controller == TouchController::Cst226;
+  const bool queued = cst226 || self->touch_.controller == TouchController::Spd2010;
+  hg::TouchDelivery<TouchSample> delivery;
   // Touch INT on the key's expander (TouchConfig::int_expander_bit): one read of its input
   // port serves both. The first second is read regardless, so a controller still in its boot
   // state (its INT not yet meaningful) gets the reads that start it.
@@ -654,7 +656,7 @@ void TouchInput::task(void* arg) {
       // Glass rows above the UI inset still belong to the top bar, not off-screen.
       s.y = static_cast<int16_t>(std::max(0, s.y - self->touch_.offset_y));
       fault.valid();
-      if (spd2010) {
+      if (queued) {
         was_touching = s.touching;
         delivery.offer(s);
       } else if (s.touching || was_touching) {
@@ -663,8 +665,7 @@ void TouchInput::task(void* arg) {
         (posted ? self->posted_ : self->post_drops_).fetch_add(1, std::memory_order_relaxed);
         // Raw polling controllers: keep the delivered state until enqueue succeeds, including a lift.
         const bool raw = self->touch_.controller == TouchController::Cst816 ||
-                         self->touch_.controller == TouchController::Axs5106 ||
-                         self->touch_.controller == TouchController::Cst226;
+                         self->touch_.controller == TouchController::Axs5106;
         if (posted || !raw) was_touching = s.touching;
       }
       last = s;
@@ -675,7 +676,8 @@ void TouchInput::task(void* arg) {
       // Five failed polls (~100–200 ms plus scheduler delay): release once.
       // Retry if the event queue is full; do not silently lose the release.
       last.touching = false;
-      if (events::post(EventType::Touch, &last, sizeof(last))) {
+      if (cst226) delivery.offer(last);
+      if (cst226 || events::post(EventType::Touch, &last, sizeof(last))) {
         was_touching = false;
         ESP_LOGW(TAG, "%s fault: held touch released after five failed polls",
                  self->touch_.controller == TouchController::Axs5106   ? "AXS5106"
@@ -683,7 +685,7 @@ void TouchInput::task(void* arg) {
                                                                        : "CST816");
       }
     }
-    if (spd2010) {
+    if (queued) {
       delivery.flush([self](const TouchSample& t) {
         const bool posted = events::post(EventType::Touch, &t, sizeof(t));
         (posted ? self->posted_ : self->post_drops_).fetch_add(1, std::memory_order_relaxed);
