@@ -21,11 +21,15 @@ uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 esp_netif_t* station() { return esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"); }
 }
 
-void Wifi::begin(NvsStorage& storage) {
+void Wifi::begin(NvsStorage& storage, bool radio_powered) {
   storage_ = &storage;
   fast_.load(storage.get(hg::WifiFastJoin::kStorageKey));
   ESP_ERROR_CHECK(esp_netif_init());
   ESP_ERROR_CHECK(esp_event_loop_create_default());
+  if (!radio_powered) {
+    ESP_LOGE("hg.wifi", "Wi-Fi off: the radio has no power");
+    return;
+  }
   esp_netif_create_default_wifi_sta();
   esp_netif_create_default_wifi_ap();
   wifi_init_config_t init = WIFI_INIT_CONFIG_DEFAULT();
@@ -39,6 +43,7 @@ void Wifi::begin(NvsStorage& storage) {
   if (esp_pm_lock_create(ESP_PM_NO_LIGHT_SLEEP, 0, "hg-wifi-join", &attempt_lock_) != ESP_OK) attempt_lock_ = nullptr;
 #endif
   ESP_ERROR_CHECK(esp_wifi_start());
+  radio_ = true;
 }
 
 void Wifi::hold_while_attempting() {
@@ -56,6 +61,7 @@ void Wifi::hold_while_attempting() {
 }
 
 void Wifi::retry_now() {
+  if (!radio_) return;
   retry_.retry_now(now_ms());
 }
 
@@ -140,6 +146,9 @@ void Wifi::join(const std::string& ssid, const std::string& password) {
   retry_.connected();  // nothing pending until this join is under way
   hold_while_attempting();
   esp_wifi_disconnect();
+  link_up_ = false;
+  ssid_.clear();
+  password_.clear();
   if (ssid.empty() || ssid.size() > 32 || password.size() > 64) {
     events::post(EventType::NetDown, "Wi-Fi not configured", 20);
     return;
@@ -153,6 +162,8 @@ void Wifi::join(const std::string& ssid, const std::string& password) {
 }
 
 void Wifi::reconfigure() {
+  if (!radio_) return;
+  save_failed_ = false;  // this join uses saved settings, not the rejected trial
   joining_ = false;
   candidate_ = {};
   networks_ = hg::WifiNetworks::load(*storage_);
@@ -167,11 +178,12 @@ void Wifi::reconfigure() {
 }
 
 void Wifi::networks_changed() {
+  if (!radio_) return;
   networks_ = hg::WifiNetworks::load(*storage_);
   if (networks_.dirty()) networks_.save(*storage_);
   forget_unsaved_ap();
   // On the device's network, the device has moved it first (connected()).
-  const bool on_first = link_up_ && !networks_.empty() && networks_.all()[0].ssid == ssid_ &&
+  const bool on_first = !save_failed_ && link_up_ && !networks_.empty() && networks_.all()[0].ssid == ssid_ &&
                         networks_.all()[0].password == password_;
   if (on_first) pick_.reset(networks_.size());
   else reconfigure();
@@ -194,7 +206,12 @@ void Wifi::disconnected() {
   hold_while_attempting();
 }
 
-void Wifi::connected(hg::App& app) {
+bool Wifi::connected(hg::App& app) {
+  if (save_failed_ || !configured_ || (joining_ && wait_disconnect_)) return false;
+  // An IP event from the rejected trial can arrive after a saved join starts.
+  wifi_ap_record_t ap = {};
+  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
+      std::strncmp(reinterpret_cast<const char*>(ap.ssid), ssid_.c_str(), sizeof(ap.ssid)) != 0) return false;
   retry_.connected();
   pick_.connected();
   hold_while_attempting();
@@ -204,23 +221,24 @@ void Wifi::connected(hg::App& app) {
     networks_.save(*storage_);
     pick_.reset(networks_.size());
   }
-  if (!joining_ || wait_disconnect_) return;
-  wifi_ap_record_t ap = {};
-  if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
-      std::strncmp(reinterpret_cast<const char*>(ap.ssid), candidate_.ssid, sizeof(ap.ssid)) != 0) return;
-  // Set up from the phone page: saved first, alongside the others.
-  networks_ = hg::WifiNetworks::load(*storage_);
-  networks_.put_first(candidate_.ssid, candidate_.password, true);
-  networks_.save(*storage_);
-  pick_.reset(networks_.size());
-  app.console(std::string("set server ") + candidate_.server);
-  if (candidate_.tailnet_given) {
-    // The key first: `tailnet on` starts the node with whatever key is saved.
-    if (candidate_.ts_key[0]) app.console(std::string("set ts_key ") + candidate_.ts_key);
-    app.console(std::string("set tailnet ") + (candidate_.tailnet_on ? "on" : "off"));
-  }
+  if (!joining_) return true;
+  const bool saved = app.save_wifi_setup(candidate_);
   candidate_ = {};
   joining_ = false;
+  if (!saved) {
+    // Do not use a previous Hermes endpoint on the trial network. Keep the portal
+    // available for another submission and reload storage when the owner closes it.
+    save_failed_ = true;
+    link_up_ = false;
+    configured_ = false;
+    esp_wifi_disconnect();
+    std::lock_guard<std::mutex> lock(setup_mutex_);
+    setup_state_ = "save_failed";
+    accepting_setup_ = true;
+    return false;
+  }
+  networks_ = hg::WifiNetworks::load(*storage_);
+  pick_.reset(networks_.size());
   setup_status("connected");
   close_at_ = now_ms() + 10000;
   esp_netif_ip_info_t station{};
@@ -228,10 +246,13 @@ void Wifi::connected(hg::App& app) {
   if (sta && esp_netif_get_ip_info(sta, &station) == ESP_OK &&
       (station.ip.addr & station.netmask.addr) == (inet_addr("192.168.4.1") & station.netmask.addr))
     app.close_wifi_setup();
+  return true;
 }
 
 void Wifi::provision(const hg::WifiCredentials& credentials) {
+  if (!radio_) return;
   if (!http_ || joining_) return;
+  save_failed_ = false;
   candidate_ = credentials;
   wifi_ap_record_t ap = {};
   wait_disconnect_ = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
@@ -242,6 +263,11 @@ void Wifi::provision(const hg::WifiCredentials& credentials) {
 }
 
 void Wifi::tick(hg::App& app, uint32_t now) {
+  if (!radio_) return;
+  if (closing_ap_ && static_cast<int32_t>(now - retry_close_at_) >= 0) {
+    closing_ap_ = esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK;
+    retry_close_at_ = now + 2000;
+  }
   if (auto_setup_) {
     auto_setup_ = false;
     auto_setup_tried_ = true;
@@ -318,11 +344,13 @@ void Wifi::apply_power_save(uint32_t now, const hg::App& app) {
 }
 
 void Wifi::on_event(void*, const char* base, int32_t id, void* data) {
+  static uint32_t association = 0;  // written only on the ESP event loop
   if (base == WIFI_EVENT && id == WIFI_EVENT_STA_START) {
     events::post(EventType::WifiStarted);
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
     events::post(EventType::WifiScanDone);
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
+    ++association;  // independent of the best-effort queue post below
     auto* info = static_cast<wifi_event_sta_disconnected_t*>(data);
     // "Wi-Fi lost (reason 200 beacon timeout, rssi -78)": the reason and the signal when it went.
     const std::string detail = hg::link::wifi_lost(info ? info->reason : 0, info ? info->rssi : 0);
@@ -333,7 +361,7 @@ void Wifi::on_event(void*, const char* base, int32_t id, void* data) {
     char detail[32];
     std::snprintf(detail, sizeof(detail), IPSTR, IP2STR(&got->ip_info.ip));
     ESP_LOGI("hg.wifi", "connected, ip %s", detail);
-    events::post(EventType::NetUp, detail, std::strlen(detail));
+    events::post(EventType::NetUp, detail, std::strlen(detail), association);
   }
 }
 

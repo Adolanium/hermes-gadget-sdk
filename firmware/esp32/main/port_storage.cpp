@@ -71,11 +71,14 @@ bool NvsStorage::set(std::string_view key, std::string_view value) {
   return true;
 }
 
-void NvsStorage::erase(std::string_view key) {
+void NvsStorage::erase(std::string_view key) { erase_checked(key); }
+
+bool NvsStorage::erase_checked(std::string_view key) {
   Lock l(lock_);
   std::string k;
-  if (!key_of(key, k)) return;
-  if (nvs_erase_key(handle_, k.c_str()) == ESP_OK) nvs_commit(handle_);
+  if (!key_of(key, k)) return false;
+  const esp_err_t err = nvs_erase_key(handle_, k.c_str());
+  return err == ESP_ERR_NVS_NOT_FOUND || (err == ESP_OK && nvs_commit(handle_) == ESP_OK);
 }
 
 }  // namespace hgp

@@ -60,17 +60,19 @@ hermes gadget update "Kitchen" --latest
 
 Phone setup configures a board that already runs the firmware. A board without a saved Wi-Fi network opens setup automatically at startup. To change an existing connection, open [device settings](using-gadget.md#device-settings-and-hardware-checks) and select **Wi-Fi setup**.
 
+On ESP32-P4 boards, the setup name can come from the companion radio or the P4 chip. Use the name shown on the screen even if its suffix differs from the address on the board label.
+
 1. Join the `Hermes-XXXX` network shown on the gadget. Enter its temporary password, also shown on the screen. Each setup session gets a new password. Where the screen has room, it also shows a QR code: point your phone's camera at it to join the network without typing, then continue with the next step.
 2. Keep this network selected if your phone warns that it has no internet. Open `http://192.168.4.1` in the phone's browser.
 3. Enter your 2.4 GHz network name, its password, and the device URL from `hermes gadget info`. Leave the password empty only for an open network.
 4. Choose **Check connection and save**. The board allows up to 30 seconds to connect. If your phone disconnects during the check, rejoin the gadget's network and reload the page.
 5. After the page reports success, reconnect your phone to its usual network. The gadget connects to Hermes; approve its pairing code if this is its first setup.
 
-The board saves the new Wi-Fi credentials only after it receives an IP address on that network. It saves the network first and keeps the others it knows, up to five. A failed attempt restores the previous settings and lets you try again. To save networks that are out of range, such as a phone hotspot, use the [console's `wifi` commands](hardware.md#saved-wi-fi-networks). This check confirms Wi-Fi connectivity; Hermes must also be running at the address you entered. Pairing and device identity stay in place.
+The board saves the new Wi-Fi credentials only after it receives an IP address on that network. It saves the network first and keeps the others it knows, up to five. A failed join keeps the previous settings. If a save fails or power is lost mid-save, the board keeps the previous network, gateway and tailnet settings together. Retry the submission or check storage over USB. If another phone submits a later attempt, reload the page to check the saved settings. To save networks that are out of range, such as a phone hotspot, use the [console's `wifi` commands](hardware.md#saved-wi-fi-networks). This check confirms Wi-Fi connectivity; Hermes must also be running at the address you entered. Pairing and device identity stay in place.
 
 The temporary network closes ten seconds after success, after ten minutes, or when you press CANCEL or swipe down on the gadget. If the new network overlaps the setup subnet, setup closes immediately after saving and the phone may not show a success message. Setup uses a local page and needs no phone app. Saved Wi-Fi passwords are never sent back to the page. The temporary password is absent from diagnostics and is discarded when setup closes.
 
-USB remains available if phone setup cannot connect. The console accepts `wifi-setup` to start it and show its temporary credentials, or `wifi-setup close` to cancel it. Use USB for networks that overlap the setup subnet `192.168.4.0/24` and for gateway access-token changes. Firmware supports open networks and WPA2-compatible personal networks; enterprise Wi-Fi is not supported. Raspberry Pi networking is configured in Raspberry Pi OS, not through this page.
+USB remains available if phone setup cannot connect. The console accepts `wifi-setup` to start it and show its temporary credentials, or `wifi-setup close` to cancel it. If the console reports that the network is still closing, the board keeps retrying. Restart it if the temporary network stays up. Use USB for networks that overlap the setup subnet `192.168.4.0/24` and for gateway access-token changes. Firmware supports open networks and WPA2-compatible personal networks; enterprise Wi-Fi is not supported. Raspberry Pi networking is configured in Raspberry Pi OS, not through this page.
 
 ## Get help
 

@@ -1,0 +1,77 @@
+# M5Stack Tab5 (ESP32-P4 + ESP32-C6), 2026 revision with the ST7121 glass.
+# Stacked over firmware/esp32/sdkconfig.defaults. Experimental: not yet run on a board.
+#
+# Values follow M5Stack's M5Tab5-UserDemo (platforms/tab5/sdkconfig) unless noted.
+CONFIG_IDF_TARGET="esp32p4"
+# The USB-C port is the P4's own USB Serial/JTAG: console there.
+# CONFIG_ESP_CONSOLE_UART_DEFAULT is not set
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+# Pre-v3 silicon, as M5Stack's demo builds. A Tab5 whose P4 reports v3.x
+# (`esptool chip-id`) takes boards/m5stack-tab5-rev3 instead.
+CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+CONFIG_ESP32P4_REV_MIN_100=y
+CONFIG_ESP32P4_REV_MAX_FULL=199
+
+# 16 MB flash. 4 MB app slots (partitions-16mb.csv): this image outgrows the
+# 1.9 MB slots of partitions.csv.
+# CONFIG_ESPTOOLPY_FLASHSIZE_4MB is not set
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASH_SAMPLE_MODE_STR=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-16mb.csv"
+
+# 32 MB in-package PSRAM, HEX mode, 200 MHz.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_HEX=y
+CONFIG_SPIRAM_SPEED_200M=y
+CONFIG_SPIRAM_USE_MALLOC=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+
+# Wi-Fi via the ESP32-C6 over 4-bit SDIO (SDMMC slot 1, GPIO matrix).
+# Tab5 wiring: CMD 13, CLK 12, D0..D3 11, 10, 9, 8; C6 reset GPIO15.
+# The reset is active HIGH on the Tab5: esp_hosted's own Tab5 preset and M5's
+# demo say active low, and with that the C6 never answers (send_op_cond 0x107).
+# Two independent Tab5 projects (SquachWatch-CYD docs/TAB5.md, OrcSDR's hosted
+# migration record) found this. 10 MHz is the clock OrcSDR qualified the link at;
+# Hermes's audio needs well under 1 Mbit/s.
+# The C6's supply (expander 0x44 P0) is switched on by tab5_begin() before Wi-Fi;
+# esp_hosted only talks to the C6 from esp_wifi_init().
+#
+# The C6 must run an esp_hosted 2.x slave. Tab5s with M5Stack's older factory
+# image (ESP-Hosted 1.4.1) don't answer this 2.12.6 host until the C6 is updated.
+CONFIG_SLAVE_IDF_TARGET_ESP32C6=y
+CONFIG_ESP_WIFI_REMOTE_LIBRARY_HOSTED=y
+CONFIG_ESP_HOSTED_ENABLED=y
+CONFIG_ESP_HOSTED_P4_DEV_BOARD_NONE=y
+CONFIG_ESP_HOSTED_PRIV_SDIO_OPTION=y
+CONFIG_ESP_HOSTED_SDIO_HOST_INTERFACE=y
+# CONFIG_ESP_HOSTED_SPI_HOST_INTERFACE is not set
+CONFIG_ESP_HOSTED_SDIO_4_BIT_BUS=y
+# CONFIG_ESP_HOSTED_SDIO_1_BIT_BUS is not set
+CONFIG_ESP_HOSTED_SDIO_BUS_WIDTH=4
+CONFIG_ESP_HOSTED_SDIO_CLOCK_FREQ_KHZ=10000
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CMD_SLOT_1=13
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_CLK_SLOT_1=12
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D0_SLOT_1=11
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D1_4BIT_BUS_SLOT_1=10
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D2_4BIT_BUS_SLOT_1=9
+CONFIG_ESP_HOSTED_PRIV_SDIO_PIN_D3_4BIT_BUS_SLOT_1=8
+CONFIG_ESP_HOSTED_SDIO_GPIO_RESET_SLAVE=15
+CONFIG_ESP_HOSTED_IDF_SLAVE_TARGET="esp32c6"
+CONFIG_ESP_HOSTED_SDIO_RESET_ACTIVE_HIGH=y
+# CONFIG_ESP_HOSTED_SDIO_RESET_ACTIVE_LOW is not set
+
+CONFIG_HG_BOARD_M5STACK_TAB5=y
+
+# As on the 3.4C: no light sleep, and esp-hosted allocates transport buffers on
+# demand so its pre-allocation cannot starve the main task's stack.
+CONFIG_PM_SLEEP_CLK_ICG_ENABLE=n
+# CONFIG_ESP_HOSTED_USE_MEMPOOL is not set
+
+# TCP windows and network buffers in PSRAM (docs/porting.md#network-buffers).
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=32768
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y

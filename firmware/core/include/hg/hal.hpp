@@ -105,6 +105,18 @@ class AudioDecoder {
   virtual int decode(const uint8_t* packet, size_t len, int16_t* pcm, size_t max_samples) = 0;
 };
 
+// Encodes mono PCM16 into compressed packets. Optional: the phone relay uses
+// one to shrink mic audio on the Bluetooth hop. One frame in, one packet out.
+class AudioEncoder {
+ public:
+  virtual ~AudioEncoder() = default;
+  virtual const char* format() const = 0;  // e.g. "opus"
+  // A new stream at this rate; false when the rate is unsupported.
+  virtual bool begin(uint32_t sample_rate) = 0;
+  // Returns the packet bytes written to out, or -1.
+  virtual int encode(const int16_t* pcm, size_t samples, uint8_t* out, size_t max_out) = 0;
+};
+
 // Message transport (a WebSocket on every current port). connect() is
 // asynchronous: the port later calls App::on_transport_open() or
 // App::on_transport_closed().
@@ -115,6 +127,9 @@ class Transport {
   virtual bool send_text(std::string_view text) = 0;
   virtual bool send_binary(const uint8_t* data, size_t len) = 0;
   virtual void close() = 0;
+  // A deliberate restart says nothing about the health of the underlying link.
+  virtual void close_for_reconnect() { close(); }
+  virtual bool relayed() const { return false; }
 };
 
 // Small persistent key/value store (NVS on ESP32).
@@ -125,6 +140,11 @@ class Storage {
   // False when the value could not be saved (the key stays as it was).
   virtual bool set(std::string_view key, std::string_view value) = 0;
   virtual void erase(std::string_view key) = 0;
+  // Ports with deferred writes can report the commit result directly.
+  virtual bool erase_checked(std::string_view key) {
+    erase(key);
+    return !get(key).has_value();
+  }
 };
 
 // Local calendar time. The port knows the timezone.

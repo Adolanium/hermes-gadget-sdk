@@ -29,7 +29,7 @@ import pytest
 from conftest import requires_hermes, requires_sim
 from fakes.fake_interpreter import LINES, PHRASEBOOK, FakeInterpreter
 from hermes_gadget_plugin import cli as plugin_cli
-from hermes_gadget_plugin import interpret, runtime
+from hermes_gadget_plugin import compat, interpret, runtime
 from hermes_gadget_plugin.desk import Desk
 from hermes_gadget_plugin.store import DeviceStore
 
@@ -408,7 +408,6 @@ def _interpreter(gadget, make_sim, monkeypatch, tmp_path, first="es", second="en
     """A paired simulated device in interpreter mode, with Hermes's speech-to-text, completion API and
     text-to-speech replaced: ``stt`` lists (language, whether the recording existed) per transcription,
     ``said`` what was spoken."""
-    import tools.transcription_tools as transcription
     from hermes_fixtures import _paired_sim
     from test_adapter_hermes import _fake_tts
 
@@ -428,7 +427,7 @@ def _interpreter(gadget, make_sim, monkeypatch, tmp_path, first="es", second="en
         spoken[language] += 1
         return {"success": True, "transcript": line}
 
-    monkeypatch.setattr(transcription, "transcribe_audio", transcribe)
+    monkeypatch.setattr(compat.transcriber(), "transcribe_audio", transcribe)
     llm = gadget.adapter._llm = _Llm()
     sim = _paired_sim(gadget, make_sim, **kw)
     device_id = sim.status()["device_id"]
@@ -1154,13 +1153,12 @@ def test_a_translation_has_a_deadline_and_a_length(gadget, make_sim, monkeypatch
 @requires_sim
 @hermes
 def test_the_mode_is_refused_on_a_hermes_without_the_speech_functions_it_uses(gadget, make_sim, monkeypatch):
-    import tools.transcription_tools as transcription
     from hermes_fixtures import _paired_sim
 
     sim = _paired_sim(gadget, make_sim)
     session = gadget.adapter.hub.get(sim.status()["device_id"])
     gadget.adapter._llm = _Llm()
-    monkeypatch.setattr(transcription, "transcribe_audio", lambda file_path, model=None: {})  # an older signature
+    monkeypatch.setattr(compat.transcriber(), "transcribe_audio", lambda file_path, model=None: {})  # an older signature
     with pytest.raises(ValueError, match="lacks the speech functions"):
         gadget.run(gadget.adapter.interpret_start(session, "es", "en"))
     assert gadget.adapter.interpreting(session.device_id) is None
@@ -1628,7 +1626,7 @@ def test_only_the_turn_that_started_the_mode_on_this_gadget_finishes_its_reply(g
     # Asked in another chat while the gadget's own turn runs: that turn is not the one let through.
     env.update(HERMES_SESSION_PLATFORM="telegram", HERMES_SESSION_CHAT_ID="12345")
     adapter._turns[device_id] = "owners-turn-on-the-gadget"
-    assert call({"languages": ["es", "en"], "device": device_id})["success"]
+    assert call({"languages": ["es", "en"], "gadget": device_id})["success"]
     assert gadget.run(adapter.send(device_id, "Your balance is 2,400.")).success
     sim.run_for(0.4)
     assert "Your balance is 2,400." not in _replies(sim)

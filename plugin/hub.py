@@ -27,6 +27,7 @@ from .store import DeviceStore
 log = logging.getLogger("hermes_gadget.hub")
 
 HANDSHAKE_TIMEOUT_S = 10.0
+NAME_LOOKUP_S = 0.2          # optional greeting, including live approvals
 FACE_LOOKUP_S = 1.5          # how long a welcome waits to learn the face's hash (devices give up after 10 s)
 AUDIO_FRAME_MS = 40          # outbound audio frame duration
 PLAYBACK_LEAD_S = 0.5        # how far ahead of real time playback audio is sent, at least
@@ -68,6 +69,10 @@ class HubDelegate:
     async def select_profile(self, session: "DeviceSession", profile: str) -> str | None:
         """Bind ``session`` to ``profile`` (set ``session.profile``); return None, or why not."""
         return "unknown"
+
+    async def agent_name(self, session: "DeviceSession") -> str | None:
+        """The name a paired device greets with in place of "Hermes" (``welcome.name``); None keeps "Hermes"."""
+        return None
 
     async def face(self, session: "DeviceSession") -> ProfileFace | None:
         """The face of the profile answering ``session`` (docs/protocol.md#faces), or None for the mascot.
@@ -360,6 +365,7 @@ class DeviceSession:
         # doesn't counts as always lit, so nothing is held back for it.
         self.display_sleeping: bool = hello.get("display_sleeping") is True
         self.paired = False
+        self._pairing_revision = 0
         self.unpaired_reason: str | None = None  # why no pairing code can let it in, as last sent
         self.profile = "default"  # the Hermes profile that answers this device
         self.face_hash: str | None | object = None  # the face the device holds; None is the mascot
@@ -611,6 +617,15 @@ class DeviceSession:
     async def send_pairing(self, code: str, command: str) -> None:
         await self.send_json(protocol.message("pairing", code=code, command=command))
 
+    async def greeting_name(self) -> str | None:
+        if not self.paired:
+            return None
+        try:
+            return await asyncio.wait_for(self.hub.delegate.agent_name(self), NAME_LOOKUP_S)
+        except Exception:
+            log.debug("device %s: optional greeting unavailable", self.device_id, exc_info=True)
+            return None
+
     async def set_paired(self, paired: bool, reason: str | None = None) -> None:
         """``reason`` tells an unpaired device why no pairing code can let it in. A change of reason alone
         is sent too; a bare ``unpaired`` clears the one the device shows."""
@@ -620,6 +635,13 @@ class DeviceSession:
         if paired:
             self.hub.store.confirm(self.device_id)
         extra = {"reason": reason} if reason else {}
+        self._pairing_revision += 1
+        revision = self._pairing_revision
+        name = await self.greeting_name()
+        if self.closed or revision != self._pairing_revision:
+            return  # a newer decision superseded this one during the lookup
+        if name:
+            extra["name"] = name  # the welcome's, which an unpaired device didn't get
         await self.send_json(protocol.message("paired" if paired else "unpaired", **extra))
         if not paired:
             self.face_hash = None  # unpaired drops the device's face
@@ -709,6 +731,13 @@ class DeviceSession:
         if not self.paired or not self.shows_faces():
             return None
         return await self.hub.delegate.face(self)
+
+    async def welcome_face(self) -> ProfileFace | None | object:
+        try:
+            return await asyncio.wait_for(self.find_face(), FACE_LOOKUP_S)
+        except asyncio.TimeoutError:
+            log.warning("device %s: the face lookup took over %.1f s", self.device_id, FACE_LOOKUP_S)
+            return _LOOK_UP
 
     def current(self) -> bool:
         """Still the device's open connection: a reconnect replaces it."""
@@ -1306,22 +1335,20 @@ class DeviceHub:
             session.device_profile = session.profile if roster else named
             # The welcome keeps the face the device holds only if it is the profile's face now. Finding
             # its hash reads a file; a lookup that stalls counts as unknown, and is done again below.
-            face: ProfileFace | None | object = _LOOK_UP
             looked_up = session.face_state()
-            try:
-                face = await asyncio.wait_for(session.find_face(), FACE_LOOKUP_S)
-            except asyncio.TimeoutError:
-                log.warning("device %s: the face lookup took over %.1f s", session.device_id, FACE_LOOKUP_S)
+            face, name = await asyncio.gather(session.welcome_face(), session.greeting_name())
             if not session.current():
                 return
             if session.face_state() != looked_up:  # unpaired meanwhile, say: that face is not for now
-                face = _LOOK_UP
+                face, name = _LOOK_UP, None
             # Built after the awaits, so it says what holds now (pairing can change meanwhile).
             welcome = dict(session=session.session_id, paired=session.paired, heartbeat_s=self.heartbeat_s,
                            server="hermes", proto=protocol.VERSION)
             language = self.delegate.language(session)
             if language:
                 welcome["language"] = language
+            if name and session.paired:
+                welcome["name"] = name
             if roster:
                 welcome.update(profile=session.profile, profiles=roster)
                 session.roster = list(roster)

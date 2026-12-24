@@ -193,8 +193,22 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
     constexpr uint8_t kEs7243Addr = 0x13;
     es7243_fitted_ = cfg.mic == MicCodec::Es7243e && i2c_master_probe(bus, cfg.mic_addr, 50) != ESP_OK &&
                      i2c_master_probe(bus, kEs7243Addr, 50) == ESP_OK;
+    // The ES7210's 7-bit address is strapped by AD1/AD0 over 0x40-0x43. The schematic
+    // says 0x40, but shipped 1.75C units answer at 0x41, so use the first that ACKs.
+    constexpr uint8_t kEs7210FirstAddr = 0x40;
+    const uint8_t es7210_last = cfg.es7210_probe_last;
+    uint8_t es7210_addr = kEs7210FirstAddr;
+    if (cfg.mic == MicCodec::Es7210) {
+      while (es7210_addr <= es7210_last && i2c_master_probe(bus, es7210_addr, 50) != ESP_OK) ++es7210_addr;
+      if (es7210_addr > es7210_last) {
+        es7210_addr = kEs7210FirstAddr;  // none answered; opening 0x40 logs the driver's failure
+        ESP_LOGW(TAG, "es7210: no device at 0x40-0x%02x", es7210_last);
+      } else if (es7210_addr != kEs7210FirstAddr) {
+        ESP_LOGI(TAG, "es7210 at 0x%02x, not 0x40: an address pin reads high", es7210_addr);
+      }
+    }
     // esp_codec_dev takes the 8-bit address form; mic_addr is the 7-bit one.
-    adc_i2c.addr = cfg.mic != MicCodec::Es7243e ? ES7210_CODEC_DEFAULT_ADDR
+    adc_i2c.addr = cfg.mic != MicCodec::Es7243e ? static_cast<uint8_t>(es7210_addr << 1)
                  : static_cast<uint8_t>((es7243_fitted_ ? kEs7243Addr : cfg.mic_addr) << 1);
     adc_i2c.bus_handle = bus;
     esp_codec_dev_cfg_t in_cfg = {};
@@ -255,11 +269,14 @@ bool CodecAudio::begin(const CodecAudioConfig& cfg, i2c_master_bus_handle_t bus)
 // --------------------------------------------------------------------------
 // Microphone
 
-bool CodecMic::begin(esp_codec_dev_handle_t dev, bool rmnm, const CodecAudio::MicLink& link) {
+bool CodecMic::begin(esp_codec_dev_handle_t dev, const CodecAudioConfig& cfg, const CodecAudio::MicLink& link) {
   if (!dev) return false;
   dev_ = dev;
   link_ = link;
+  const bool rmnm = cfg.rmnm_mics;
   rmnm_ = rmnm;
+  rmnm_slot_ = (cfg.rmnm_slot == 1 || cfg.rmnm_slot == 3) ? cfg.rmnm_slot : 0;
+  eq_.set(cfg.mic_eq, cfg.mic_eq_stages);
   if (rmnm) {
     raw_ = static_cast<int16_t*>(heap_caps_malloc(kMicChunk * 4 * sizeof(int16_t), MALLOC_CAP_8BIT));
     if (!raw_) return false;
@@ -287,6 +304,7 @@ void CodecMic::task(void* arg) {
     CodecMic* mic;
     bool power_up() {
       esp_codec_dev_sample_info_t fs = mic->link_.format;
+      mic->eq_.reset();  // no filter memory from the previous recording
       if (esp_codec_dev_open(mic->dev_, &fs) != ESP_CODEC_DEV_OK) {
         ESP_LOGW(TAG, "microphone did not start");
         return false;
@@ -307,7 +325,11 @@ void CodecMic::task(void* arg) {
       void* data = mic->rmnm_ ? static_cast<void*>(mic->raw_) : static_cast<void*>(chunk);
       const size_t bytes = mic->rmnm_ ? kMicChunk * 4 * sizeof(int16_t) : kMicChunk * sizeof(int16_t);
       if (esp_codec_dev_read(mic->dev_, data, bytes) != ESP_CODEC_DEV_OK) return false;
-      if (mic->rmnm_) hg::ws185_mono(mic->raw_, chunk, kMicChunk);
+      if (mic->rmnm_) {
+        if (mic->rmnm_slot_) hg::rmnm_slot_mono(mic->raw_, chunk, kMicChunk, mic->rmnm_slot_);
+        else hg::ws185_mono(mic->raw_, chunk, kMicChunk);
+      }
+      mic->eq_.process(chunk, kMicChunk);
       return true;
     }
     void deliver(const int16_t* chunk) { events::post(EventType::Mic, chunk, kMicChunk * sizeof(int16_t)); }

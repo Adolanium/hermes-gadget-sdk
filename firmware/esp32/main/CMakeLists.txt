@@ -12,8 +12,9 @@ if(IDF_TARGET STREQUAL "esp32p4")
         "port_dsi.cpp"
         "port_audio_p4.cpp"
         "port_power_p4.cpp"
+        "port_tab5.cpp"
         "../../drivers/stc8_battery.cpp")
-    list(APPEND HG_P4_REQUIRES esp_lcd_ek79007 esp_lcd_st7123)
+    list(APPEND HG_P4_REQUIRES esp_lcd_ek79007 esp_lcd_st7123 esp_lcd_st7121 esp_lcd_st7703 esp_lcd_touch_st7123)
     if(CONFIG_HG_BOARD_WS_P4_TOUCH_LCD_7B)
         list(APPEND HG_P4_SOURCES "port_camera.cpp")
         list(APPEND HG_P4_REQUIRES esp_video)
@@ -46,6 +47,8 @@ idf_component_register(
         ${HG_P4_SOURCES}
         ${HG_CORES3_CAMERA_SOURCES}
         "port_ble.cpp"
+        "port_ble_relay.cpp"
+        "port_link_probe.cpp"
         "port_buttons.cpp"
         "port_cardputer.cpp"
         "port_codec.cpp"

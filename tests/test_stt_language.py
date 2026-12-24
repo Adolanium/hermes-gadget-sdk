@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from conftest import REPO, requires_hermes
-from hermes_gadget_plugin import runtime, stt
+from hermes_gadget_plugin import compat, runtime, stt
 
 
 @pytest.fixture(autouse=True)
@@ -117,7 +117,6 @@ def _transcribe(monkeypatch, path: str, stt_config: dict):
     """Run Hermes's STT dispatch for ``path`` with the gadget hook loaded; return the language
     the local whisper backend was given."""
     import hermes_cli.plugins as plugins
-    import tools.transcription_tools as tt
 
     ctx = _HookCtx()
     stt.register(ctx)
@@ -132,6 +131,7 @@ def _transcribe(monkeypatch, path: str, stt_config: dict):
         given["language"] = language
         return {"success": True, "transcript": "oi", "provider": "local"}
 
+    tt = compat.transcriber()
     monkeypatch.setattr(tt, "_transcribe_local", local)
     result = tt._dispatch_stt_provider(path, "local", stt_config, None, "gateway")
     assert result["success"]

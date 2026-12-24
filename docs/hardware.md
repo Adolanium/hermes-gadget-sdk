@@ -880,11 +880,15 @@ Board option `esp32s3-touch-amoled-206`, for Waveshare's 2.06" AMOLED touch watc
 
 The audio codecs and amplifier run from the always-on 3.3 V rail, so no AXP2101 rail is switched for audio. The UI uses rows 8–493 of the panel. The glass corners are rounded with a radius of about 100 px (measured with a test grid), so the status row also keeps its text 64 px (`corner_inset`) in from the sides.
 
-On battery the percentage follows a discharge curve measured on the watch's own cell (`kAmoled206Curve`), at the median voltage of the last minute, and never rises until the watch is charged; a full watch shows 100 right after unplugging. The AXP2101 gauge it replaces read low through most of a discharge: 25% with 42% left, the 15% alert with over two hours left, and 0% 11 minutes before shutdown. The curve comes from one full discharge of 8 h 14 min with light use and the screen mostly dark ([battery report](hardware-validation.md#waveshare-amoled-206-battery-report)), so a heavier load reads a few points low. While charging the percentage is still the gauge's, and it shows 100 once the AXP2101 reports charging done: the cell reaches 4.18 V less than halfway through a charge, so the voltage can't tell how far the charge has got.
+On battery the percentage follows a discharge curve measured on the watch's own cell (`kAmoled206Curve`), at the median voltage of the last minute, and never rises until the watch is charged; a full watch shows 100 right after unplugging. The AXP2101 gauge it replaces read low through most of a discharge: 25% with 42% left, the 15% alert with over two hours left, and 0% 11 minutes before shutdown. The earlier Wi-Fi build ran for [8 h 14 min](hardware-validation.md#waveshare-amoled-206-battery-report) with light sleep enabled, light use and the screen mostly dark. That run supplied the curve. Battery life with Bluetooth remains unmeasured. A heavier load can make the percentage read a few points low. While charging the percentage is still the gauge's, and it shows 100 once the AXP2101 reports charging done: the cell reaches 4.18 V less than halfway through a charge, so the voltage can't tell how far the charge has got.
 
 The microphones are quiet: speech averaged about 170 RMS at the default 24 dB gain, under tap mode's usual 500 floor. This profile sets 30 dB and a floor of 200 (`codec.mic_gain_db`, `codec.vad_min_rms`), and tap mode's noise estimate still raises the threshold in a loud room.
 
-The CPU drops to 80 MHz when idle. While the screen is dark, on battery and idle, the chip also light-sleeps between Wi-Fi beacons, and once Hermes has been quiet for 10 s the radio wakes only every third beacon ([Wi-Fi power save](porting.md#battery-and-power)). The FT3168 reports a touch with one short INT pulse, and its report is gone about 20 ms later, so while dozing INT becomes a low-level wake source: a tap wakes the CPU, and the touch task reads the report right after. With `touch_wake` off, a doze leaves INT quiet, and only BOOT or PWR wakes the chip. Light sleep never runs while a USB host is connected (the console and JTAG would stop), so a doze shows only on battery. The [partial physical report](hardware-validation.md#waveshare-amoled-206-partial-physical-report) covers USB operation, and the [light sleep report](hardware-validation.md#waveshare-amoled-206-light-sleep-report) covers dozing on battery; the port stays experimental.
+The Bluetooth build keeps the touch interrupt active when the screen goes dark. The CPU can slow to 80 MHz but does not enter light sleep. The [light sleep report](hardware-validation.md#waveshare-amoled-206-light-sleep-report) and battery measurements apply to the earlier Wi-Fi build. The Bluetooth configuration is experimental.
+
+**Upgrading an existing watch requires one USB flash** including the new partition table. The 4 MB app slots replace the smaller slots in the old layout. An OTA update alone cannot change that layout. Back up the watch before flashing. Select **Keep settings** in the browser installer to retain Wi-Fi and pairing. Writing a full image at `0x0` erases both.
+
+**Before downgrading**, run `phone forget` on Bluetooth-capable firmware and confirm success. **Keep settings** preserves Bluetooth bonds in NVS. A factory reset on older firmware without Bluetooth can leave those bonds intact, allowing the old phone to reconnect after a later upgrade. If already downgraded, return to Bluetooth-capable firmware and confirm removal or wipe NVS, which also clears local settings. A local-only reset does not clear bonds.
 
 Two more hardware facts for anyone building on this board. The QMI8658 is mounted a quarter turn from the screen: its +x axis points to the screen's bottom, +y to its left and +z out of the back (checked by tilting the watch). The schematic's vibration motor is not fitted: there is a driver (an NPN from GPIO 18) and two pads, P1 (the AXP2101's ALDO3) and P2, for a motor.
 
@@ -1435,6 +1439,121 @@ idf.py -B build/ws-p4-touch-lcd-7b \
 
 This is an experimental profile. Touch input/coordinates, actual microphone capture, audible speaker output, Wi-Fi loss/recovery, OTA and the full physical checklist remain unverified.
 
+## M5Stack Tab5
+
+Board options `m5stack-tab5` (ESP32-P4 rev 1.x, the chip on the units sold so far) and `m5stack-tab5-rev3` (ESP32-P4 rev 3.x; the two images do not boot on each other's chip), for the [M5Stack Tab5](https://docs.m5stack.com/en/core/Tab5) with the ST7121 glass that M5Stack ships from 2026: a 5-inch 720x1280 MIPI-DSI panel, ST7123-family touch, ES8388 speaker codec plus ES7210 microphone ADC, two PI4IOE5V6416 I/O expanders, an RX8130 clock, and an ESP32-C6 for Wi-Fi 6 over 4-bit SDIO. Check the panel first: the sticker on the back names it, and the earlier ILI9881C and ST7123 glass are not supported by this profile.
+
+| Part | Chip | Connection |
+|---|---|---|
+| Display | ST7121, 720x1280 MIPI-DSI | 2 data lanes @ 965 Mbps, DPI 70 MHz, RGB565, DMA2D copy; DSI PHY from LDO channel 3 @ 2500 mV; Espressif's `esp_lcd_st7121` with its default start-up table |
+| Backlight | GPIO | GPIO 22, active high, on/off (see below) |
+| LCD reset | expander 0x43 P4 | driven low, then released to input with the pull-up; never driven high |
+| Touch | ST7123 family at 0x55 | internal I2C SDA 31, SCL 32; reset on expander 0x43 P5; polled |
+| Microphones | ES7210 (0x40), front pair MIC1 and MIC2 | I2S MCLK 30, BCLK 27, WS 29, DIN 28 |
+| Speaker | ES8388 (0x10) | I2S DOUT 26; amplifier on expander 0x43 P1 |
+| Expanders | PI4IOE5V6416 at 0x43 and 0x44 | 0x44 P0 powers the C6, so `tab5_begin()` runs before Wi-Fi |
+| Clock | RX8130 (0x32) | internal I2C |
+| Wi-Fi / BLE | ESP32-C6 | SDIO slot 1: CMD 13, CLK 12, D0-D3 11, 10, 9, 8 at 10 MHz; C6 reset GPIO 15, active high |
+| MicroSD | SDMMC slot 0, 4-bit | CLK 43, CMD 44, D0-D3 39-42; I/O from LDO channel 4 |
+| Console | ESP32-P4 USB Serial/JTAG | the USB-C port |
+
+There is no user key on the front: hold the screen to talk and swipe down to cancel. The BMI270 IMU stays off until its axes are checked on a board, since a wrong mapping would put the screen to sleep face up.
+
+Pins, expander sequences and panel timing follow M5Stack's own board support package in [M5Tab5-UserDemo](https://github.com/m5stack/M5Tab5-UserDemo/tree/fe8aa051beb9385468f7e46b909e764169df3f7a/platforms/tab5/components/m5stack_tab5). Two places depart from it, both after other Tab5 projects that found the same thing on hardware ([SquachWatch-CYD](https://github.com/skizzophrenic/SquachWatch-CYD/blob/master/docs/TAB5.md), [OrcSDR](https://github.com/hardcoreerik/OrcSDR/blob/main/docs/user-guide/tab5-esp-hosted-3-migration.md)): the C6 reset is active high, and SDIO runs at 10 MHz.
+
+The backlight is switched on and off, not dimmed. With ESP-IDF 6.1.1 on this ESP32-P4 rev v1.3, `ledc_channel_config()` stopped the boot with a store access fault in `ledc_hal_clear_left_off_fade_param` (MTVAL 0x500d34xx), writing LEDC gamma RAM. `LcdConfig::backlight_onoff` drives the pin as a plain GPIO instead, and **Brightness** above zero means on.
+
+Both profiles use `partitions-16mb.csv` (4 MB app slots). The rev 3 image reports the board name `m5stack-tab5-rev3`, so each revision gets its own updates. These experimental builds require `idf.py` and are absent from the browser installer.
+
+Before the first install, connect the USB-C console, set `PORT` to its serial device, and save the 16 MB factory image. Check the chip revision before choosing a build. Opening the console resets the P4.
+
+```bash
+cd firmware/esp32
+esptool --port "$PORT" chip-id
+esptool --port "$PORT" read-flash 0 ALL tab5-factory.bin
+```
+
+Once the backup succeeds, run **only the block for your chip revision**.
+
+**Rev 1.x**
+
+```bash
+idf.py -B build/m5stack-tab5 -D SDKCONFIG=build/m5stack-tab5/sdkconfig \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stack-tab5/sdkconfig.defaults" \
+    set-target esp32p4 build
+idf.py -B build/m5stack-tab5 -p "$PORT" flash monitor
+```
+
+**Rev 3.x**
+
+```bash
+idf.py -B build/m5stack-tab5-rev3 -D SDKCONFIG=build/m5stack-tab5-rev3/sdkconfig \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/m5stack-tab5-rev3/sdkconfig.defaults" \
+    set-target esp32p4 build
+idf.py -B build/m5stack-tab5-rev3 -p "$PORT" flash monitor
+```
+
+Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware, pairing and voice turns worked; the microSD slot, the clock and OTA are not verified, and `m5stack-tab5-rev3` was built but not run. See the [partial physical report](hardware-validation.md#m5stack-tab5-partial-physical-report).
+
+### First flash: what to check
+
+1. **Boot log:** `I/O expanders ready (C6 powered, LCD reset released)`, `st7121-dsi 720x1280 DSI ready`, `ST7123 touch ready at 0x55` and `codecs: speaker ready, microphones ready (es7210)`. A line `Tab5 I/O expanders did not start` means the C6, the display and the speaker have no power; Wi-Fi then stays off (`Wi-Fi off: the radio has no power`) and the console still starts. Both Tab5 revisions keep a valid device key during recovery. If the key is missing or invalid, generation waits until a reboot with Wi-Fi running.
+2. **Wi-Fi:** the C6 answers over SDIO and the device joins a network (`wifi add` and `wifi join` on the console, or the setup network). If esp_hosted reports an incompatible C6 firmware, the C6 needs updating first.
+3. **Display:** upright, readable, colours right; **Brightness** above zero turns the backlight on.
+4. **Touch:** holding the screen records and releasing sends; a swipe down cancels.
+5. **Microphones and speaker:** a voice turn is transcribed correctly and the reply is heard (`set volume 80`).
+
+## Waveshare ESP32-P4-86-Panel
+
+Board option `ws-p4-86-panel`, for Waveshare's [ESP32-P4-86-Panel](https://www.waveshare.com/wiki/ESP32-P4-86-Panel-ETH-2RO) (sold as ESP32-P4-86-Panel-ETH-2RO with the relay, RS485 and Ethernet base, and as a "Smart 86 Box" without it): a 4-inch 720x720 IPS panel for a European wall box on a MIPI-DSI bus (ST7703), GT911 touch, ES8311 speaker codec plus ES7210 microphone ADC, an ESP32-C6 for Wi-Fi 6 over 4-bit SDIO, and 32 MB flash. The core board is wired like the [3.4C](#waveshare-esp32-p4-wifi6-touch-lcd-34c); the glass is the one on Waveshare's ESP32-P4-WIFI6-Touch-LCD-4B.
+
+| Part | Chip | Connection |
+|---|---|---|
+| Display | ST7703, 720x720 MIPI-DSI | 2 data lanes @ 480 Mbps, DPI 38 MHz (ESP-IDF rounds it to 40 MHz), RGB565, DMA2D copy; DSI PHY from LDO channel 3 @ 2500 mV |
+| Backlight | GPIO | GPIO 26, active low, on/off |
+| LCD reset | | GPIO 27 |
+| Touch | GT911 (0x5D) | I2C SDA 7, SCL 8; reset and interrupt not used |
+| Microphones | ES7210 ADC (0x40) | I2S MCLK 13, BCLK 12, WS 10, DIN 11; all four channels as R M N M, one front microphone (slot 3) at 30 dB with a fixed EQ for the enclosure (−10 dB at 300 Hz, +10 dB at 3 kHz) |
+| Speaker | ES8311 codec (0x18) + amplifier | I2S DOUT 9; amplifier enable GPIO 53; 8 Ω 2 W speaker on the MX1.25 connector |
+| Wi-Fi / BLE | ESP32-C6 | SDIO CLK 18, CMD 19, D0-D3 14-17; C6 reset GPIO 54, active high |
+| Console | CH343 USB-UART | UART0 (TX 37, RX 38) on the "USB TO UART" Type-C port |
+
+The console is on UART0, not the P4's USB Serial/JTAG: the Type-C port for flashing goes through a CH343 USB-UART. Opening that port can reset the board; wait for `console ready` before typing.
+
+Two settings matter for the panel. The ST7703's start-up table has to be sent in command mode, before the DPI video stream starts, as Waveshare's own 4B board support package does (`init_in_command_mode`); sent in video mode, the default of Espressif's driver, the backlight comes on and the panel stays black. And the table is the 720x720 one from Waveshare's `esp_lcd_st7703`, kept in `port_dsi.cpp`: the default table in Espressif's `esp_lcd_st7703` is for a 720x1280 glass and differs in nine commands, including the resolution. The backlight is switched on and off rather than dimmed, for the LEDC fault described under the [Tab5](#m5stack-tab5).
+
+The side button is BOOT (GPIO 35). The profile reads no buttons: hold the screen to talk and swipe down to cancel.
+
+The image is built for ESP32-P4 rev 1.x only (`CONFIG_ESP32P4_SELECTS_REV_LESS_V3`, the chip on the unit tested): read the revision with `esptool chip-id` first. A rev 3.x panel needs its own profile, which does not exist yet; this image does not boot on it.
+
+The board uses `partitions-16mb.csv` and leaves the rest of the 32 MB flash unused. This experimental build requires `idf.py` and is absent from the browser installer.
+
+Set `PORT` to the CH343 USB-UART device (UART0, 115200 baud). Save the 32 MB factory image before you flash the panel. The backup takes about eight minutes at 921600 baud.
+
+```bash
+cd firmware/esp32
+esptool --port "$PORT" --baud 921600 read-flash 0 ALL p4-86-factory.bin
+```
+
+Once the backup succeeds, build and flash the rev 1.x image from the same directory.
+
+```bash
+idf.py -B build/ws-p4-86-panel -D SDKCONFIG=build/ws-p4-86-panel/sdkconfig \
+    -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/ws-p4-86-panel/sdkconfig.defaults" \
+    set-target esp32p4 build
+idf.py -B build/ws-p4-86-panel -p "$PORT" flash monitor
+```
+
+Experimental. On one unit the display, touch, the microphones, the speaker, Wi-Fi through the stock C6 firmware and pairing work; the relay base, Ethernet, RS485, the microSD slot and OTA are not supported or not verified. See the [partial physical report](hardware-validation.md#waveshare-esp32-p4-86-panel-partial-physical-report).
+
+### First flash: what to check
+
+1. **Boot log:** `st7703-dsi 720x720 DSI ready`, `GT911 ready at 0x5d, 720x720` and `codecs: speaker ready, microphones ready (es7210)`; the C6 comes up over SDIO.
+2. **Display:** the picture is upright, not mirrored, and the colours are right. A lit backlight over a black panel means the start-up table did not reach the ST7703 (see above).
+3. **Touch:** holding the screen records and releasing sends; a swipe down cancels.
+4. **Wi-Fi:** the device joins a network (`wifi add` and `wifi join` on the console, or the setup network).
+5. **Microphone and speaker:** a voice turn is transcribed correctly, and the reply is heard (`set volume 80`). The profile records one front microphone through a fixed EQ; if speech sounds dull or is often misheard, compare against another board as described in the report.
+
 ## ESP-Mosaico
 
 Board option `esp-mosaico`, for Espressif's [ESP-Mosaico](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s31/esp-mosaico/user_guide.html) with the **V1.2** CoreBoard (check the silkscreen on the mainboard): an ESP32-S31NRV16 (dual-core RISC-V, 16 MB in-package PSRAM) with 16 MB flash, a square 2.16" 480×480 AMOLED, one analog microphone and a speaker. Nothing needs wiring. V1.0 boards are not supported by this profile: they swap the display's reset and clock pins, switch the codec's supply from GPIO 56 and put the board's I2C bus on GPIO 0/1.
@@ -1571,7 +1690,7 @@ A device refused for a gateway route has `"unpaired_reason": "routed"` in `statu
 | `forget-key` | New device identity on next boot (re-enrollment and re-pairing) |
 | `factory-reset` | Erase the device key and all settings |
 
-The keys are `name`, `server`, `token`, `talk_mode` (`hold` or `tap`), `touch_talk` (`on` or `off`; touchscreens with a TALK button, see [Touch to talk](using-gadget.md#device-settings-and-hardware-checks)), `volume`, `brightness`, `screen_timeout` (0..3600 seconds, 0 disables it), `clock` (0 or 5..3600 seconds of rest before the resting clock shows; 0, the default, turns it off), `time_format` (`12h` or `24h`, the clock face), `timezone` (a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3`; the default `UTC0`; ESP32 boards), `battery_display` (`icon`, `percentage`, `both` or `off`), `wifi_deep_sleep` (`on`, the default, or `off`; see [Deep Wi-Fi sleep](using-gadget.md#device-settings-and-hardware-checks)), `animation` (`on`, the default, or `off`; see [Animation](using-gadget.md#device-settings-and-hardware-checks)), `sd_log` (`on` or `off`, off by default; boards with a microSD slot, see [SD card logging](using-gadget.md#device-settings-and-hardware-checks)), `language` (`en`, `es`, or `auto` to follow Hermes; see [Language](using-gadget.md#language)), `wifi_ssid` and `wifi_pass`. Firmware built with [tailnet support](tailnet.md) adds `tailnet` (`on` or `off`) and `ts_key` (a Tailscale auth key; `get` shows `<set>`). The [device settings menu](using-gadget.md#device-settings-and-hardware-checks) saves volume, brightness, talk mode, touch to talk, battery indicator, screen timeout, clock face and language without a console.
+The keys are `name`, `server`, `token`, `talk_mode` (`hold` or `tap`), `touch_talk` (`on` or `off`; touchscreens with a TALK button, see [Touch to talk](using-gadget.md#device-settings-and-hardware-checks)), `volume`, `brightness`, `screen_timeout` (0..3600 seconds, 0 disables it), `clock` (0 or 5..3600 seconds of rest before the resting clock shows; 0, the default, turns it off), `time_format` (`12h` or `24h`, the clock face), `timezone` (a POSIX TZ string such as `CET-1CEST,M3.5.0,M10.5.0/3`; the default `UTC0`; ESP32 boards), `battery_display` (`icon`, `percentage`, `both` or `off`), `wifi_deep_sleep` (`on`, the default, or `off`; see [Deep Wi-Fi sleep](using-gadget.md#device-settings-and-hardware-checks)), `animation` (`on`, the default, or `off`; see [Animation](using-gadget.md#device-settings-and-hardware-checks)), `sd_log` (`on` or `off`, off by default; boards with a microSD slot, see [SD card logging](using-gadget.md#device-settings-and-hardware-checks)), `language` (`en`, `es`, or `auto` to follow Hermes; see [Language](using-gadget.md#language)), `link` (`auto`, `wifi` or `phone`; boards with the [phone relay](protocol.md#relay-over-bluetooth)), `wifi_ssid` and `wifi_pass`. Firmware built with [tailnet support](tailnet.md) adds `tailnet` (`on` or `off`) and `ts_key` (a Tailscale auth key; `get` shows `<set>`). The [device settings menu](using-gadget.md#device-settings-and-hardware-checks) saves volume, brightness, talk mode, touch to talk, battery indicator, screen timeout, clock face and language without a console.
 
 In the `diag` report, `i2c` lists the addresses that answered, such as `0x18`. A probe can time out while another task uses the bus, so the scan tries each address up to three times. An address that times out on every try appears as `timeout at 0x19`, and the scan continues. Four such addresses in a row end the scan with `bus stuck at` the first of them, such as `bus stuck at 0x08`. That usually means a device or a short holds SDA or SCL low.
 
@@ -1620,7 +1739,7 @@ How long a reconnect takes has not been measured on hardware for this firmware.
 ## Known limits of the reference firmware
 
 - Push-to-talk or tap with energy VAD. There is no wake word; the protocol leaves room for one (`audio.start.mode`).
-- Wi-Fi setup works over USB or a temporary password-protected network. A Bluetooth link for a phone app exists, but no board enables it yet: each board turns it on after it passes the [Bluetooth checks](hardware-validation.md#bluetooth). There is no phone app in this repository.
+- Wi-Fi setup works over USB or a temporary password-protected network. A Bluetooth link for a phone app exists. The AMOLED-2.06 turns it on and carries the [relay](protocol.md#relay-over-bluetooth) there; each other board turns it on after it passes the [Bluetooth checks](hardware-validation.md#bluetooth). There is no phone app in this repository.
 - Firmware updates are authorized with the device key, but images aren't signed: the bootloader runs whatever a trusted Hermes installs. Secure Boot isn't enabled.
 - Keyboard entry is ASCII. Replies use the shared font (ASCII, Latin-1 and the Russian alphabet); the plugin folds other characters to what it draws.
 

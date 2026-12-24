@@ -17,6 +17,8 @@
 #include "esp_psram.h"
 #include "esp_system.h"
 #include "freertos/task.h"
+#include "hg/link_policy.hpp"
+#include "hg/link_transport.hpp"
 #include "hg/touch.hpp"
 #include "nvs_flash.h"
 #include "sdkconfig.h"
@@ -87,6 +89,70 @@ hgp::StickS3Board g_sticks3;
 hgp::StopWatchBoard g_stopwatch;
 hgp::PhoneLink g_phone;
 hgp::TailnetLink g_tailnet;
+hgp::BleRelayTransport g_relay;
+#if CONFIG_BT_NIMBLE_ENABLED && CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM > 0
+// Only where the relay can run (port_ble_relay.cpp's condition): the encoder
+// links libopus's encoder, about 100 KB a build without the relay can't spare.
+hgp::OpusMicEncoder g_mic_opus;
+hg::AudioEncoder* relay_encoder() { return &g_mic_opus; }
+uint32_t relay_encode_max_us() { return g_mic_opus.max_encode_us(); }
+#else
+hg::AudioEncoder* relay_encoder() { return nullptr; }
+uint32_t relay_encode_max_us() { return 0; }
+#endif
+hgp::WifiProbe g_probe;
+hg::LinkPolicy g_policy;
+hg::App* g_app = nullptr;
+bool g_wifi_up = false;
+std::string g_wifi_detail;
+int g_net_reported = -1;  // what the app last heard: -1 nothing yet, 0 down, 1 up
+std::string g_net_detail;  // ...and the detail with it
+bool g_relay_ready = false;  // the relay and the phone link both started: the `link` setting applies
+uint32_t g_relay_since = 0;
+
+hg::LinkInputs link_inputs() {
+  hg::LinkInputs in;
+  in.wifi_up = g_wifi_up;
+  in.direct_only = !g_app || !g_app->relay_allowed();
+  in.phone_ready = g_relay.server_ready() && g_phone.ready();
+  in.busy = g_app && g_app->link_busy();
+  return in;
+}
+
+hg::LinkTransport g_link(g_transport, g_relay, g_policy, [] { return link_inputs(); }, [] { return g_system.now_ms(); });
+
+// What the app hears as "the network": Wi-Fi, or a phone the link policy will
+// relay through. Only changes reach the app: up or down, and while down a new
+// detail ("Wi-Fi lost (reason ...)"), for the No-Network screen. Never "up"
+// twice: that would start another reconnect.
+void report_network(hg::App& app) {
+  const hg::LinkInputs in = link_inputs();
+  const bool up = g_policy.available(in, g_system.now_ms());
+  if (up) {
+    if (g_net_reported == 1) return;
+    g_net_reported = 1;
+    g_net_detail = in.wifi_up ? g_wifi_detail : std::string("phone");
+    app.on_network(true, g_net_detail);
+    return;
+  }
+  static const std::string kPhoneUnavailable = "phone unavailable";
+  const std::string& detail = g_policy.effective_mode(in) == hg::LinkMode::Phone ? kPhoneUnavailable : g_wifi_detail;
+  if (g_net_reported == 0 && detail == g_net_detail) return;  // compared in place: no copy per loop pass
+  g_net_reported = 0;
+  g_net_detail = detail;
+  app.on_network(false, g_net_detail);
+}
+
+// The `link` setting, when the relay started; Wi-Fi only otherwise.
+hg::LinkMode link_mode() {
+  return g_relay_ready ? hg::parse_link_mode(g_storage.get("link").value_or("")) : hg::LinkMode::Wifi;
+}
+
+// A Wi-Fi session event the app should hear. On a board with the phone link,
+// not while the phone carries the session: a late Wi-Fi close must not end it.
+bool wifi_event_for_app() {
+  return !(hgp::board_config().bluetooth && g_link.active() == hg::LinkPath::Phone && g_link.live());
+}
 #endif
 hgp::Buttons g_buttons;
 hgp::Wifi g_wifi;
@@ -332,21 +398,58 @@ void dispatch(hg::App& app, hgp::Event& ev) {
   using hgp::EventType;
   const char* text = reinterpret_cast<const char*>(ev.data);
   // Frames from a connection the app has already abandoned are dropped.
-  bool stale = (ev.type == EventType::WsOpen || ev.type == EventType::WsText || ev.type == EventType::WsBinary ||
-                ev.type == EventType::WsClosed) &&
-               ev.generation != g_transport.generation();
+  bool stale = ((ev.type == EventType::WsOpen || ev.type == EventType::WsText || ev.type == EventType::WsBinary ||
+                 ev.type == EventType::WsClosed) &&
+                ev.generation != g_transport.generation());
+#if !CONFIG_HG_BOARD_ESP32_CYD
+  stale = stale || ((ev.type == EventType::RelayOpen || ev.type == EventType::RelayText ||
+                     ev.type == EventType::RelayBinary || ev.type == EventType::RelayClosed) &&
+                    ev.generation != g_relay.generation());
+  // Relay events matter only while the phone carries the session.
+  stale = stale || ((ev.type == EventType::RelayOpen || ev.type == EventType::RelayText ||
+                     ev.type == EventType::RelayBinary || ev.type == EventType::RelayClosed) &&
+                    g_link.active() != hg::LinkPath::Phone);
+  // Wi-Fi session events don't reach the app while the phone carries the session.
+  stale = stale || ((ev.type == EventType::WsOpen || ev.type == EventType::WsText || ev.type == EventType::WsBinary ||
+                     ev.type == EventType::WsClosed) &&
+                    !wifi_event_for_app());
+#endif
   if (stale) return;
   switch (ev.type) {
     case EventType::NetUp:
-      g_wifi.connected(app);
-      app.on_network(true, text ? text : "");
+      if (!g_wifi.connected(app)) break;
+#if !CONFIG_HG_BOARD_ESP32_CYD
+      if (hgp::board_config().bluetooth) {
+        // A dropped disconnect must not carry TCP evidence or a spent
+        // recovery trial to a new association. Ignore same-link renewals.
+        static uint32_t association = 0;
+        if (!g_wifi_up || association != ev.generation) {
+          association = ev.generation;
+          g_probe.disarm(g_system.now_ms(), g_policy);
+          g_policy.wifi_changed(true, g_system.now_ms());
+        }
+        g_wifi_up = true;
+        g_wifi_detail = text ? text : "";
+        report_network(app);
+      } else
+#endif
+        app.on_network(true, text ? text : "");
       g_time.set_network(true);
 #if !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_up();
 #endif
       break;
     case EventType::NetDown:
-      app.on_network(false, text ? text : "");
+#if !CONFIG_HG_BOARD_ESP32_CYD
+      if (hgp::board_config().bluetooth) {
+        g_wifi_up = false;
+        g_wifi_detail = text ? text : "";
+        g_probe.disarm(g_system.now_ms(), g_policy);  // down and up can arrive between ticks
+        g_policy.wifi_changed(false, g_system.now_ms());
+        report_network(app);
+      } else
+#endif
+        app.on_network(false, text ? text : "");
       g_time.set_network(false);
 #if !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_down();
@@ -354,7 +457,16 @@ void dispatch(hg::App& app, hgp::Event& ev) {
       break;
     case EventType::WifiDisconnected:
       g_wifi.disconnected();
-      app.on_network(false, text ? text : "");
+#if !CONFIG_HG_BOARD_ESP32_CYD
+      if (hgp::board_config().bluetooth) {
+        g_wifi_up = false;
+        g_wifi_detail = text ? text : "";
+        g_probe.disarm(g_system.now_ms(), g_policy);  // down and up can arrive between ticks
+        g_policy.wifi_changed(false, g_system.now_ms());
+        report_network(app);
+      } else
+#endif
+        app.on_network(false, text ? text : "");
       g_time.set_network(false);
 #if !CONFIG_HG_BOARD_ESP32_CYD
       g_tailnet.network_down();
@@ -365,15 +477,33 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::WifiProvision:
       if (ev.len == sizeof(hg::WifiCredentials)) g_wifi.provision(*reinterpret_cast<const hg::WifiCredentials*>(ev.data));
       break;
-    case EventType::WsOpen: app.on_transport_open(); break;
-    case EventType::WsText: app.on_transport_text(std::string_view(text, ev.len)); break;
+    case EventType::WsOpen:
+#if !CONFIG_HG_BOARD_ESP32_CYD
+      if (g_link.active() == hg::LinkPath::Wifi) g_link.on_open();
+#endif
+      app.on_transport_open();
+      break;
+    case EventType::WsText:
+      app.on_transport_text(std::string_view(text, ev.len));
+#if !CONFIG_HG_BOARD_ESP32_CYD
+      if (g_link.active() == hg::LinkPath::Wifi && g_link.opened() && app.online()) g_policy.wifi_online();
+#endif
+      break;
     case EventType::WsBinary: app.on_transport_binary(ev.data, ev.len); break;
-    case EventType::WsClosed: app.on_transport_closed(text ? text : "closed"); break;
+    case EventType::WsClosed:
+#if !CONFIG_HG_BOARD_ESP32_CYD
+      if (g_link.active() == hg::LinkPath::Wifi) g_link.on_closed();
+#endif
+      app.on_transport_closed(text ? text : "closed");
+      break;
     case EventType::Mic:
       app.on_mic_samples(reinterpret_cast<const int16_t*>(ev.data), ev.len / sizeof(int16_t));
       break;
     case EventType::Console:
-      ev.console->answer(app.console(std::string_view(text ? text : "", ev.len)));
+      if (ev.generation && !hgp::PhoneLink::allows_command(ev.generation))
+        ev.console->answer("@error phone disconnected");
+      else
+        ev.console->answer(app.console(std::string_view(text ? text : "", ev.len), ev.generation == 0, ev.generation));
       break;
     case EventType::Touch:
       if (g_gestures && ev.len == sizeof(hgp::TouchSample)) {
@@ -403,17 +533,46 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::Phone:
       if (ev.len == sizeof(hgp::PhoneSample)) {
         const auto* phone = reinterpret_cast<const hgp::PhoneSample*>(ev.data);
+        // A result can outlive the connection, but not the window that issued its passkey.
+        if (phone->kind != hgp::PhoneSample::Kind::Status &&
+            !hgp::PhoneLink::current_pairing(phone->window)) break;
         switch (phone->kind) {
-          case hgp::PhoneSample::Kind::Passkey: app.on_phone_passkey(phone->passkey); break;
+          case hgp::PhoneSample::Kind::Passkey:
+            if (hgp::PhoneLink::allows_command(ev.generation)) app.on_phone_passkey(phone->passkey);
+            break;
           case hgp::PhoneSample::Kind::Paired: app.on_phone_paired(true); break;
           case hgp::PhoneSample::Kind::Failed: app.on_phone_paired(false); break;
-          case hgp::PhoneSample::Kind::Status: app.on_phone_status(phone->paired, phone->connected); break;
+          case hgp::PhoneSample::Kind::Status:
+            if (phone->connected ? hgp::PhoneLink::allows_command(ev.generation)
+                                 : hgp::PhoneLink::current_generation(ev.generation))
+              app.on_phone_status(phone->paired, phone->connected);
+            break;
         }
       }
       break;
     case EventType::TimeSynced:
       g_time.on_synced();  // writes the RTC from the now-set clock
       break;
+#if !CONFIG_HG_BOARD_ESP32_CYD
+    // Only while the phone carries the session: the checks above drop them otherwise.
+    case EventType::RelayOpen:
+      g_relay_since = g_system.now_ms();
+      g_link.on_open();
+      app.on_transport_open();
+      break;
+    case EventType::RelayText: app.on_transport_text(std::string_view(text, ev.len)); break;
+    case EventType::RelayBinary: app.on_transport_binary(ev.data, ev.len); break;
+    case EventType::RelayClosed:
+      g_link.on_closed();
+      app.on_transport_closed(text ? text : "relay closed");
+      break;
+#else
+    case EventType::RelayOpen:
+    case EventType::RelayText:
+    case EventType::RelayBinary:
+    case EventType::RelayClosed:
+      break;  // the CYD has no phone relay
+#endif
   }
 }
 
@@ -444,6 +603,14 @@ extern "C" void app_main(void) {
   const bool latch_power = board.latch_power.enabled && g_latch_power.begin(board.latch_power);
   if (early_levels && board.expander_levels.power_hold) g_latch_power.board_power_off = [] { return hgp::expander_power_off(); };
 #endif
+#if SOC_MIPI_DSI_SUPPORTED
+  // The Tab5's C6 is unpowered until its expander switches it on: before Wi-Fi.
+  const bool tab5_ready = !board.tab5 || hgp::tab5_begin(hgp::i2c::bus(board.i2c));
+  if (!tab5_ready) ESP_LOGE(TAG, "Tab5 I/O expanders did not start: no Wi-Fi, display or speaker");
+#else
+  constexpr bool tab5_ready = true;
+  (void)tab5_ready;
+#endif
   const char* version = esp_app_get_description()->version;
   ESP_LOGI(TAG, "Hermes Gadget %s on %s", version, board.name);
 #if CONFIG_SPIRAM
@@ -472,12 +639,18 @@ extern "C" void app_main(void) {
   g_updater.expect_board(board.name);
   g_updater.start();  // a new firmware on probation starts its clock now
 
-  // Wi-Fi first: the radio is the entropy source for the device key.
-  g_wifi.begin(g_storage);
+  // Wi-Fi first: the radio is the entropy source for the device key. Without the Tab5's
+  // expanders the C6 has no power: skip the radio so start-up still reaches the console.
+  g_wifi.begin(g_storage, tab5_ready);
 
   hg::Hal hal;
   hal.system = &g_system;
+#if !CONFIG_HG_BOARD_ESP32_CYD
+  // Boards with the phone link send each session over Wi-Fi or the phone (LinkPolicy).
+  hal.transport = hgp::board_config().bluetooth ? static_cast<hg::Transport*>(&g_link) : &g_transport;
+#else
   hal.transport = &g_transport;
+#endif
   hal.storage = &g_storage;
 #if !CONFIG_HG_BOARD_ESP32_CYD
   if (latch_power) hal.power = &g_latch_power;
@@ -512,7 +685,7 @@ extern "C" void app_main(void) {
 #endif
   // GPIO45/46 belong to VDD_IO_5 on the P4; acquire LDO4 before creating I2C0.
   i2c_master_bus_handle_t i2c_bus = io_rail_ready ? hgp::i2c::bus(board.i2c) : nullptr;
-  const bool peripherals_ready = io_rail_ready && (!board.cores3 || g_cores3.begin(i2c_bus)) &&
+  const bool peripherals_ready = io_rail_ready && tab5_ready && (!board.cores3 || g_cores3.begin(i2c_bus)) &&
       (!board.sticks3 || g_sticks3.begin(i2c_bus)) &&
       (!board.stopwatch || g_stopwatch.begin(i2c_bus)) &&
       (!board.expander_reset.mask || hgp::tca9554_reset(i2c_bus, board.expander_reset)) &&
@@ -578,8 +751,11 @@ extern "C" void app_main(void) {
   if (!audio_power) ESP_LOGE(TAG, "audio supply unavailable");
   if (board.sticks3) g_codec_speaker.board_pa = [](bool on) { g_sticks3.set_amplifier(on); };
   if (board.stopwatch) g_codec_speaker.board_pa = [](bool on) { g_stopwatch.set_amplifier(on); };
+#if SOC_MIPI_DSI_SUPPORTED
+  if (board.tab5) g_codec_speaker.board_pa = [](bool on) { hgp::tab5_set_amplifier(on); };
+#endif
   if (board.codec.enabled && audio_power && g_codec.begin(board.codec, i2c_bus)) {
-    if (g_codec_mic.begin(g_codec.in(), board.codec.rmnm_mics, g_codec.mic_link())) hal.mic = &g_codec_mic;
+    if (g_codec_mic.begin(g_codec.in(), board.codec, g_codec.mic_link())) hal.mic = &g_codec_mic;
     g_codec_speaker.es8311_fade_ramp = board.codec.dac_fade_ramp && board.codec.speaker == hgp::SpeakerCodec::Es8311;
     if (g_codec_speaker.begin(g_codec.out(), board.codec.stereo32, board.codec.speaker_pa ? board.codec.pa : -1)) hal.speaker = &g_codec_speaker;
     // Light-sleep boards power the DAC down while dozing, if the mics don't share it.
@@ -729,13 +905,48 @@ extern "C" void app_main(void) {
     if (key == "sd_log") g_sdlog.set_enabled(app.sd_log());
     if (key == "name" && hgp::board_config().bluetooth) g_phone.set_name(device_name());
     if (key == "tailnet" || key == "ts_key") g_tailnet.settings_changed();
+    if (key == "link") g_policy.set_mode(link_mode());
 #endif
   };
 #if !CONFIG_HG_BOARD_ESP32_CYD
-  if (board.bluetooth && g_phone.begin(device_name())) {
-    app.on_phone_pair = [] { return g_phone.open_pairing(); };
-    app.on_phone_pair_close = [] { g_phone.close_pairing(); };
-    app.on_phone_forget = [] { g_phone.forget(); };
+  g_app = &app;
+  if (board.bluetooth) app.phone_authorized = hgp::PhoneLink::allows_command;
+  // Even if Bluetooth startup failed, reset must verify that bonds were erased.
+  if (board.bluetooth) app.on_phone_forget = [] {
+    const bool erased = g_phone.forget();
+    if (g_link.live() && g_link.active() == hg::LinkPath::Phone) {
+      g_link.close_for_reconnect();
+      g_app->on_transport_closed("phone access revoked");
+    }
+    return erased;
+  };
+  // Keep probation on direct Wi-Fi even when the saved preference is
+  // phone-only. Older rollback images cannot enforce pending bond decisions.
+  bool phone_deferred = board.bluetooth && g_updater.pending_verify();
+  auto start_phone = [&] {
+    // NimBLE sync starts the channel server, so prepare the relay first.
+    g_relay.begin(g_phone, relay_encoder(), profile.mic_rate);
+    if (g_phone.begin(device_name())) {
+      app.on_phone_pair = [] { return g_phone.open_pairing(); };
+      app.on_phone_pair_close = [] { g_phone.close_pairing(); };
+      g_relay_ready = g_relay.server_ready();
+    }
+    g_policy.set_mode(link_mode());
+  };
+  if (board.bluetooth && !phone_deferred) start_phone();
+  if (board.bluetooth) {
+    if (phone_deferred) g_policy.set_mode(hg::LinkMode::Wifi);
+    // Always on a Bluetooth board, so status has `relay` even when Bluetooth failed.
+    app.relay_status = [] {
+      hg::json::Value v = hg::json::Value::object();
+      const bool active = g_link.active() == hg::LinkPath::Phone && g_link.opened();
+      v.set("link", hg::link_mode_name(g_policy.effective_mode(link_inputs())))
+          .set("active", active)
+          .set("since_ms", active ? static_cast<int64_t>(g_system.now_ms() - g_relay_since) : int64_t(0))
+          .set("last_error", g_relay.last_error())
+          .set("encode_max_us", static_cast<int64_t>(relay_encode_max_us()));
+      return v;
+    };
   }
   if (profile.tailnet) {
     g_tailnet.begin(app, device_name());
@@ -744,6 +955,7 @@ extern "C" void app_main(void) {
 #endif
   app.on_wifi_setup = [] { return g_wifi.start_setup(); };
   app.on_wifi_setup_close = [] { g_wifi.stop_setup(); };
+  app.wifi_setup_closing = [] { return g_wifi.setup_closing(); };
   app.on_wifi_setup_ap = [] { return g_wifi.setup_ap(); };
   app.current_wifi = [] { return g_wifi.current(); };
   app.on_diag = [](hg::json::Value& report) {
@@ -776,7 +988,7 @@ extern "C" void app_main(void) {
     g_wifi.retry_now();
   };
 #endif
-  app.begin();
+  app.begin(g_wifi.radio());  // console recovery may have skipped radio startup
   g_sdlog.set_enabled(app.sd_log());  // the stored setting wins over the default
 #if !CONFIG_HG_BOARD_ESP32_CYD
   g_touch.set_wakes(app.touch_wake());
@@ -801,7 +1013,21 @@ extern "C" void app_main(void) {
       } while (hgp::events::receive(ev, 0));
     }
     // A loss whose WsClosed event was dropped; harmless if it was delivered too.
-    if (g_transport.take_lost()) app.on_transport_closed("disconnected");
+    if (g_transport.take_lost()) {
+#if !CONFIG_HG_BOARD_ESP32_CYD
+      if (g_link.active() == hg::LinkPath::Wifi) g_link.on_closed();
+      if (wifi_event_for_app())
+#endif
+        app.on_transport_closed("disconnected");
+    }
+#if !CONFIG_HG_BOARD_ESP32_CYD
+    // The same for the relay: a session end whose RelayClosed event was dropped.
+    // Only the phone's session is the app's; the app ignores a second close.
+    if (g_relay.take_lost() && g_link.active() == hg::LinkPath::Phone) {
+      g_link.on_closed();
+      app.on_transport_closed("relay closed");
+    }
+#endif
     g_transport.set_metering(app.in_turn());  // the uplink line, while recording, waiting or replying
     // Waiting would leave the device answering nothing until someone resets it.
     if (g_transport.stuck()) {
@@ -809,12 +1035,36 @@ extern "C" void app_main(void) {
       vTaskDelay(pdMS_TO_TICKS(100));  // let the log line out
       esp_restart();
     }
+#if !CONFIG_HG_BOARD_ESP32_CYD
+    if (board.bluetooth) {
+      // NimBLE starts the channel server asynchronously and can reset it.
+      const bool ready = g_relay.server_ready();
+      if (ready != g_relay_ready) {
+        g_relay_ready = ready;
+        g_policy.set_mode(link_mode());
+      }
+      // The phone arriving, or Wi-Fi failing for 10 s, can change availability without an event.
+      report_network(app);
+      if (g_link.switch_if_wanted())
+        app.on_transport_closed(g_link.active() == hg::LinkPath::Phone ? "leaving the phone for Wi-Fi" : "moving to the phone");
+      // Only count reachability while idle. An active turn defers switching.
+      g_probe.tick(g_policy.probe_allowed() && g_link.active() == hg::LinkPath::Phone && g_link.live() &&
+                       g_wifi_up && !app.link_busy(),
+                   g_system.now_ms(),
+                   [] { return g_app ? g_app->server_url() : std::string(); }, g_policy);
+    }
+#endif
     g_buttons.poll(app);
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
     if (hal.display == &g_compose) g_keyboard.poll(app, g_compose);
 #endif
     g_wifi.tick(app, g_system.now_ms());
 #if !CONFIG_HG_BOARD_ESP32_CYD
+    if (phone_deferred && !g_updater.pending_verify()) {
+      phone_deferred = false;
+      start_phone();
+    }
+    if (board.bluetooth && hgp::PhoneLink::take_pairing_interruption()) app.on_phone_paired(false);
     g_tailnet.tick(g_system.now_ms());
 #endif
     if (g_gestures) g_gestures->tick(g_system.now_ms());
