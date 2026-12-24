@@ -10,6 +10,7 @@ Firmware builds and simulator tests check software behavior. A physical verifica
 
 | Model | Display and input | Audio | Power support | Verification |
 |---|---|---|---|---|
+| OpenGND S1 (SKU-01) | NV3031A 320×240 IPS SPI; CST226SE touch (`0x5A`); top quadrature rotary dial + push (`KNOB`), `SW3` (`BACK`), `SW4` (screen sleep / power off) | ES7210 microphones (MIC1+MIC2) and ES8311 speaker (`amp_supply_v=3.3`, NS4150B PA on GPIO 45) | RTC-held `IO7` soft-power latch, 4:1 VBAT ADC, TP4056 `CHRG_STAT`, 2-stage RWDT supervisor (`ognd_pwr_sup`), UVLO < 3.25 V | Experimental; [partial physical report](#opengnd-s1-partial-physical-report) (boot, display, touch, encoder, Wi-Fi, settings, battery verified on one unit; live Hermes voice turn & OTA pending) |
 | M5Stack Cardputer ADV, K132-Adv / Stamp-S3A | ST7789 240x135; G0 and TCA8418 keyboard; local ASCII editor | ES8311 microphone and speaker, BCLK-derived clock | Calibrated battery voltage and screen timeout; mechanical power switch; no charge-state or percentage | Experimental; [port status](#cardputer-adv-port-status); full physical checklist pending |
 | ESP32-S3-DevKitC-1 N8R8 breadboard | Wired ST7789, TALK and CANCEL buttons | Wired I2S microphone; optional MAX98357A speaker | External power | CI build; physical report not recorded |
 | Waveshare ESP32-S3-LCD-1.54, SKUs 33866/33867, and Touch-LCD-1.54, SKUs 33868/33869 | ST7789 240×240; BOOT, PLUS and PWR (screen on/off, hold to power off); CST816 touch on the touch SKUs | ES7210 microphones and ES8311 speaker | Calibrated voltage, charging signal, battery latch and screen timeout; idle CPU at 80 MHz and light sleep while dozing on battery; USB bypasses shutdown | CI build; physical report not recorded |
@@ -19,18 +20,21 @@ Firmware builds and simulator tests check software behavior. A physical verifica
 | Waveshare ESP32-S3-Touch-AMOLED-1.75 | CO5300 466×466; CST9217 touch, BOOT and PWR; QMI8658 motion sensor; PCF85063 RTC | ES7210 microphones and ES8311 speaker output | AXP2101 readings, ALDO1 at 3.3 V for the microphones, and local power-off; optional screen timeout; face-down sleep (off by default); resting clock (off by default) | CI build; physical report not recorded; the face-down sleep axes were checked on one unit (x standing, z face down; y derived, not measured; the 1.75C and the other QMI8658 boards not checked); the resting clock was checked on one unit (the PCF85063 sets the time at boot, network time sets the PCF85063, the face shows after the rest, a tap brings Ready back without recording; the settings item, hold to talk, the 12-hour format, the backlight level while the face shows and the 2.06 and 2.16 RTCs not checked) |
 | Waveshare ESP32-S3-Touch-AMOLED-1.75C, SKUs 33691/33692 | CO5300 466×466; CST9217 touch, BOOT, and PWR short press for screen sleep | ES7210 microphones and ES8311 onboard speaker | AXP2101 readings, audio supply and local power-off; screen timeout; amplifier off between sounds; idle CPU at 80 MHz; battery percent from measured curves; light sleep while dozing on battery | Experimental; [SKU 33691 report](#waveshare-amoled-175c-physical-report) covers the checklist on a working branch, not a `main` build; PCB revision not marked |
 | Waveshare ESP32-S3-Touch-AMOLED-1.8, V2 only | CO5300 368×448; CST820 touch, BOOT and PWR (CANCEL, through the TCA9554) | ES8311 analog microphone and speaker output | AXP2101 readings and local power-off; display/touch reset through a TCA9554 expander | Experimental; physical smoke check only (boot, display, I2C devices present, codecs and the touch, speaker and microphone tasks start); touch, microphone capture, speaker playback and battery not verified; full checklist not completed |
-| Waveshare ESP32-S3-Touch-AMOLED-2.06 (watch) | CO5300 410×502; FT3168 touch, BOOT and PWR short press for screen sleep | ES7210 microphones and ES8311 onboard speaker | AXP2101 readings and local power-off; screen timeout; amplifier off between sounds; idle CPU at 80 MHz; light sleep while dozing on battery, woken by the touch INT; battery percent from a measured discharge curve | Experimental; [partial report](#waveshare-amoled-206-partial-physical-report): display, touch, buttons, voice turns and tap mode on USB power; [light sleep report](#waveshare-amoled-206-light-sleep-report): taps and buttons wake a dozing watch on battery; [battery report](#waveshare-amoled-206-battery-report): one full discharge, 8 h 14 min with light use; network loss and OTA not verified |
+| Waveshare ESP32-S3-Touch-AMOLED-2.06 (watch) | CO5300 410×502; FT3168 touch, BOOT and PWR short press for screen sleep | ES7210 microphones and ES8311 onboard speaker | AXP2101 readings and local power-off; screen timeout; amplifier off between sounds; idle CPU at 80 MHz; Bluetooth build keeps touch interrupts active without light sleep; earlier battery figures apply to Wi-Fi only; phone relay (experimental, see [Bluetooth relay](protocol.md#relay-over-bluetooth)) | Experimental; [partial report](#waveshare-amoled-206-partial-physical-report): display, touch, buttons, voice turns and tap mode on USB power; [light sleep report](#waveshare-amoled-206-light-sleep-report): taps and buttons wake a dozing watch on battery; [battery report](#waveshare-amoled-206-battery-report): one full discharge, 8 h 14 min with light use; network loss and OTA not verified |
 | Waveshare ESP32-S3-Touch-AMOLED-2.16, SKU 33969 | CO5300 480×480; CST9220 touch, BOOT and PWR short press for screen sleep | ES7210 microphones and ES8311 speaker output | AXP2101 readings and local power-off; battery header, battery operation not tested | Experimental; [physical smoke check](#waveshare-amoled-216-physical-smoke-check) on USB power only: boot, display, both codecs, the touch task, the AXP2101 and the Wi-Fi setup network start; [partial report](#waveshare-amoled-216-partial-physical-report) on 0.5.0: pairing, a complete voice turn with a spoken reply, device actions (`speaker.volume`) and a join to a real Wi-Fi network; touch coordinates, the PWR key, OTA, persistence and battery not verified; full checklist not completed |
 | Waveshare ESP32-S3-Touch-LCD-1.85C V2 / PCB Rev2.0 only | ST77916 360×360 round QSPI LCD; CST816 touch and BOOT | ES8311 + ES7210 dual analog mic slots, NS4150B PA; mono transport; no software AEC | USB/battery switch; screen timeout; no battery telemetry or software shutdown | Experimental; [partial Rev2.0 report](#waveshare-185c-v2-partial-physical-report); full checklist not completed |
-| Waveshare ESP32-S3-Touch-LCD-1.46, 1.46B and 1.46C, one wiki pin table | SPD2010 412×412 round QSPI, inversion off, no axis swap, no mirror; SPD2010 touch at 0x53, INT GPIO 4, a startup read if INT is already low, and another read while INT stays low after a failed read; BOOT on GPIO 0; 282 px/in from the diameter | MSM261S4030H0R on GPIO 15, 2 and 39, 24-bit sample in the right 32-bit slot (L/R tied to 3V3); PCM5101 speaker on GPIO 48, 38 and 47; no amplifier-enable pin | TCA9554 reset mask 0x03; backlight GPIO 5 active high; QMI8658, PCF85063, TF card, battery, volume knob and PWR unused | Experimental; firmware builds; not run on a board; full checklist not completed |
+| Waveshare ESP32-S3-Touch-LCD-1.46, 1.46B and 1.46C, one wiki pin table | SPD2010 412×412 round QSPI, inversion off, no axis swap, no mirror; SPD2010 touch at 0x53, INT GPIO 4, a startup read if INT is already low, and another read while INT stays low after a failed read; BOOT on GPIO 0; PWR on GPIO 6 (short press turns the screen off and on, a hold releases the latch); 282 px/in from the diameter | MSM261S4030H0R on GPIO 15, 2 and 39, 24-bit sample in the right 32-bit slot (L/R tied to 3V3); PCM5101 speaker on GPIO 48, 38 and 47; no amplifier-enable pin | GPIO 7 held high keeps the battery latch on; battery voltage on GPIO 8 (divider of three, not metered); external power from a USB host; no charge signal; TCA9554 reset mask 0x03; backlight GPIO 5 active high; QMI8658, PCF85063, TF card and volume knob unused | Experimental; firmware builds; full checklist not completed |
 | Seeed Studio SenseCAP Watcher W1-A, hardware revision v0.2 | SPD2010 412×412 round QSPI, no D/C pin; SPD2010 touch on I2C1, read while PCA9535 P0.5 (INT) is low; wheel GPIO 41/42 and PCA9535 P0.3 button as CANCEL; PCA9535 at 0x21; camera/HX6538 and microSD unused and unpowered | ES8311 speaker; ES7243E (or ES7243) single microphone read from the right I2S slot | Battery voltage from GPIO 3 through the vendor divider; PCA9535 P1.2 latched at boot and released by Power off; charge state not reported; `nvsfactory` kept by its own partition table | Experimental; [partial physical report](#seeed-sensecap-watcher-partial-physical-report) on one unit: touch, wheel and its button, microphone, speaker, Power off and a full voice turn through a real gateway work; one brownout reset on battery and dropped playback audio seen; full checklist not completed |
 | Waveshare ESP32-S3-Touch-LCD-1.47 (ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM) | ST7789 path on a JD9853 panel, native 172×320 used landscape 320×172, axes swapped, column offset 34 on the short side, inversion off, landscape with no mirror on the panel or the touch report; AXS5106L touch at 0x63, RST GPIO 47, INT GPIO 48; BOOT on GPIO 0; 247 px/in from the diagonal | No onboard microphone or speaker | USB power; battery ADC and the microSD slot unused | Experimental; text only. On one ESP32-S3 rev v0.2 the boot log reports `st7789 172x320 ready`, `touch ready` and I2C `0x63`, and `diag` lists display st7789, no microphone, no speaker and touch. Before Wi-Fi is set, `status` reports `screen: setup`. On this unit the setup text read backwards until X was mirrored. Colour is still unchecked. Wi-Fi setup and pairing succeeded and one card was delivered. Taps did not register on the repeated-start read; the report read is now a stopped write then a read. The chip id read was `51 06 01`, and a swipe down then cleared that card. Colour, a tap, a prompt and a silent timer were not checked. The UI is now landscape so doubled text fits a line; that orientation is not checked yet. Battery and the microSD slot unused. Not verified |
 | Waveshare ESP32-S3-Knob-Touch-LCD-1.8 (ESP32-S3R8, 16 MB flash, 8 MB octal PSRAM) | SH8601 360×360 round QSPI LCD; CST816S touch, rotary encoder and BOOT | One PDM microphone; no speaker output (the PCM5100A headphone DAC is not driven) | USB power; battery ADC, charging and haptics not read | Experimental; contributor smoke test (display, hold-to-talk touch, microphone capture through a voice turn with a text reply); full checklist not completed |
 | Espressif ESP-VoCat, v1.2 only (ESP32-S3 rev v0.2, 16 MB flash, 16 MB octal PSRAM) | ST77916 360×360 round QSPI LCD; CST816S touch and BOOT | ES7210 microphones (MIC1 captured, mono transport) and ES8311 speaker through an NS4150B; MIC3 speaker loopback unused | GPIO power switches for the LCD/SD rail and the codec supply; battery, BQ27220 gauge and head touch pads not read; no software shutdown | Experimental; contributor smoke test on USB power (boot, display, both codecs, touch, Wi-Fi, pairing, a hold-to-talk voice turn); full checklist not completed |
 | Elecrow CrowPanel Advanced 10.1-inch ESP32-P4 V1.1 | 1024×600 MIPI-DSI; GT911 touch; BOOT/TALK | PDM microphone; I²S speaker output | STC8 battery/charger status; uncalibrated | Experimental; [partial physical report](#crowpanel-advanced-p4-partial-physical-test-record): display/touch, normal speech submissions and speaker playback confirmed by the owner on an earlier build of the port, not this one; battery-only Wi-Fi startup issue remains unexplained; full checklist incomplete |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-7B (SKU 32510; ESP32-P4 rev v3.2) | 1024×600 EK79007 MIPI-DSI; GT911 detected; BOOT | ES8311 speaker and ES7210 microphone codecs initialized | P4/C6 ESP-Hosted; 32 MiB NOR and PSRAM | Experimental; [bring-up](#waveshare-p4-7b-initial-bring-up) and [camera/online smoke test](#waveshare-p4-7b-camera-and-online-smoke-test): boot, panel/codec initialization, online status and OV5647 RGB565 capture verified; in a combined test the separate gateway handler wrote a valid 640×512 PNG; touch input, actual mic/speaker, OTA and full checklist remain unverified; image quality not reviewed |
+| M5Stack Tab5, ST7121 glass (ESP32-P4 rev v1.3) | ST7121 720×1280 MIPI-DSI; ST7123-family touch | ES8388 speaker + ES7210 microphones | Not implemented (NP-F550 battery, INA226, IP2326 unused) | Experimental; [partial physical report](#m5stack-tab5-partial-physical-report): display, touch, microphones, speaker, Wi-Fi, pairing and voice turns confirmed; OTA, network recovery and the full checklist not completed |
+| Waveshare ESP32-P4-86-Panel (ESP32-P4 rev v1.3, 32 MB flash) | ST7703 720×720 MIPI-DSI; GT911 touch | ES8311 speaker + ES7210 microphones | Mains or USB; no battery | Experimental; [partial physical report](#waveshare-esp32-p4-86-panel-partial-physical-report): display, touch, Wi-Fi, pairing, microphones and speaker confirmed; OTA, network recovery and the full checklist not completed |
 | Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C (SKU 31523; ESP32-P4 rev v1.3) | JD9365 800×800 round MIPI-DSI; GT911 touch; BOOT | ES8311 speaker + ES7210 microphone | USB power only; no battery connector or telemetry | Experimental; [partial physical report](#waveshare-p4-touch-lcd-34c-partial-physical-report): display and C6-hosted Wi-Fi confirmed by the owner; touch, microphone capture, speaker playback, OTA and the full checklist not completed |
 | Espressif ESP-Mosaico, CoreBoard V1.2 only (ESP32-S31NRV16, 16 MB flash, 16 MB in-package PSRAM) | CO5300 480×480 over QSPI, no rotation; CST9220 touch (CST9217 report), no reset line; Function key (GPIO 7) as TALK | One ES8311 at 0x19 for the analog microphone and the NS4150B speaker amplifier | GPIO 60 board rail with a 50 ms soft start; POWER key handled by the SAM8108 in hardware; BQ27220 fuel gauge, IMU, magnetometers, vibration motor, NAND and expansion modules unused; USB-C (USB OTG) carries no console | Experimental; [first owner report](#espressif-esp-mosaico-first-physical-report) (screen, touch, audio and a button work); full checklist not completed |
+| Waveshare ESP32-S31-Touch-LCD-4.3C (SKUs 36107, 36105, 36106; PCB revision not established) | 800×480 RGB565 RGB panel; GT911 touch; BOOT as TALK | One ES8389 codec for the microphone and speaker | USB-C, DC or single-cell battery power with a mechanical switch; BQ27220 battery voltage, percentage and charging; battery operation told from its current; no software shutdown | Experimental; [partial report](#waveshare-esp32-s31-touch-lcd-43c-partial-physical-report) on one unit: screen, touch, voice turns, speaker, SD card, Wi-Fi and running from the battery work; OTA, network recovery and the full checklist not completed |
 | Xorigin AIPI Lite | ST7789 128×128; BOOT and power keys | One ES8311 for speaker and microphone | GPIO 10 power latch and power-off; battery level and charging not reported | Experimental; contributor smoke test on an earlier revision (boot, display and audio start, online pairing); microphone capture, colors, USB console and battery not verified on this revision |
 | Spotpear ESP32-S3-1.28-BOX (SKU `sp-esp32-s3-1.28-box`) | GC9A01 240×240 round; CST816D touch on its own I2C bus, BOOT | One ES8311 for speaker and microphone | GPIO 3 battery latch and power-off; battery voltage on GPIO 1 (divider ratio 2, not measured) and charging on GPIO 41, active high | Experimental; firmware builds; not run on a board; full checklist not completed |
 | Spotpear ESP32-S3-1.54 muma (touch version, SKU `sp-esp32-s3-1.54-muma`; ESP32-S3 rev v0.2; PCB revision not marked) | ST7789 240×240; CST816D touch on its own I2C bus, BOOT | One ES8311 for speaker and microphone | GPIO 3 battery latch and power-off; battery voltage (divider by two, inferred from upstream, not metered) and active-high charging signal; external power from the charging signal or a USB host; idle CPU at 80 MHz and light sleep while dozing on battery | Experimental; owner smoke test on two units on USB power (boot, display, touch, phone Wi-Fi setup, pairing, voice turns, agent-driven volume and brightness); battery readings on one unit: on USB `diag` showed 3418 mV, charging and external power; on battery the latch held and the Power page showed 3512 mV and Not charging; colors, touch coordinates, power-off, external power on battery and OTA not verified; full checklist not completed |
@@ -55,6 +59,22 @@ A [partial LCD-1.54 physical report](#waveshare-lcd-154-partial-physical-report)
 CI builds and packages every profile: the PlatformIO profiles with PlatformIO, and the CrowPanel P4 with ESP-IDF 6.1.0 in a separate job. Releases include the CrowPanel P4 image from the next tagged release on; its bootloader sits at 0x2000, as the ESP32-P4 requires, so the merged image is still flashed at 0x0. The browser installer lists profiles included in the latest published release, so newly merged profiles may require a source build until the next release. Other chips, wiring, and unlisted hardware revisions are porting targets, not verified configurations.
 
 The `ws-p4-touch-lcd-7b` profile is built and release-packaged by the dedicated ESP-IDF 6.1.0 P4 job.
+
+## Waveshare ESP32-S31-Touch-LCD-4.3C partial physical report
+
+One unit, owner-operated, on 2026-12-23, with the serial console on USB-C. Firmware changed during the day; each result names what it was seen on where that matters.
+
+- **Board / revision:** ESP32-S31NRV16 rev v0.0, 16 MB flash, 16 MB PSRAM (`esptool`). SKU and PCB revision not established. A battery is fitted; the factory firmware reported its gauge set to 1000 mAh.
+- **Firmware:** Hermes Gadget 0.7.0, `waveshare-esp32-s31-touch-lcd-4.3c`, local builds of this port on top of `5745de1` with ESP-IDF 6.1.1.
+- **USB install and recovery:** Secure Boot and flash encryption are off. The factory flash was read first (16,777,216 bytes) and `esptool verify-flash` matched it against the chip. Restoring the factory image was not tried.
+- **Boot / drivers:** 16 MB PSRAM at 200 MHz; the ST7262 panel, ES8389 (48 kHz), GT911 at 0x5D, PCF85063 (time invalid until set) and BQ27220 start. The recording buffer (5718 KB) fits.
+- **Pairing and persistence:** Wi-Fi and pairing survived every reflash; the board is online about 6 seconds after power-on.
+- **Display:** the first builds, with 20-row bounce buffers, slipped and showed horizontal glitches after a while (owner). With direct PSRAM scanout, 75 seconds of continuous redraws at 100% brightness under about 47,000 pings of 1400 bytes gave no `LCD underrun`, flush timeout or reset. A long run on that build, colours and brightness steps are not reported.
+- **Touch:** with the picture staying in place, the owner reports that touches land accurately in the firmware's own screens. On the builds with the slipping picture they had landed off vertically. In a separate test program, one finger tap on each of 11 crosses missed by 12.4 px across and 10.3 px down on average (about 1.5 and 1.2 mm), 33 px at most; that includes finger placement.
+- **Microphone / speaker:** the first builds crackled and recorded silence. With the settings in [hardware](hardware.md#waveshare-esp32-s31-touch-lcd-43c), the owner reports a clean, loud enough speaker and that Hermes understands speech. Three replies of 6 to 21 seconds played with no underruns. Interrupting a reply was not tried.
+- **SD card:** a 16 GB card mounts and takes the log. It keeps the log through a hard reset with the fix in [#390](https://github.com/Adolanium/hermes-gadget-sdk/pull/390).
+- **Power and battery:** runs from the battery alone, with unplugging and plugging in causing no restart. Drain 419 to 441 mA without USB at 25% brightness; with USB, from 210 mA charging at 25% to 92 mA of drain at 100% under load. The on-battery detection built from these numbers passes host tests but has not been watched on the board. No meter comparison or runtime measurement.
+- **Not checked:** BOOT as TALK; the low battery alert; running without a battery; network loss and recovery; OTA and rollback; the two-hour session. The port stays **experimental**.
 
 ## ESP-SparkBot N32R8 USB boot smoke test (historical)
 
@@ -125,6 +145,44 @@ Sanitized logs and diagnostics: No sanitized diag report or log bundle is attach
 ```
 
 The port remains experimental. The partial physical observations above belong to the prior firmware and must not be read as validation of this upstream port.
+
+## M5Stack Tab5 partial physical report
+
+One unit, owner-operated, on 2026-12-11. Wi-Fi was set up and the device paired over the USB console; the owner held the screen to talk and read the replies.
+
+- **Model / PCB revision:** M5Stack Tab5; the sticker on the back names the ST7121 glass. The PCB revision was not checked (the board was not opened). ESP32-P4 rev v1.3 (`esptool chip-id`), 16 MB flash, 32 MB PSRAM. The C6's esp_hosted firmware is the one it shipped with; the boot log called it an older version, and it worked with this host (esp_hosted 2.12).
+- **Firmware version / commit:** Hermes Gadget 0.7.0, `m5stack-tab5` profile, built with `idf.py` on ESP-IDF 6.1.1; app image at `0x20000` with the profile's bootloader and partition table. The results above are from commit `8870edc` of the porting branch ([toluen-kodekrets/hermes-gadget-sdk `test-builds/owner-units`](https://github.com/toluen-kodekrets/hermes-gadget-sdk/tree/test-builds/owner-units)), which differs from this PR's `a9b0a0b` only in a code comment, `board.json` metadata and #368's retry when Wi-Fi setup closes. On 2026-12-12 the unit ran commit `e7122eb` of that branch (adds a local top-bar clock and the P4-86 microphone change) and booted, paired and handled voice turns. This PR's later commits (`3ff0e9b`, `cd3b1e8`, the Wi-Fi guard for a failed expander) were built but not run on the board.
+- **Hermes version / host OS:** Hermes Agent 1.0.2 on Debian 13 (Linux container), Gadget plugin from this repository's `main` on 2026-12-11.
+- **Power supply / battery / peripherals:** USB-C from a Windows PC; no battery fitted; nothing on the expansion ports.
+- **USB install and recovery:** the factory flash was read first (16,777,216 bytes, checked by SHA-256 after copying). The first image stopped at boot with a store access fault in `ledc_hal_clear_left_off_fade_param`; with the on/off backlight it boots every time. Restoring the factory image was not needed and not tried.
+- **Pairing and persistence:** the setup network `Hermes-XXXX` started (boot log: softap started, DHCP server on 192.168.4.1) with the setup-network MAC fix this branch builds on; Wi-Fi itself was entered over the USB console (`wifi add`, `wifi join`) and phone setup was not used. The pairing code shown on the device was approved with `hermes pairing approve gadget`; the device reconnected as paired after resets.
+- **Display / buttons / touch:** the screen is upright and readable, colours look right. Holding the screen records and releasing sends; swipe-down cancel and tap coordinates were not checked one by one. No buttons are read by this profile.
+- **Microphone / speaker / interruption:** voice turns were transcribed (Norwegian). Recordings were clean: no clipping, the noise floor well below speech, a little more low-frequency energy than speech needs. The speaker was not heard on the first reply, before the Hermes host had a working text-to-speech provider; once that was fixed, the owner confirmed that the screen, touch, microphones and speaker all work. Interrupting a reply was not tried.
+- **Network loss and recovery:** not tested.
+- **Power and battery:** not implemented in this port.
+- **OTA / rollback:** not tested.
+- **Two-hour session:** not run.
+- **Failed or untested steps:** swipe-down cancel, phone setup, network recovery, the microSD slot, the RX8130 clock, OTA, the two-hour session, and the `m5stack-tab5-rev3` profile on a rev 3.x chip. The BMI270 is off. The port stays **experimental**.
+- **Sanitized logs and diagnostics:** no `diag` report attached yet. Boot log lines from the working image: `st7121-dsi 720x1280 DSI ready (lanes 2 @ 965 Mbps, DPI 70 MHz, DMA2D copy)`, `codecs: speaker ready, microphones ready (es7210)`, `online (paired)`.
+
+## Waveshare ESP32-P4-86-Panel partial physical report
+
+One unit, owner-operated, on 2026-12-11. Installed and set up over the CH343 USB-UART; the owner used it for voice turns and sent a photograph of the screen.
+
+- **Model / PCB revision:** Waveshare ESP32-P4-86-Panel. The base board variant and PCB revision were not checked (the panel was not opened). ESP32-P4 rev v1.3 (`esptool flash-id`), 32 MB flash (manufacturer 0xC8, device 0x4019), 32 MB PSRAM. The panel reads ID `38 21 1F`. The C6 runs the firmware it shipped with.
+- **Firmware version / commit:** Hermes Gadget 0.7.0, `ws-p4-86-panel` profile, built with `idf.py` on ESP-IDF 6.1.1; app image at `0x20000` with the profile's bootloader and partition table. Display, touch, Wi-Fi, pairing and voice turns were checked with commit `4cb948d` of the porting branch ([toluen-kodekrets/hermes-gadget-sdk `test-builds/owner-units`](https://github.com/toluen-kodekrets/hermes-gadget-sdk/tree/test-builds/owner-units)); the microphone measurements and the final voice turns with `e7122eb` of that branch, which has the same P4-86 board settings, panel start-up table and microphone code as this PR's `26c1723`; it differs in a local top-bar clock, comments, the board-only `#if` guards around the DSI and touch drivers, and #368's retry when Wi-Fi setup closes. The later documentation-only commits were not flashed.
+- **Hermes version / host OS:** Hermes Agent 1.0.2 on Debian 13 (Linux container), Gadget plugin from this repository's `main` on 2026-12-11.
+- **Power supply / battery / peripherals:** USB-C from a Windows PC on the USB TO UART port; nothing else connected.
+- **USB install and recovery:** the factory flash was read first (33,554,432 bytes, checked by SHA-256 after copying). Every image booted; the boot log shows the panel, `codecs: speaker ready, microphones ready (es7210)`, `GT911 ready at 0x5d, 720x720` and the C6 coming up. Restoring the factory image was not needed and not tried.
+- **Pairing and persistence:** the setup network started (boot log: softap started, DHCP server on 192.168.4.1); Wi-Fi was entered over the UART console (`wifi add`, `wifi join`), not through phone setup. The pairing code was approved with `hermes pairing approve gadget`; the device came back paired after each of several resets and reflashes.
+- **Display / buttons / touch:** with the start-up table sent in video mode the backlight came on and the panel stayed black; in command mode it shows the picture. With the core's default `LcdConfig` orientation flags the picture was mirrored left to right; with them off it is upright and correct (owner's photograph). Holding the screen records. Swipe-down cancel and tap coordinates were not checked one by one. The side BOOT key is not read.
+- **Microphone / speaker / interruption:** nine voice turns in a row were transcribed and answered, and the owner heard the spoken replies and asked for them louder; `set volume 100` raised it. The owner confirmed that the screen, touch, microphones and speaker all work. Speech was often misheard at first, while an M5Stack Tab5 on the same server and STT model (Groq Whisper large-v3, Norwegian) heard it well. Both boards recorded the same pink noise from a PC speaker about 50 cm away; normalised at 0.5–2 kHz, the panel's front microphones were 6–11 dB short at 2–4 kHz and about 9 dB heavy at 250–500 Hz, the average of the two deepened the dip to −14.5 dB at 3–4 kHz, and the codec setup matched Waveshare's 4B BSP. The profile now records the microphone in R M N M slot 3 alone through two fixed peaking EQs (−10 dB at 300 Hz, +10 dB at 3 kHz); the same noise then came out within 2.5 dB of the Tab5 in every band from 125 Hz to 11 kHz. Spoken side by side afterwards, five phrases gave identical transcripts on both boards (three right; in the other two both boards made the same mistake on one word). A reply played with `playback ended: 0 underruns, 0 ms in total; 124800 B played, 0 B dropped`. Interrupting a reply was not tried. After playback the log shows `i2s_channel_disable(1516): the channel has not been enabled yet`, with no effect on audio seen.
+- **Network loss and recovery:** not tested.
+- **Power and battery:** no battery; not applicable.
+- **OTA / rollback:** not tested.
+- **Two-hour session:** not run.
+- **Failed or untested steps:** swipe-down cancel, phone setup, network recovery, OTA, the two-hour session, the microSD slot, and the base board's relays, RS485 and Ethernet (not supported by this profile). The port stays **experimental**.
+- **Sanitized logs and diagnostics:** no `diag` report attached yet; the log lines above are from the UART console.
 
 ## Waveshare P4 Touch-LCD-3.4C partial physical report
 
@@ -471,9 +529,9 @@ Sanitized logs and diagnostics:
 
 ## Bluetooth
 
-The [phone app link](protocol.md#phone-app-over-bluetooth) is off on every board. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
+The [phone app link](protocol.md#phone-app-over-bluetooth) is experimental on the AMOLED-2.06 and still needs the full checklist before release. The board also carries the [relay](protocol.md#relay-over-bluetooth); it is off on every other board. Turning it on adds NimBLE, ESP-IDF's Bluetooth LE stack, to the image: about 204 KB of flash on the AMOLED-1.75C (measured: 1,335,152 → 1,543,968 bytes) plus its RAM once it runs. Bluetooth also shares the antenna with Wi-Fi. So each board turns it on only after someone has checked it on that board.
 
-To try it on a board, build it yourself with two changes, then flash over USB:
+Start with the board configuration below, check flash and RAM headroom, then flash over USB:
 
 1. In `firmware/esp32/main/board.cpp`, set `b.bluetooth = true;` in the board's section.
 2. Append these lines to `firmware/esp32/boards/<board>/sdkconfig.defaults`:
@@ -489,26 +547,48 @@ To try it on a board, build it yourself with two changes, then flash over USB:
    CONFIG_BT_NIMBLE_NVS_PERSIST=y
    ```
 
+   The [relay](protocol.md#relay-over-bluetooth) also needs one L2CAP channel:
+
+   ```text
+   CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM=1
+   ```
+
+   Without it the phone app link still works, but the relay never starts and the `link` setting acts as `wifi`.
+
+3. Check that the image fits both OTA slots with the required free space. If it does not, choose a partition table that fits the physical flash and enlarge both slots. Changing the table requires a USB upgrade. Back up first.
+4. Measure minimum free internal RAM during boot, Wi-Fi connection and voice turns. On the AMOLED-2.06 use the checked-in `partitions-16mb.csv` layout (4 MB app slots), `CONFIG_BT_NIMBLE_MEM_ALLOC_MODE_EXTERNAL=y` with internal NimBLE allocation disabled, and `CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096`. The previous internal-memory settings caused a boot crash. Use external allocation only on boards with PSRAM.
+
 Delete the generated `firmware/esp32/sdkconfig.<board>` before building, or the configuration check stops the build. A board with the flag but without these lines logs `this board enables Bluetooth, but the build has no NimBLE` and runs without the link.
 
 With no app yet, use a generic Bluetooth LE app such as nRF Connect or LightBlue. Check:
 
 1. **Boot:** the log shows `hg.phone: Bluetooth ready`. Record `diag` free memory with Bluetooth on and off.
 2. **Silence:** with no phone paired, the phone's scanner doesn't see the device.
-3. **Pairing:** **Phone app** in device settings shows the pairing screen and the device appears in the scanner. Writing to the command characteristic makes the phone ask for a code; the screen shows six digits; typing them pairs. A wrong code fails, and so does pairing after the two minutes are up or after CANCEL.
+3. **Pairing:** **Phone app** in device settings shows the pairing screen and the device appears in the scanner. Writing to the command characteristic makes the phone ask for a code; the screen shows six digits; typing them pairs. Disconnect immediately after both a successful and a failed attempt and verify the pairing screen closes. A wrong code fails, and so does pairing after the two minutes are up or after CANCEL.
 4. **Commands:** subscribe to the reply characteristic, write `status`, `get name`, `set volume 40` and `diag log`. Each reply arrives complete and ends with a `0x00` byte, including the long `diag log`.
-5. **Wi-Fi setup:** `set wifi_ssid` and `set wifi_pass` from the phone join a network.
+   - On a board with the recording buffer enabled, hold TALK on the watch. Check that phone `new-session`, `cancel` and `talk` fail during capture. Keep Bluetooth connected and stop the dedicated test gateway during capture. Wait for the watch to show it is offline before releasing TALK.
+   - Keep the gateway offline. Verify **Reconnecting to send...** before each of the three phone commands and check that each fails. Restore the gateway within the 45-second recording deadline. If the message disappears early or the deadline expires, repeat with a fresh recording. Verify Hermes receives the complete recording once with the original request ID.
+   - After `audio.end`, send Bluetooth `cancel` while Hermes is responding. Verify the command fails and the turn continues. Confirm the wearer can still cancel on the watch.
+   - With an approval on screen, verify Bluetooth `yes`, `no`, `talk` and `cancel` fail even after the buttons arm. Replace one choice with another and verify a delayed `choose 1` cannot answer it. Answer on the watch and check Hermes receives only that reply.
+5. **Wi-Fi setup:** Verify phone writes to `wifi_ssid` and `wifi_pass`, network changes and `settings` are refused. Open settings on the watch and check phone button commands cannot activate setup. Confirm local Wi-Fi setup still works.
 6. **Reconnect:** after a restart, the paired phone reconnects and sends commands without pairing again.
 7. **Refusal:** a second phone that hasn't paired can't write commands, and can't pair while pairing is closed.
-8. **Forget:** `phone forget` drops the connected phone and the device stops advertising; `factory-reset` removes paired phones too.
-9. **Coexistence:** with a phone connected, a voice turn and its spoken reply play without new dropouts, and an OTA update still installs.
+8. **Forget:** Queue another command behind `phone forget` and check that it has no effect. Confirm the phone disconnects after the reply and advertising stops. Restart immediately after success and verify the old phone cannot reconnect. Pair again and confirm `status` works over Bluetooth. Verify Bluetooth rejects `factory-reset` and `forget-key` and `status` still works. Run `factory-reset` over USB. A failed bond erase must return an error.
+   - Restore Wi-Fi and gateway settings, pair a phone and confirm Bluetooth `status` works. Boot an unconfirmed update. Verify Bluetooth stays off and USB factory reset fails until a direct welcome confirms the image. Confirm the phone reconnects without pairing. Before the failed-confirmation run, forget and pair again, then verify `status`. Install a second update. Prevent that new image from reaching Hermes on its first boot and wait for the five-minute rollback timer. Verify the watch boots the previously confirmed image. Verify that same phone reconnects and reads `status` without a new passkey.
+   - With a bonded phone, verify that `set server`, `set token` and `wifi-setup` return errors and the original gateway stays connected. Confirm the USB console can still configure the gateway.
+   - Cut power after the forget request is committed but before the host removes the bonds. Verify no phone can reconnect after restart, then run `phone forget` over USB and pair again.
+   - Interrupt power after key storage but before pairing approval. Also cancel pairing and inject a peer deletion failure. After each restart, verify neither the rejected phone nor an existing phone can reconnect until USB `phone forget` succeeds and the owner pairs again.
+   - Inject a local erase error after the RAM index changes. Confirm a same-boot reset retry fails. Restart, repeat the full reset over USB and verify credentials are absent after another restart.
+9. **Coexistence:** Restore gateway settings and pair again after the reset tests. With a phone connected, a voice turn and its spoken reply play without new dropouts, and an OTA update still installs.
 10. **Long run:** a phone connected for an hour of normal use, with no resets and stable free memory.
+
+For a relay build, also record a manual reconnect with Wi-Fi associated but Hermes unreachable. Check that the phone opens a fresh channel and that late frames on the old channel have no effect. Restore reachability and check that the device switches to Wi-Fi after ten seconds of successful checks. Repeat with a turn interrupting the checks. Confirm that enrollment, token use and post-update verification require a direct connection.
 
 Use this report format:
 
 ```text
 Model / PCB revision:
-Firmware commit (with the two changes above):
+Firmware commit and board configuration:
 Phone model / OS / app used:
 Image size and free memory, Bluetooth on and off:
 Silence, pairing, wrong code, closed window:
@@ -522,7 +602,58 @@ One-hour run:
 Failed or untested steps:
 ```
 
-Attach the report to a pull request that makes the two changes for that board and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
+Attach the report to a pull request that includes the tested board configuration and adds Bluetooth to its row in the table above. The board's next release then ships with the link. A report for one board doesn't turn it on for another.
+
+### Bluetooth relay network change test
+
+With a token configured and a bonded phone connected, check that Bluetooth rejects `set link phone`. Save it over USB and restart. Verify that `get link` reports `phone`, `status.relay.link` reports `wifi` and Hermes connects directly. Disconnect Wi-Fi and confirm the watch stays offline. Restore Wi-Fi and confirm it reconnects directly. Repeat with a built-in token.
+
+With a working phone relay in `auto`, switch between two Wi-Fi networks where the same Hermes hostname resolves to different addresses. Keep the old address accepting TCP and the new one unreachable. Check that the watch asks the resolver again and stays on the phone when the resolver returns the new address. Repeat with the original lookup still in flight at disconnect. Restore the new endpoint and verify that only successful checks on the new network count toward switching back.
+
+### Bluetooth relay, first firmware (2026-12)
+
+Waveshare ESP32-S3-Touch-AMOLED-2.06 at commit `0819555` (branch `ble-relay`). The phone was an iPhone running the GadgetBLESpike test app (Mercury branch `spike/gadget-ble`), already bonded to the watch. GadgetBLESpike reads the relay characteristic and opens the channel when the flag rises, but it doesn't speak the relay protocol. So each check stops at the watch's `open` frame.
+
+- **Boot:** the log showed `hg.relay: relay channel server on PSM 0x0081` and `hg: online (paired)` over Wi-Fi. `status.relay` was `{"link":"auto","active":false,…}`. Image size: 2053 KB of the 4096 KB slot. `diag` showed internal memory at 47,235 bytes free, with a low of 20,488. After the relay checks the low was 16,588, still above the 8 KB limit.
+- **Wi-Fi stays as it was:** 645 s online over Wi-Fi with the phone connected and the app open. No switch to the phone, `closes_total` stayed at 0, and there were no resets.
+- **`link phone`, phone's Bluetooth off:** right away the phase was `no_network`, with `network down: phone unavailable`. After `set link auto` the watch was online over Wi-Fi again within 3 s.
+- **`link phone`, app in the foreground:** the watch ended its Wi-Fi session (`moving to the phone`). The app logged `relay psm=0x0081 wanted=true`, then `l2cap open`, then `wanted=false`, and the watch logged `relay channel open (SDU 512)`. The app then received 74 bytes, the watch's `open` frame. GadgetBLESpike never answers with `opened`, so each session ended at the 10 s connect timeout. The watch retried with backoff on the same channel.
+  - The plan expected a `decode` close caused by the app's one-byte `'B'` test byte. That didn't happen, and the firmware is right not to close: a single byte is less than the 4-byte frame header, so the decoder waits for more.
+- **Wake with the phone locked:** the app closed the channel and the phone was locked. 13 s later the watch wanted the channel again, and the notification woke the app in the background: `[BG] relay … wanted=true`, `[BG] l2cap open`, `[BG] uplink rx 74 B`.
+- **Back to `link auto`** after the phone checks: online over Wi-Fi at the end of the current reconnect wait, within 55 s.
+
+Not verified yet:
+- voice turns over the relay, which need Plan 4's Mercury bridge;
+- Opus encode time (`encode_max_us` stays 0 until a mic frame crosses the relay);
+- auto switching when Wi-Fi really fails;
+- background behaviour with the real bridge;
+- the memory low during a relayed turn with spoken audio.
+
+Found during the check, for a follow-up:
+- **`set link` waits out a reconnect delay that has already started**, up to 30 s, so it doesn't take effect at once.
+- **`status.relay.last_error` mislabels the watch's own closes.** After the watch closes a session for a connect timeout, it reads `peer: device closed`, as if the phone had closed it.
+
+### Bluetooth relay, end to end (2026-12-15)
+
+Waveshare ESP32-S3-Touch-AMOLED-2.06 at firmware commit `c8eabdf` (branch `ble-relay`; build `e1fc39c6`), iPhone 17 Pro Max running Mercury at commit `154ce5b` (branch `gadget-relay`), Hermes with the gadget plugin's Homebrew libopus fix (#375). GadgetBLESpike was removed first. The watch's Hermes address was a LAN IP over `ws://`.
+
+- **`link phone`, foreground:** `relay channel open`, then `hg: online (paired)`; `status.relay.active` true.
+- **Voice turn:** works. Three faults had to be fixed first, each found on this hardware:
+  - **The first relayed mic frame reset the watch** (`stack overflow in task main`): `opus_encode` needs about 28 KB of stack and ran on the app task with about 15 KB free. Fixed in `c8eabdf` (an `hg-opus` task with a 48 KB PSRAM stack; a relayed turn peaked at about 24 KB of it).
+  - **Replies skipped and the session timed out:** the phone could send only about 6 KB/s (one 512-byte SDU per round trip at the 30 ms interval). On each connect Hermes sends the face and thumbnails (100+ KB), and Mercury queued everything, pongs included, in one FIFO, so the watch's ping timeout ended every session before the pictures finished; the queue's tail then reached the next session mid-frame (`decode: bad frame from the phone`). Fixed in Mercury `154ce5b` (whole frames, pings and pongs first, a finished session's frames dropped) and firmware `c8eabdf` (4096-byte SDU: about 25 KB/s; the face sync now takes about 17 s, once).
+  - **Hermes sent PCM16** (48 KB/s at 24 kHz) because its standalone Python didn't find Homebrew's libopus: replies played at 0.52x real time with 82 underruns. Fixed in #375; with Opus (about 2.7 KB/s) replies play at 0.99x real time with 0 underruns.
+- **Encode time:** `encode_max_us` reached 42,368 µs for a 40 ms frame (usually under 27 ms). No recording lost a frame, but the encoder has no headroom at complexity 2.
+- **Memory:** internal free about 44 KB during relayed turns; `internal_min_free` 19,068 after the clean build's boot. PSRAM free about 3.5 MB.
+- **Phone locked 15 minutes, then a turn:** works, 0 underruns, about 10 s from the end of speech to the end of the reply.
+- **Kill Mercury mid-relay (`link phone`):** within 70 ms `relay channel closed`, `phone disconnected (531)`, `network down: phone unavailable`. Reopening Mercury: phone connected, and online through it 4.6 s later.
+- **Auto switching** (watch blocked in UniFi, iPhone on Wi-Fi): online through the phone 11 s after Wi-Fi was lost; a turn there played at 0.99x. After unblocking, the watch rejoined Wi-Fi and left the phone 10.2 s later, while idle (`leaving the phone for Wi-Fi (idle)`), online over Wi-Fi 4.7 s after that. No switch during a turn.
+
+Follow-up on `643dec7`: with a notification every five seconds, the contributor reported one 13-minute locked-phone run with a voice turn and no drops. Longer runs remain unverified.
+
+Observations on `c8eabdf`:
+- **While the phone is locked the channel drops about every 40 s** (`relay peer: channel closed`, 23 times in 15 minutes) and reopens about a second later, when the watch's flag wakes Mercury. Turns work, but a reply that spans a drop is cut off. Likely iOS suspending Mercury once its background task runs out.
+- **The face sync competes with a turn** on the first connect: about 17 s of picture data before audio gets the link.
+- **Mic Opus at complexity 2 is near real time** on the ESP32-S3 (see encode time).
 
 ## Tailnet
 
@@ -696,6 +827,17 @@ contributor with the serial console (entry, capture and leaving by hand).
   re-configuring frame sizes. The pipeline starts on demand and stops with the
   mode (or, with the mode closed, 60 s after the last capture); `camera.capture`
   reuses it as before.
+
+## OpenGND S1 partial physical report
+
+- **Board:** OpenGND S1 (SKU-01, ESP32-S3-WROOM-1U-N16R8 rev v0.2, 16 MB flash, 8 MB octal PSRAM)
+- **Firmware:** `0.7.0` (`opengnd-s1`, ESP-IDF v6.1, base commit `5745de1fe0b46d78839cd107b67dd55bdbb30068` + PR #396 commit `4393d1c`, `elf_sha256: a556687f31311b89`)
+- **Checked on hardware:**
+  - Boot, PSRAM (8 MB, 4.85 MB free with 2.9 MB recording buffer), and `diag` over USB Serial/JTAG (`uptime_s: 3054`, zero crashes).
+  - `NV3031A` 320×240 landscape display orientation, colours, and backlight.
+  - `CST226SE` touch polling (`152,725` reads, `0` errors, `110` touch events), top quadrature encoder (`276` edges / `65` detents), knob push, `SW3`, and `SW4`.
+  - I²C bus probe (`0x18` ES8311, `0x40` ES7210, `0x44` sensor, `0x5A` CST226SE), codec initialization (`es7210` + `es8311`), Wi-Fi STA join, Settings UI, calibrated battery voltage (`4056 mV` charging → `4136 mV` full), and `ognd_pwr_sup` supervisor task.
+- **Not yet checked:** end-to-end voice turn against a live Hermes gateway and OTA update. Port remains **Experimental** until the full checklist is completed.
 
 ## Support labels
 

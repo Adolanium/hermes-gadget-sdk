@@ -13,7 +13,11 @@
 #include "esp_timer.h"
 #include "axs5106.hpp"
 #include "cst816.hpp"
+#include "touch_delivery.hpp"
 #include "esp_lcd_touch_gt911.h"
+#if SOC_MIPI_DSI_SUPPORTED
+#include "esp_lcd_touch_st7123.h"
+#endif
 #include "esp_lcd_touch_tt21100.h"
 #include "esp_lcd_touch_ft5x06.h"
 #include "esp_lcd_touch_spd2010.h"
@@ -64,6 +68,32 @@ bool TouchInput::begin(const TouchConfig& touch, const ExpanderKeyConfig& key, c
     if (managed_touch_ && touch.int_gpio >= 0) gate_on_int();
   } else if (touch.enabled && touch.controller == TouchController::Gt911) {
     begin_gt911(bus);
+#if CONFIG_HG_BOARD_M5STACK_TAB5  // only the Tab5 build links the ST7123 touch driver
+  } else if (touch.enabled && touch.controller == TouchController::St7123) {
+    // The ST7123/ST7121 panel's own touch (M5Stack Tab5). Its reset rides the
+    // expander, already released; INT is not used, the driver is polled.
+    // Same fields as ESP_LCD_TOUCH_IO_I2C_ST7123_CONFIG(), whose out-of-order
+    // designated initializers don't compile as C++.
+    esp_lcd_panel_io_i2c_config_t io_cfg = {};
+    io_cfg.dev_addr = touch.addr;
+    io_cfg.control_phase_bytes = 1;
+    io_cfg.lcd_cmd_bits = 16;
+    io_cfg.flags.disable_control_phase = 1;
+    io_cfg.scl_speed_hz = 400000;
+    esp_lcd_panel_io_handle_t io = nullptr;
+    esp_lcd_touch_config_t cfg = {};
+    cfg.x_max = touch.width;
+    cfg.y_max = touch.height;
+    cfg.rst_gpio_num = GPIO_NUM_NC;
+    cfg.int_gpio_num = GPIO_NUM_NC;
+    cfg.flags.swap_xy = touch.swap_xy;
+    cfg.flags.mirror_x = touch.mirror_x;
+    cfg.flags.mirror_y = touch.mirror_y;
+    if (esp_lcd_new_panel_io_i2c(bus, &io_cfg, &io) == ESP_OK &&
+        esp_lcd_touch_new_i2c_st7123(io, &cfg, &managed_touch_) != ESP_OK) esp_lcd_panel_io_del(io);
+    if (managed_touch_) ESP_LOGI(TAG, "ST7123 touch ready at 0x%02x, %ux%u", touch.addr, touch.width, touch.height);
+    else ESP_LOGE(TAG, "ST7123 touch at 0x%02x did not start", touch.addr);
+#endif
   } else if (touch.enabled && touch.controller == TouchController::Box3) {
     begin_box_touch(bus);
   } else if (touch.enabled && touch.controller == TouchController::Spd2010) {
@@ -126,6 +156,17 @@ bool TouchInput::begin(const TouchConfig& touch, const ExpanderKeyConfig& key, c
           ESP_LOGI(TAG, "AXS5106 id %02x %02x %02x", id[0], id[1], id[2]);
         }
       }
+    }
+  } else if (touch.enabled && touch.controller == TouchController::Cst226) {
+    // Hynitron CST226SE shares reset with the display (already pulsed) and uses
+    // 100 kHz I2C with 0xD000 7-byte reads + 0xD000AB frame clear.
+    i2c_device_config_t dev = {};
+    dev.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dev.device_address = touch.addr;
+    dev.scl_speed_hz = 100000;
+    if (i2c_master_bus_add_device(bus, &dev, &touch_dev_) != ESP_OK) {
+      ESP_LOGW(TAG, "CST226SE at 0x%02x could not be added", touch.addr);
+      touch_dev_ = nullptr;
     }
   } else if (touch.enabled) {
     if (touch.rst >= 0) {
@@ -248,6 +289,25 @@ bool TouchInput::read_touch(TouchSample& out) {
       if (touch_.mirror_x && touch_.width) out.x = static_cast<int16_t>(touch_.width - 1 - out.x);
       if (touch_.mirror_y && touch_.height) out.y = static_cast<int16_t>(touch_.height - 1 - out.y);
     }
+    return true;
+  }
+  if (touch_.controller == TouchController::Cst226) {
+    static const uint8_t reg_read[2] = {0xD0, 0x00};
+    static const uint8_t reg_clear[3] = {0xD0, 0x00, kCstAck};
+    uint8_t buf[7] = {};
+    if (i2c_master_transmit_receive(touch_dev_, reg_read, sizeof(reg_read), buf, sizeof(buf), 20) != ESP_OK) return false;
+    if (buf[6] != kCstAck) return false;
+    (void)i2c_master_transmit(touch_dev_, reg_clear, sizeof(reg_clear), 20);
+    const uint8_t points = buf[5] & 0x7F;
+    const bool down = (buf[0] != kCstAck) && ((buf[0] & 0x0F) == 0x06) && (points > 0) && (buf[5] != 0x80);
+    int x = (buf[1] << 4) | ((buf[3] >> 4) & 0x0F);
+    int y = (buf[2] << 4) | (buf[3] & 0x0F);
+    if (touch_.width && x >= touch_.width) x = touch_.width - 1;
+    if (touch_.height && y >= touch_.height) y = touch_.height - 1;
+    if (touch_.mirror_x && touch_.width) x = touch_.width - 1 - x;
+    if (touch_.mirror_y && touch_.height) y = touch_.height - 1 - y;
+    if (touch_.swap_xy) std::swap(x, y);
+    out = {down, static_cast<int16_t>(x), static_cast<int16_t>(y)};
     return true;
   }
   const uint8_t reg[2] = {0xD0, 0x00};
@@ -521,9 +581,12 @@ void IRAM_ATTR TouchInput::on_int(void* arg) {
 // clears it. may_read consumes the pending flag before that read, so a failed
 // status read would otherwise never be retried: the line never rises, and no
 // second falling edge arrives. An idle FT3168 sits high and is not polled.
+// A finger down is no reason to read an SPD2010: between reports it answers
+// "no points", which reads as a lift and makes one tap two.
 bool TouchInput::may_read(bool was_touching) {
   if (!int_gated_) return true;
-  if (int_pending_.exchange(false) || was_touching) return true;
+  if (int_pending_.exchange(false)) return true;
+  if (was_touching && touch_.controller != TouchController::Spd2010) return true;
   return gpio_get_level(static_cast<gpio_num_t>(touch_.int_gpio)) == 0;
 }
 
@@ -551,6 +614,8 @@ void TouchInput::task(void* arg) {
   }
   hg::Cst816Fault fault;
   TouchSample last{};
+  const bool spd2010 = self->touch_.controller == TouchController::Spd2010;
+  hg::TouchDelivery<TouchSample> delivery;  // SPD2010 only
   // Touch INT on the key's expander (TouchConfig::int_expander_bit): one read of its input
   // port serves both. The first second is read regardless, so a controller still in its boot
   // state (its INT not yet meaningful) gets the reads that start it.
@@ -589,18 +654,23 @@ void TouchInput::task(void* arg) {
       // Glass rows above the UI inset still belong to the top bar, not off-screen.
       s.y = static_cast<int16_t>(std::max(0, s.y - self->touch_.offset_y));
       fault.valid();
-      // Every sample while the finger is down (gestures need the motion), plus the lift.
-      if (s.touching || was_touching) {
+      if (spd2010) {
+        was_touching = s.touching;
+        delivery.offer(s);
+      } else if (s.touching || was_touching) {
+        // Every sample while the finger is down (gestures need the motion), plus the lift.
         const bool posted = events::post(EventType::Touch, &s, sizeof(s));
         (posted ? self->posted_ : self->post_drops_).fetch_add(1, std::memory_order_relaxed);
-        // CST816: keep the delivered state until enqueue succeeds, including a lift.
+        // Raw polling controllers: keep the delivered state until enqueue succeeds, including a lift.
         const bool raw = self->touch_.controller == TouchController::Cst816 ||
-                         self->touch_.controller == TouchController::Axs5106;
+                         self->touch_.controller == TouchController::Axs5106 ||
+                         self->touch_.controller == TouchController::Cst226;
         if (posted || !raw) was_touching = s.touching;
       }
       last = s;
     } else if ((self->touch_.controller == TouchController::Cst816 ||
-                self->touch_.controller == TouchController::Axs5106) &&
+                self->touch_.controller == TouchController::Axs5106 ||
+                self->touch_.controller == TouchController::Cst226) &&
                fault.release_due(was_touching)) {
       // Five failed polls (~100–200 ms plus scheduler delay): release once.
       // Retry if the event queue is full; do not silently lose the release.
@@ -608,8 +678,17 @@ void TouchInput::task(void* arg) {
       if (events::post(EventType::Touch, &last, sizeof(last))) {
         was_touching = false;
         ESP_LOGW(TAG, "%s fault: held touch released after five failed polls",
-                 self->touch_.controller == TouchController::Axs5106 ? "AXS5106" : "CST816");
+                 self->touch_.controller == TouchController::Axs5106   ? "AXS5106"
+                 : self->touch_.controller == TouchController::Cst226 ? "CST226"
+                                                                       : "CST816");
       }
+    }
+    if (spd2010) {
+      delivery.flush([self](const TouchSample& t) {
+        const bool posted = events::post(EventType::Touch, &t, sizeof(t));
+        (posted ? self->posted_ : self->post_drops_).fetch_add(1, std::memory_order_relaxed);
+        return posted;
+      });
     }
     const bool pressed = port_ok && self->key_level(port);
     if (port_ok && !key_baseline) {
@@ -654,7 +733,7 @@ void TouchInput::task(void* arg) {
 }
 
 hg::json::Value TouchInput::stats() const {
-  static const char* const kControllers[] = {"cst9217", "box3", "ft5x06", "cst816", "gt911", "spd2010", "axs5106"};
+  static const char* const kControllers[] = {"cst9217", "box3", "ft5x06", "cst816", "gt911", "spd2010", "axs5106", "st7123", "cst226"};
   const int64_t now = esp_timer_get_time();
   const auto ago_ms = [now](int64_t at) { return at ? static_cast<long long>((now - at) / 1000) : -1LL; };
   hg::json::Value t = hg::json::Value::object();

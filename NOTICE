@@ -112,6 +112,16 @@ both released by Espressif Systems (Shanghai) CO LTD under the Apache License
 facts are used; no Espressif source is copied. Its CO5300 start-up table matches
 kInit480 apart from the MADCTL value.
 
+The ESP32-S31-Touch-LCD-4.3C pin map, RGB panel timings, backlight polarity, GT911 and ES8389 wiring in firmware/esp32/main/board.cpp follow Waveshare's board configuration at commit ea1460dd27fbe620810666b599d283141ce2b08b,
+https://github.com/waveshareteam/waveshare_boards/tree/ea1460dd27fbe620810666b599d283141ce2b08b/boards/esp32_s31_touch_lcd_4_3c,
+and the schematic in Waveshare's ESP32-S31-Touch-LCD-4.3C repository at commit aeafb2ce1c37fc05409856cff1bfed7d83fc0d58,
+https://github.com/waveshareteam/ESP32-S31-Touch-LCD-4.3C/tree/aeafb2ce1c37fc05409856cff1bfed7d83fc0d58.
+Both are released by Waveshare under the Apache License 2.0. A copy of that license is in LICENSES/Apache-2.0.txt. Only these hardware facts are used; no Waveshare source is copied. The 48 kHz audio rate and 30 dB microphone gain are taken from the codec microphone example in the same repository.
+
+The BQ27220 command addresses, units and default capacity in firmware/drivers/bq27220.cpp
+follow TI's BQ27220 Technical Reference Manual (SLUUBD4A, revised November 2022),
+https://www.ti.com/lit/pdf/sluubd4. Only hardware facts are used; no TI source is copied.
+
 The JD9365 start-up commands for the 800x800 round panel (kJd9365InitCmds in
 firmware/esp32/main/port_dsi.cpp) follow Waveshare's board support package for
 the ESP32-P4-WIFI6-Touch-LCD-XC, version 2.0.0 (its
@@ -278,7 +288,9 @@ re-expressed for Espressif's esp_lcd_st7701 driver.
 
 The Waveshare ESP32-S3-Touch-LCD-1.46 pin numbers follow
 https://docs.waveshare.com/ESP32-S3-Touch-LCD-1.46. The TCA9554 address 0x20,
-the EXIO bit map (EXIO N is bit N-1) and backlight on-level 1 follow the
+the EXIO bit map (EXIO N is bit N-1), backlight on-level 1, the PWR key
+(GPIO 6, active low), the battery latch (GPIO 7, active high) and the battery
+voltage input (GPIO 8, divider of three) follow the
 factory demo at commit fda89ff2ff32eb1bce561901225c6a36fa684237,
 https://github.com/waveshareteam/ESP32-S3-Touch-LCD-1.46.
 That repository publishes no license. Only these hardware facts are used.
@@ -403,6 +415,30 @@ The Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C build downloads the same
 esp_hosted and esp_wifi_remote components and esp_lcd_jd9365 2.0.2, also under
 the Apache License 2.0.
 
+The M5Stack Tab5 build downloads the same esp_hosted and esp_wifi_remote
+components and esp_lcd_st7121 1.0.1 and esp_lcd_touch_st7123 1.0.2, also under
+the Apache License 2.0.
+
+The M5Stack Tab5 pin map, PI4IOE5V6416 expander register sequences, panel timing
+and codec wiring in firmware/esp32/main/board.cpp, port_tab5.cpp and the
+m5stack-tab5 board profiles are hardware facts from M5Stack's M5Tab5-UserDemo
+board support package at commit fe8aa051beb9385468f7e46b909e764169df3f7a,
+https://github.com/m5stack/M5Tab5-UserDemo/tree/fe8aa051beb9385468f7e46b909e764169df3f7a/platforms/tab5/components/m5stack_tab5
+(MIT License). The active-high C6 reset and the 10 MHz SDIO clock follow the
+Tab5 notes of SquachWatch-CYD and OrcSDR. Only hardware facts are used; no
+vendor or project source code is copied.
+
+The Waveshare ESP32-P4-86-Panel build downloads the same esp_hosted and
+esp_wifi_remote components and esp_lcd_st7703 2.0.2, also under the Apache
+License 2.0. Its ST7703 start-up table in firmware/esp32/main/port_dsi.cpp is
+the default table of Waveshare's esp_lcd_st7703 at Waveshare-ESP32-components
+commit c98841fb730c1b9e50f86391d149c872541d0919,
+https://github.com/waveshareteam/Waveshare-ESP32-components/tree/c98841fb730c1b9e50f86391d149c872541d0919/display/lcd/esp_lcd_st7703,
+values and order unchanged, released by Waveshare under the Apache License 2.0.
+Its pin map, panel timing and start-up order are hardware facts from the
+ESP32-P4-WIFI6-Touch-LCD-4B board support package at the same commit and the
+manufacturer's wiki.
+
 The CrowPanel P4 hardware pin map, DSI timings, backlight polarity and STC8
 register layout are hardware facts referenced from Elecrow V1.1 commit
 6c7c851f3105349dc24b12ad058655ba6afa98ee. See the pinned URLs in
@@ -441,3 +477,17 @@ Apache License 2.0, cross-checked against xiaozhi-esp32's sensecap-watcher
 board,
 https://github.com/78/xiaozhi-esp32/tree/aaf1eb7798cabee87a0c6a0649aabf4d17e9e383/main/boards/sensecap-watcher,
 MIT License. Only these hardware facts are used. No vendor source is copied.
+
+The OpenGND S1 (SKU-01) pin map, NV3031A display initialization sequence,
+CST226SE touch register protocol and IO7 soft-power latch timing in
+firmware/esp32/main/board.cpp, firmware/esp32/main/panel_nv3031a.hpp,
+firmware/esp32/main/port_touch.cpp and firmware/esp32/main/port_opengnd_s1.cpp
+come from OpenGND's official S1 board support package at commit
+a9048f3130e4983c10187c7548e28ca31036255a,
+https://github.com/OpenGND/s1-firmware/tree/a9048f3130e4983c10187c7548e28ca31036255a,
+Apache License 2.0, Copyright 2026 OpenGND Contributors. A copy of that license
+is in LICENSES/Apache-2.0.txt. panel_nv3031a.hpp carries the register table of
+components/opengnd_lcd_hil, with MADCTL (0x36) changed because esp_lcd sets the
+orientation. port_opengnd_s1.cpp is adapted from components/opengnd_board_power:
+the early latch, the watchdog supervisor and the power-off keys, without its
+reboot and USB download gestures or its deep sleep after a power-off.

@@ -32,9 +32,9 @@ from package_release import PROJECT_DIR, environments  # noqa: E402
 REPO = PROJECT_DIR.parent.parent
 FIRMWARE = "firmware/esp32/"
 # Built when shared code changes: the three boards branch protection once named, the only classic
-# ESP32, the only ESP32-C3, one ESP32-P4 and the only ESP32-S31.
+# ESP32, the only ESP32-C3, one ESP32-P4, and the ESP32-S31 for both its RGB display and codec paths.
 SHARED = ("esp32s3-breadboard", "esp32s3-touch-amoled-175", "esp32s3-lcd-154", "esp32-2432s028-cyd",
-          "ai-passport", "crowpanel-p4-101", "esp-mosaico")
+          "ai-passport", "crowpanel-p4-101", "esp-mosaico", "waveshare-esp32-s31-touch-lcd-4.3c")
 # A change here can break any board in a way no subset shows.
 ALL_PATHS = re.compile(r"^(\.github/workflows/ci\.yml|firmware/esp32/(tools/|components/|sdkconfig\.defaults$|"
                        r"partitions[^/]*\.csv$|CMakeLists\.txt$|main/idf_component\.yml$|dependencies\.lock$))")
@@ -121,7 +121,11 @@ def select(project: Path, base: str | None, files: list[str] | None = None) -> d
         files = _git("diff", "--name-only", f"{base}...HEAD").split()
     if any(ALL_PATHS.match(f) for f in files):
         return result(set(every))
-    by_symbol = {b["symbol"]: name for name, b in every.items() if b["symbol"]}
+    # Revisions can share a board symbol but require different firmware images.
+    by_symbol: dict[str, set[str]] = {}
+    for name, board in every.items():
+        if board["symbol"]:
+            by_symbol.setdefault(board["symbol"], set()).add(name)
     by_dir = {b["dir"]: name for name, b in every.items()}
     picked: set[str] = set()
     shared = False
@@ -156,7 +160,7 @@ def select(project: Path, base: str | None, files: list[str] | None = None) -> d
                 shared = True
                 continue
             named = symbols[number - 1] if symbols else set(SYMBOL.findall(lines[number - 1]))
-            known = {by_symbol[s] for s in named or () if s in by_symbol}
+            known = {name for symbol in named or () for name in by_symbol.get(symbol, ())}
             if known:
                 picked |= known
             else:

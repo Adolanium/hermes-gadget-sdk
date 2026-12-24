@@ -294,23 +294,12 @@ static err_t wg_udp_output_cb(uint32_t dest_ip, uint16_t dest_port,
 
 /* Run on tcpip_thread: see ml_tcpip_run() */
 static void wg_netif_down_on_tcpip(void *arg) {
-    /* netif->state is our wireguard_device, which ESP-IDF's netif status
-     * callback would cast to esp_netif_t* and dereference.  Hide it while
-     * lwIP fires the callback. */
-    struct netif *netif = (struct netif *)arg;
-    void *saved = netif->state;
-    netif->state = NULL;
-    netif_set_link_down(netif);
-    netif_set_down(netif);
-    netif->state = saved;
+    netif_set_link_down((struct netif *)arg);
+    netif_set_down((struct netif *)arg);
 }
 
 static void wg_netif_remove_on_tcpip(void *arg) {
-    struct netif *netif = (struct netif *)arg;
-    void *saved = netif->state;
-    netif->state = NULL;
-    netif_remove(netif);
-    netif->state = saved;
+    netif_remove((struct netif *)arg);
 }
 
 /* Runs on tcpip_thread: see ml_tcpip_run() */
@@ -321,15 +310,10 @@ static void wg_netif_attach_on_tcpip(void *arg) {
     netif->next = netif_list;
     netif_list = netif;
 
-    /* Bring interface up.  netif->state is our wireguard_device (set by
-     * wireguardif_init); ESP-IDF's netif status callback casts netif->state to
-     * esp_netif_t* and dereferences it, which panics.  Hide it for the duration
-     * of the calls — the callback then finds no esp_netif and returns. */
-    void *saved_state = netif->state;
-    netif->state = NULL;
+    // Bring interface up. Hermes gadget patch: ESP-IDF's netif status callback takes
+    // netif->state for an esp_netif_t*, so it stays NULL (see wireguardif_device()).
     netif_set_up(netif);
     netif_set_link_up(netif);
-    netif->state = saved_state;
 
     /* Create raw UDP PCB for WG output (avoids BSD sendto deadlock on TCPIP
      * thread).  Bind to port 51820 to match the DISCO socket source port.
@@ -430,7 +414,7 @@ static esp_err_t wg_init_interface(tailtiny_t *ml) {
 
     /* Verify WG device public key matches our expected key */
     {
-        struct wireguard_device *dev = (struct wireguard_device *)netif->state;
+        struct wireguard_device *dev = wireguardif_device(netif);
         if (dev) {
             bool match = (memcmp(dev->public_key, ml->wg_public_key, 32) == 0);
             ESP_LOGI(TAG, "WG device pubkey: %02x%02x%02x%02x... %s ml->wg_public_key",
@@ -748,7 +732,7 @@ static int add_peer(tailtiny_t *ml, const ml_peer_update_t *update) {
             p->wg_peer_index = wg_peer_idx;
 
             /* Verify the WG internal peer key matches what we passed */
-            struct wireguard_device *dev = (struct wireguard_device *)netif->state;
+            struct wireguard_device *dev = wireguardif_device(netif);
             if (dev && wg_peer_idx < WIREGUARD_MAX_PEERS) {
                 struct wireguard_peer *wp = &dev->peers[wg_peer_idx];
                 bool key_match = (memcmp(wp->public_key, p->public_key, 32) == 0);
@@ -1282,7 +1266,7 @@ static void process_disco_pong(tailtiny_t *ml, const ml_rx_packet_t *pkt,
                          * If handshake succeeds, the response handler will
                          * establish the session regardless of active flag. */
                         {
-                            struct wireguard_device *dev = (struct wireguard_device *)netif->state;
+                            struct wireguard_device *dev = wireguardif_device(netif);
                             if (dev && p->wg_peer_index < WIREGUARD_MAX_PEERS) {
                                 dev->peers[p->wg_peer_index].active = false;
                             }
@@ -1456,7 +1440,7 @@ static void process_wg_packet(tailtiny_t *ml, const ml_rx_packet_t *pkt) {
     }
 
     struct netif *netif = (struct netif *)ml->wg_netif;
-    void *device = netif->state;
+    void *device = wireguardif_device(netif);
     if (!device) {
         free(pkt->data);
         return;
@@ -1682,7 +1666,7 @@ bool ml_wg_mgr_peer_is_up(tailtiny_t *ml, uint32_t vpn_ip) {
     bool up = wireguardif_peer_is_up(netif, (u8_t)p->wg_peer_index, &cur_ip, &cur_port) == ERR_OK;
     if (up) {
         /* Verify WG internal peer key matches our DISCO peer */
-        struct wireguard_device *dev = (struct wireguard_device *)netif->state;
+        struct wireguard_device *dev = wireguardif_device(netif);
         if (dev && p->wg_peer_index < WIREGUARD_MAX_PEERS) {
             struct wireguard_peer *wp = &dev->peers[p->wg_peer_index];
             bool key_match = (memcmp(wp->public_key, p->public_key, 32) == 0);

@@ -1,0 +1,13 @@
+{
+  "comment": "Relay frames over the L2CAP channel: [u8 type][u24 length, big-endian][payload]. See docs/protocol.md#relay-over-bluetooth.",
+  "vectors": [
+    {"name": "open", "type": 1, "payload_hex": "7b2275726c223a2277733a2f2f6865726d65732e6c6f63616c3a383736352f676164676574222c2273756270726f746f636f6c223a226865726d65732d6761646765742e7631227d", "frame_hex": "010000487b2275726c223a2277733a2f2f6865726d65732e6c6f63616c3a383736352f676164676574222c2273756270726f746f636f6c223a226865726d65732d6761646765742e7631227d"},
+    {"name": "opened", "type": 2, "payload_hex": "", "frame_hex": "02000000"},
+    {"name": "closed", "type": 3, "payload_hex": "7b22726561736f6e223a2274696d656f7574222c2264657461696c223a226e6f20706f6e67227d", "frame_hex": "030000277b22726561736f6e223a2274696d656f7574222c2264657461696c223a226e6f20706f6e67227d"},
+    {"name": "text", "type": 4, "payload_hex": "7b2274797065223a22686561727462656174227d", "frame_hex": "040000147b2274797065223a22686561727462656174227d"},
+    {"name": "binary", "type": 5, "payload_hex": "01070500aabbcc", "frame_hex": "0500000701070500aabbcc"},
+    {"name": "mic-opus", "type": 6, "payload_hex": "01030a00f8fffe", "frame_hex": "0600000701030a00f8fffe"},
+    {"name": "ping", "type": 7, "payload_hex": "2a000000", "frame_hex": "070000042a000000"},
+    {"name": "pong", "type": 8, "payload_hex": "2a000000", "frame_hex": "080000042a000000"}
+  ]
+}

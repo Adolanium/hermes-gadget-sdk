@@ -11,7 +11,7 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 | [M5Stack Cardputer ADV / Stamp-S3A](hardware.md#m5stack-cardputer-adv) | Hold G0 to talk; keyboard to type; Fn+Esc cancels; Fn+; / Fn+. scroll; Tab opens settings | Onboard ES8311 microphone and speaker. Experimental; ADV only |
 | [Waveshare ESP32-S3-LCD-1.54](hardware.md#waveshare-esp32-s3-lcd-154) | Hold BOOT to talk | Onboard microphones and speaker |
 | [Waveshare ESP32-S3-Touch-LCD-1.83](hardware.md#waveshare-esp32-s3-touch-lcd-183) | Hold the screen or BOOT to talk; PWR turns the screen off and on | Onboard microphones and speaker. Experimental |
-| [Waveshare ESP32-S3-Touch-LCD-1.46](hardware.md#waveshare-esp32-s3-touch-lcd-146) | Hold the screen or BOOT to talk | Onboard microphone and speaker. Experimental |
+| [Waveshare ESP32-S3-Touch-LCD-1.46](hardware.md#waveshare-esp32-s3-touch-lcd-146) | Hold the screen or BOOT to talk; PWR turns the screen off and on, and a hold powers off on battery | Onboard microphone and speaker; battery voltage. Experimental |
 | [Seeed Studio SenseCAP Watcher W1-A](hardware.md#sensecap-watcher-w1-a) | Hold the screen to talk; rotate the wheel to scroll; press the wheel or swipe down to cancel | ES8311 speaker and ES7243E microphone. Battery voltage and power-off. Keeps Seeed's factory data partition. Experimental |
 | [Waveshare ESP32-S3-Touch-LCD-1.47](hardware.md#waveshare-esp32-s3-touch-lcd-147) | Hold the screen or BOOT to talk (no microphone, so it reports that); swipe down cancels; USB console for text | No onboard microphone or speaker. Experimental |
 | [Waveshare ESP32-S3-Touch-AMOLED-1.32](hardware.md#waveshare-esp32-s3-touch-amoled-132) | Hold the screen or BOOT to talk; PWR turns the screen off and on, and a hold powers off on battery | Onboard microphone and speaker. Experimental |
@@ -38,6 +38,7 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 | [LilyGO T-Display-S3](hardware.md#lilygo-t-display-s3) | BOOT and Button2; send text through the USB console | No onboard microphone or speaker |
 | [Elecrow CrowPanel 2.1-inch HMI](hardware.md#elecrow-crowpanel-21-inch-hmi) | Touch screen and rotary knob; send text through the USB console | No onboard microphone or speaker |
 | [Elecrow CrowPanel 5.0-inch HMI](hardware.md#elecrow-crowpanel-50-inch-hmi) | Touch screen; send text through the USB console | No onboard microphone or speaker |
+| [OpenGND S1](hardware.md#opengnd-s1) | Hold the top knob or touch screen to talk; rotary dial scrolls; SW3 cancels; SW4 toggles screen / holds to power off. Experimental | Onboard ES7210 dual microphones and ES8311 speaker (NS4150B amplifier); battery latch and voltage telemetry |
 | [ESP32-S3 breadboard build](hardware.md#esp32-s3-breadboard) | Hold the wired TALK button | Wire the microphone and optional speaker |
 
 ## Classic ESP32 boards
@@ -58,6 +59,8 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 |---|---|---|
 | [Elecrow CrowPanel Advanced 10.1-inch ESP32-P4](hardware.md#elecrow-crowpanel-advanced-101-inch-esp32-p4) | Hold the touch screen to talk; BOOT is configured as TALK | Onboard PDM microphone and I²S speaker output; STC8 battery/charger reporting |
 | [Waveshare ESP32-P4-WIFI6-Touch-LCD-7B](hardware.md#waveshare-esp32-p4-wifi6-touch-lcd-7b) | BOOT is configured as TALK; GT911 touch is configured but not yet validated | ES7210 microphone ADC and ES8311 speaker codec; optional OV5647 still capture is experimentally verified |
+| [M5Stack Tab5 (ST7121)](hardware.md#m5stack-tab5) | Hold the touch screen to talk; swipe down to cancel. No front key | ES7210 microphones and ES8388 speaker. Source build only |
+| [Waveshare ESP32-P4-86-Panel](hardware.md#waveshare-esp32-p4-86-panel) | Hold the touch screen to talk; swipe down to cancel. The side BOOT key is not read | ES7210 microphones and ES8311 speaker (8 Ω connector); USB power or the base's 6–30 V input. Source build only |
 | [Waveshare ESP32-P4-WIFI6-Touch-LCD-3.4C](hardware.md#waveshare-esp32-p4-wifi6-touch-lcd-34c) | Hold the touch screen to talk; BOOT is TALK. Touch and audio aren't verified on the board yet | ES7210 microphones and ES8311 speaker; USB power, no battery. Source build only; the C6 needs its own firmware first |
 
 ## ESP32-S31 boards
@@ -65,6 +68,7 @@ Hardware ports remain experimental until the [verification table](hardware-valid
 | Board | Controls | Audio |
 |---|---|---|
 | [Espressif ESP-Mosaico V1.2](hardware.md#esp-mosaico) | Hold the screen or the Function key to talk; swipe down to cancel | One ES8311 for the onboard microphone and speaker. Source build only (ESP-IDF 6.1.1); the USB-C port carries no console, so the console is on the back UART pads. Battery not read. Experimental: one owner reports that it works, without a full report yet |
+| [Waveshare ESP32-S31-Touch-LCD-4.3C](hardware.md#waveshare-esp32-s31-touch-lcd-43c) | Hold the screen or BOOT to talk; swipe down to cancel, hold the title for settings | One ES8389 codec for the microphone and speaker; USB-C, DC or battery power, with the [battery level](hardware.md#battery-on-the-esp32-s31-touch-lcd-43c) read; microSD for the log. Source build only (ESP-IDF 6.1.1) until the next release; experimental, with a partial report from one unit |
 
 Check the exact model and connections in [Hardware and wiring](hardware.md), then follow [Set up a board](setup-board.md). The browser installer lists profiles included in the latest published release. Newly merged profiles may need a [source build](development.md) until the next release.
 

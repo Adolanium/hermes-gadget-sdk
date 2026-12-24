@@ -63,6 +63,21 @@ dependencies:
     version: "1.0.2"
     rules:
       - if: target in [esp32p4]
+  # ST7121 MIPI-DSI (M5Stack Tab5 from April 2026). P4-only.
+  espressif/esp_lcd_st7121:
+    version: "1.0.1"
+    rules:
+      - if: target in [esp32p4]
+  # ST7703 720x720 MIPI-DSI (Waveshare ESP32-P4-86-Panel). P4-only.
+  espressif/esp_lcd_st7703:
+    version: "2.0.2"
+    rules:
+      - if: target in [esp32p4]
+  # ST7123/ST7121 touch at 0x55 (M5Stack Tab5). P4-only.
+  espressif/esp_lcd_touch_st7123:
+    version: "1.0.2"
+    rules:
+      - if: target in [esp32p4]
   # OV5647 MIPI-CSI capture for the Waveshare P4 7B camera variant.
   espressif/esp_video:
     version: "2.5.0"

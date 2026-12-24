@@ -35,6 +35,7 @@ platforms:
       port: 8765
       path: /gadget
       speak_replies: true    # spoken replies for devices with a speaker
+      # stream_speech: true  # speak replies while they are written; false waits for each whole reply (see below)
       # speech_queue_wait_s: 600          # how long a message waits for a busy device to be spoken
       # speech_overflow_target: telegram  # where a message that couldn't be spoken goes (a send_message target)
       auto_home: true        # first approved device becomes the gadget home channel
@@ -56,7 +57,7 @@ platforms:
 
 `battery_log: true` writes each paired device's battery readings to `<hermes home>/plugin-data/gadget/battery/<device id>.csv`: a row every 30 seconds, and at once when the power source changes, with the time, `battery_mv`, `battery_percent`, `charging`, `external_power` and `battery_present`. Devices that report no battery voltage or percentage add nothing. A file that reaches 8 MB moves to `<device id>.1.csv`, replacing the previous one. Use a log of a full discharge, from a full charge to shutdown with USB unplugged, to check or fit a board's voltage-to-percent estimate. It is off by default and the gateway needs a restart after changing it.
 
-`opus_bitrate` (24000 by default) sends spoken replies as Opus to devices whose firmware decodes it (`caps.speaker.formats`). It needs libopus on the Hermes host (`libopus0` on Debian and Ubuntu, `opus` on Arch and Homebrew), loaded through ctypes with no Python package; without it, or with `opus_bitrate: 0`, replies go out as PCM16 as before. At 24 kbps a reply takes about a tenth of PCM16's 256 kbps, which keeps playback smooth on a phone hotspot or a slow Wi-Fi link.
+`opus_bitrate` (24000 by default) sends spoken replies as Opus to devices whose firmware decodes it (`caps.speaker.formats`). It needs libopus on the Hermes host (`libopus0` on Debian and Ubuntu, `opus` on Arch and Homebrew), loaded through ctypes with no Python package; without it, or with `opus_bitrate: 0`, replies go out as PCM16 as before. On macOS, if the loader cannot find libopus by name, the plugin also checks the Homebrew library directories under `/opt/homebrew` and `/usr/local`. At 24 kbps a reply takes about a tenth of PCM16's 256 kbps, which keeps playback smooth on a phone hotspot or a slow Wi-Fi link.
 
 Secrets go in `~/.hermes/.env`, following Hermes's rule that `.env` is only for secrets:
 
@@ -189,13 +190,15 @@ To use `deliver="gadget"`, configure the gadget home channel. By default, `auto_
 
 Because a gadget is voice-first, `GadgetAdapter` answers `True` from `_should_auto_tts_for_chat` for devices that declare a speaker. The gateway then reads every reply aloud for that chat, both typed and spoken input. `/voice off` in the device's chat, or `speak_replies: false`, turns it off.
 
+**Long replies and streamed speech.** Hermes gives streamed speech 10 seconds after a reply's text is complete to finish, then aborts it, and the device drops what it has not played yet. A provider that synthesizes a long reply slower than that, such as xAI for a one-minute story, is cut off partway through. `stream_speech: false` makes the adapter decline streaming, so Hermes synthesizes each whole reply first and plays it with `play_tts`. Long replies then play to the end, but speech starts only once the whole reply is synthesized.
+
 ### Interpreter mode
 
 In interpreter mode a gadget translates between two languages instead of answering ([how to use it](using-gadget.md#interpreter-mode)). `plugin/interpret.py` holds the parts that do not depend on Hermes.
 
 **No agent turn.** The person holding the gadget may be a stranger, so the adapter makes no `MessageEvent` for what they say. It runs the three steps itself, with Hermes's own services:
 
-1. **Speech-to-text.** `tools.transcription_tools.transcribe_audio`, the function the gateway uses for voice messages, with the recording's language fixed through the `pre_transcription` hook, as for [`stt_language`](#fix-the-language-of-gadget-speech). The recording is deleted when it returns.
+1. **Speech-to-text.** The gateway’s `transcribe_audio` function from `speech.transcription.transcriber` (or `tools.transcription_tools` on earlier Hermes versions), with the recording's language fixed through the `pre_transcription` hook, as for [`stt_language`](#fix-the-language-of-gadget-speech). The recording is deleted when it returns.
 2. **Translation.** `ctx.llm.complete(...)`, Hermes's completion API for plugins (`agent/plugin_llm.py`), on the model the profile is configured with. The request is two messages: a system prompt that asks for the translation and nothing else, and the text with its direction. The API takes messages only; it has no parameter for tools.
 3. **Speech.** `tools.tts_tool.text_to_speech_tool`, as for a message sent outside a turn, played to the device.
 
@@ -285,6 +288,12 @@ Hermes asks before destructive commands (`/new`, `/undo`), costly model switches
 
 Hermes keeps the core tool schema narrow. Plugin tools are therefore deferred behind its tool-search bridge (`tool_search` / `tool_describe` / `tool_call`), and their names and descriptions appear in the bridge's manifest. A model invokes `gadget_action` through `tool_call`, and the end-to-end test exercises exactly that. The per-device context names the available actions so the model knows they exist.
 
+To target a specific gadget, pass its name or id as `gadget`, for example `gadget_speak` with `{"gadget": "Kitchen", "text": "Dinner is ready."}`. Some Hermes builds reserve the input `device` for choosing where a tool runs. Update saved calls to use `gadget`. Tool results still identify the target as `device`.
+
+**Before rolling back to a plugin that only accepts `device`**, pause scheduled jobs and other callers of the seven targeted tools below. Stop the gateway and cancel pending retries before installing the older plugin. An old handler can ignore `gadget` and use the current chat or the only connected gadget. For `gadget_widget`, a private write or clear can affect shared rows instead. Upgrading again cannot undo those changes.
+
+Keep callers paused until every gateway supports the same selector. Discard queued calls with the wrong selector and refresh tool descriptions in active sessions. Restore saved calls for the installed version only after checking its schema with `tool_describe`. If Hermes consumes `device`, keep named calls disabled until you restore a plugin that accepts `gadget`. Never remove the selector to make a call succeed. Before resuming, verify the intended device with a harmless test card on an isolated setup and use `gadget_widget` with `action: list` to check the returned scope.
+
 The eight tools:
 
 | Tool | What it does |
@@ -322,7 +331,7 @@ The tool refuses a device without a speaker, one waiting for pairing, one in int
 | `stop` | `true` stops what `gadget_play` is playing |
 | `volume` | 1 to 100: the level of this playback, as a percentage of the source's own. The speaker's volume is still the device's `speaker.volume` action |
 | `title` | A short name for the notice on the screen; the file name or the host otherwise |
-| `device` | Which gadget, as for the other tools |
+| `gadget` | Which gadget, as for the other tools |
 
 How it plays:
 
@@ -351,7 +360,7 @@ What it may open:
 | `kind` | `value`, `progress`, `list` or `headline` |
 | `label`, `value`, `unit`, `percent`, `items`, `title`, `text`, `state` | The widget's fields, as in the [protocol](protocol.md#widgets) |
 | `ttl_s` | Seconds until the widget disappears unless it is set again |
-| `device` | A gadget's name or id, connected or not. Without it the widget is for every gadget |
+| `gadget` | A gadget's name or id, connected or not. Without it the widget is for every gadget |
 
 - The tool does not take the screen and does not wait for a device: the gateway sends the changed dashboard to connected gadgets at once, and to the others when they connect or their screens light up.
 - The limits are the CLI's: eight widgets for a gadget, counting the shared ones with its own, four list items, and text cut to the device's line. A widget for every gadget is refused when it would give any gadget a ninth, and the error names that gadget, so a shared widget never displaces a gadget's own. `ttl_s` is a positive number of seconds.

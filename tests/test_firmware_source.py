@@ -126,6 +126,29 @@ def test_wireguard_state_is_used_only_under_its_lock_and_never_sends_under_it():
     assert not problems, "\n".join(problems)
 
 
+def test_wireguard_device_is_not_kept_in_netif_state():
+    # ESP-IDF's lwIP status callback takes netif->state for an esp_netif_t* and dereferences it
+    # (components/TAILTINY.md). Only wireguardif_init() may use it, for its init data, and
+    # ml_wg_mgr.c to pass that data in.
+    components = FIRMWARE / "esp32" / "components"
+    use = re.compile(r"\b\w*netif->state\b")
+    found = []
+    for folder in ("tailtiny", "wireguard_lwip"):
+        for path in sorted((components / folder / "src").glob("*.c")):
+            allowed = set()
+            if path.name == "wireguardif.c":
+                allowed = {n for name, body in _wg_functions(path) if name == "wireguardif_init" for n, _ in body}
+            for number, code in _code_lines(path):
+                if use.search(code) and number not in allowed and "netif->state = &wg_init;" not in code:
+                    found.append(f"{path.name}:{number}: {code.strip()}")
+            if path.name == "wireguardif.c":
+                stored = [code.strip() for number, code in _code_lines(path)
+                          if number in allowed and re.search(r"netif->state\s*=[^=]", code)
+                          and "init_data" not in code]
+                assert stored == ["netif->state = NULL;"], stored
+    assert not found, "\n".join(found)
+
+
 def test_tailtiny_is_reset_only_at_boot_before_it_starts():
     # tailtiny_factory_reset() must run before tailtiny_init() (tailtiny.h): on a running
     # node it frees the peer cache TailTiny's tasks still use, and the node can write its

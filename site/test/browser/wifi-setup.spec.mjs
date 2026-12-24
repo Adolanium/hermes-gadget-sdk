@@ -7,8 +7,11 @@ test("phone setup sends the entered credentials and shows a successful connectio
   let posted;
   await page.route("http://192.168.4.1/**", async route => {
     if (route.request().url().endsWith("/api/setup")) {
-      if (route.request().method() === "POST") posted = route.request().postDataJSON();
-      await route.fulfill({json:{nonce:"session-nonce",ssid:"",server:"ws://hermes.local:8765/gadget",state:posted ? "connected" : "ready"}});
+      if (route.request().method() === "POST") {
+        posted = route.request().postDataJSON();
+        return route.fulfill({json:{state:"joining",attempt:1}});
+      }
+      await route.fulfill({json:{nonce:"session-nonce",ssid:"",server:"ws://hermes.local:8765/gadget",attempt:posted ? 1 : 0,state:posted ? "connected" : "ready"}});
     } else await route.fulfill({contentType:"text/html",body:html});
   });
   await page.setViewportSize({width:390,height:844});
@@ -26,8 +29,11 @@ test("phone setup leaves the form available after a failed connection", async ({
   let posted = false;
   await page.route("http://192.168.4.1/**", async route => {
     if (route.request().url().endsWith("/api/setup")) {
-      if (route.request().method() === "POST") posted = true;
-      await route.fulfill({json:{nonce:"session-nonce",ssid:"Kitchen",server:"ws://host/gadget",state:posted ? "failed" : "ready"}});
+      if (route.request().method() === "POST") {
+        posted = true;
+        return route.fulfill({json:{state:"joining",attempt:1}});
+      }
+      await route.fulfill({json:{nonce:"session-nonce",ssid:"Kitchen",server:"ws://host/gadget",attempt:posted ? 1 : 0,state:posted ? "failed" : "ready"}});
     } else await route.fulfill({contentType:"text/html",body:html});
   });
   await page.goto("http://192.168.4.1/");
@@ -38,7 +44,7 @@ test("phone setup leaves the form available after a failed connection", async ({
 
 test("phone setup hides the tailnet section on boards without it", async ({page}) => {
   await page.route("http://192.168.4.1/**", async route => {
-    if (route.request().url().endsWith("/api/setup")) await route.fulfill({json:{nonce:"n",ssid:"",server:"",state:"ready"}});
+    if (route.request().url().endsWith("/api/setup")) await route.fulfill({json:{nonce:"n",ssid:"",server:"",attempt:0,state:"ready"}});
     else await route.fulfill({contentType:"text/html",body:html});
   });
   await page.goto("http://192.168.4.1/");
@@ -50,8 +56,11 @@ test("phone setup sends the tailnet choice and key on a board that can join a ta
   let posted;
   await page.route("http://192.168.4.1/**", async route => {
     if (route.request().url().endsWith("/api/setup")) {
-      if (route.request().method() === "POST") posted = route.request().postDataJSON();
-      await route.fulfill({json:{nonce:"n",ssid:"Phone",server:"ws://100.71.189.23:8765/gadget",state:posted ? "connected" : "ready",
+      if (route.request().method() === "POST") {
+        posted = route.request().postDataJSON();
+        return route.fulfill({json:{state:"joining",attempt:1}});
+      }
+      await route.fulfill({json:{nonce:"n",ssid:"Phone",server:"ws://100.71.189.23:8765/gadget",attempt:posted ? 1 : 0,state:posted ? "connected" : "ready",
                                  tailnet:{on:false,key:true}}});
     } else await route.fulfill({contentType:"text/html",body:html});
   });
@@ -67,4 +76,40 @@ test("phone setup sends the tailnet choice and key on a board that can join a ta
                           tailnet:true,ts_key:"tskey-auth-kTEST-abcdefghijklmnop"});
   await expect(page.getByLabel("Tailscale auth key")).toHaveValue("");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("a retry can save after a storage failure", async ({page}) => {
+  let attempt = 0;
+  await page.route("http://192.168.4.1/**", async route => {
+    if (!route.request().url().endsWith("/api/setup")) return route.fulfill({contentType:"text/html",body:html});
+    if (route.request().method() === "POST") return route.fulfill({json:{state:"joining",attempt:++attempt}});
+    const state = ["ready","save_failed","connected"][attempt];
+    await route.fulfill({json:{nonce:"n",ssid:"Kitchen",server:"ws://host/gadget",state,attempt}});
+  });
+  await page.goto("http://192.168.4.1/");
+  const save = page.getByRole("button", {name:"Check connection and save"});
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("Settings were not saved");
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("Wi-Fi connected and settings saved");
+  expect(attempt).toBe(2);
+});
+
+test("another phone's successful retry cannot confirm the first submission", async ({page}) => {
+  let submitted = false;
+  await page.route("http://192.168.4.1/**", async route => {
+    if (!route.request().url().endsWith("/api/setup")) return route.fulfill({contentType:"text/html",body:html});
+    if (route.request().method() === "POST") {
+      submitted = true;
+      return route.fulfill({json:{state:"joining",attempt:1}});
+    }
+    // Another phone completed attempt 2 while the first phone was disconnected.
+    await route.fulfill({json:{nonce:"n",ssid:"Kitchen",server:"ws://host/gadget",
+                               state:submitted ? "connected" : "ready",attempt:submitted ? 2 : 0}});
+  });
+  await page.goto("http://192.168.4.1/");
+  const save = page.getByRole("button", {name:"Check connection and save"});
+  await save.click();
+  await expect(page.getByRole("status")).toContainText("Another setup attempt replaced yours");
+  await expect(save).toBeDisabled();
 });

@@ -404,6 +404,24 @@ def test_streaming_tts_seam_streams_pcm_to_the_device(gadget, make_sim):
         assert abs(w.getnframes() - 16000) <= 4
 
 
+@pytest.mark.parametrize(("extra", "streams"), [({}, True), ({"stream_speech": False}, False),
+                                                  ({"stream_speech": "false"}, False)])
+def test_stream_speech_setting_decides_whether_replies_stream(extra, streams):
+    # stream_speech: false leaves every reply to whole-file speech, which Hermes doesn't cut off.
+    import types
+
+    from gateway.config import PlatformConfig
+    from gateway.platforms.base import AudioFormat
+    from hermes_gadget_plugin.adapter import GadgetAdapter
+
+    adapter = GadgetAdapter(PlatformConfig(enabled=True, extra={"host": "127.0.0.1", "port": 0, **extra}))
+    session = types.SimpleNamespace(paired=True, has_speaker=True, device_id="hg-aaaaaaaaaaaaaaaa")
+    adapter._session = lambda chat_id: session
+    adapter._owner_output_held = lambda device_id: False
+    fmt = AudioFormat(sample_rate=24000, channels=1, sample_width=2)
+    assert adapter.supports_streaming_tts(session.device_id, fmt) is streams
+
+
 def test_agent_tools_find_the_device_the_turn_came_from(monkeypatch):
     # With two gadgets connected, the tools pick the one the turn came from, not ask which.
     import types
@@ -447,6 +465,12 @@ def test_agent_tools_drive_the_device(gadget, make_sim, monkeypatch):
     assert listed["connected"][0]["name"] == "Desk"
     assert "led.set" in [a["name"] for a in listed["connected"][0]["actions"]]
 
+    # An explicit target must win over both the chat and the sole connected gadget.
+    missing = call(tools.gadget_display, {"gadget": "Kitchen", "text": "Private"})
+    assert missing["success"] is False, missing
+    assert "no connected gadget matches" in missing["error"]
+    assert sim.last_received("display") is None
+
     shown = call(tools.gadget_display, {"title": "**Timer**", "text": "Tea — 3 min", "seconds": 0})
     assert shown["success"]
     assert sim.wait_screen("card", timeout=5)
@@ -471,6 +495,27 @@ def test_agent_tools_drive_the_device(gadget, make_sim, monkeypatch):
     pool.shutdown()
 
 
+def test_named_gadget_survives_hermes_device_dispatch(gadget, make_sim):
+    import concurrent.futures
+
+    from hermes_gadget_plugin import tools
+
+    # Older pinned Hermes versions predate device dispatch entirely.
+    dispatch = pytest.importorskip("tools.user_device.dispatch")
+    desk = _paired_sim(gadget, make_sim, name="Desk")
+    kitchen = _paired_sim(gadget, make_sim, name="Kitchen", state="kitchen")
+    with concurrent.futures.ThreadPoolExecutor(1) as pool:
+        future = pool.submit(dispatch.device_dispatch, "gadget_display",
+                             {"gadget": "Kitchen", "text": "Dinner"}, {}, None,
+                             lambda args, kwargs: tools.gadget_display(args, **kwargs))
+        assert kitchen.wait_for(future.done, timeout=15)
+        result = json.loads(future.result())
+    assert result["success"] and result["device"] == "Kitchen"
+    assert kitchen.wait_screen("card", timeout=5)
+    assert kitchen.last_received("display")["body"] == "Dinner"
+    assert desk.last_received("display") is None
+
+
 def test_gadget_speak_queues_speech_from_any_chat(gadget, make_sim, monkeypatch, tmp_path):
     import concurrent.futures
 
@@ -491,13 +536,13 @@ def test_gadget_speak_queues_speech_from_any_chat(gadget, make_sim, monkeypatch,
         assert sim.wait_for(fut.done, timeout=15)
         return json.loads(fut.result())
 
-    spoken = call({"device": "Kitchen", "text": "**Dinner** is ready."})
+    spoken = call({"gadget": "Kitchen", "text": "**Dinner** is ready."})
     assert spoken["success"] and spoken["device"] == "Kitchen"
     assert sim.wait_for(lambda: said == ["Dinner is ready."], timeout=10)
     assert sim.wait_for(lambda: _types(sim, "audio.end"), timeout=10)
 
-    assert "no speaker" in call({"device": "Panel", "text": "Hi."})["error"]
-    assert "text is required" in call({"device": "Kitchen", "text": "  "})["error"]
+    assert "no speaker" in call({"gadget": "Panel", "text": "Hi."})["error"]
+    assert "text is required" in call({"gadget": "Kitchen", "text": "  "})["error"]
 
     # During a conversation on the device: queued at once, spoken after the turn, nothing cut off.
     release = asyncio.Event()
@@ -509,7 +554,7 @@ def test_gadget_speak_queues_speech_from_any_chat(gadget, make_sim, monkeypatch,
     starts = len(_types(sim, "audio.start"))
     sim.type_text("long task")
     assert sim.wait_for(lambda: _types(sim, "turn.start"), timeout=5)
-    queued = call({"device": "Kitchen", "text": "The bins go out tonight."})
+    queued = call({"gadget": "Kitchen", "text": "The bins go out tonight."})
     assert queued["success"] and queued["status"].startswith("queued")
     sim.run_for(0.5)
     assert len(_types(sim, "audio.start")) == starts  # the tool returned; nothing spoke over the turn
@@ -524,7 +569,7 @@ def test_gadget_speak_queues_speech_from_any_chat(gadget, make_sim, monkeypatch,
     sim.run_for(1.0)
     lock = gadget.adapter._speech_locks[device_id]
     gadget.run(lock.acquire())  # what a message being synthesized holds
-    assert call({"device": "Kitchen", "text": "Second."})["status"].startswith("queued")
+    assert call({"gadget": "Kitchen", "text": "Second."})["status"].startswith("queued")
     gadget.loop.call_soon_threadsafe(lock.release)
     assert sim.wait_for(lambda: "Second." in said, timeout=15)
 
@@ -532,11 +577,11 @@ def test_gadget_speak_queues_speech_from_any_chat(gadget, make_sim, monkeypatch,
     from hermes_gadget_plugin import interpret
 
     gadget.adapter._interpreting[device_id] = interpret.Session("en", "es")
-    assert "interpreter mode" in call({"device": "Kitchen", "text": "Hello?"})["error"]
+    assert "interpreter mode" in call({"gadget": "Kitchen", "text": "Hello?"})["error"]
     del gadget.adapter._interpreting[device_id]
 
     gadget.adapter._auto_tts_disabled_chats.add(device_id)  # "/voice off"
-    assert "voice is off" in call({"device": "Kitchen", "text": "Quiet."})["error"]
+    assert "voice is off" in call({"gadget": "Kitchen", "text": "Quiet."})["error"]
     pool.shutdown()
 
 

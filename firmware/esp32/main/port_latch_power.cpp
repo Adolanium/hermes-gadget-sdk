@@ -106,27 +106,23 @@ std::optional<bool> LatchPower::external_power() {
   return (cfg_.charging >= 0 && charging_signal()) || usb_serial_jtag_is_connected();
 }
 
-// Polled every ~100 ms by the app. A release before the hold time is a press;
-// reaching it powers off once, and the release that follows is not a press.
+// Polled every ~100 ms by the app.
 bool LatchPower::take_key_press() {
   if (cfg_.key < 0) return false;
   const bool down = gpio_get_level(static_cast<gpio_num_t>(cfg_.key)) == 0;
-  const int64_t now_ms = esp_timer_get_time() / 1000;
-  if (down && !key_down_) {
-    key_down_ = true;
-    key_held_ = false;
-    key_since_ms_ = now_ms;
-    return false;
-  }
-  if (down && !key_held_ && now_ms - key_since_ms_ >= kKeyHoldMs) {
-    key_held_ = true;
-    ESP_LOGI("hg.power", "power key held: power off");
-    power_off();
-    return true;  // still running on USB: the screen goes dark as a sign
-  }
-  if (!down && key_down_) {
-    key_down_ = false;
-    return !key_held_;
+  switch (key_.poll(down, esp_timer_get_time() / 1000)) {
+    case hg::PowerKey::Event::Press:
+      return true;
+    case hg::PowerKey::Event::Hold:
+      ESP_LOGI("hg.power", "power key held: power off");
+      power_off();
+      return true;  // still running on USB: the screen goes dark as a sign
+    case hg::PowerKey::Event::Resume:
+      // Back in use on USB after a hold: without the latch, unplugging would cut the power.
+      if (cfg_.enable >= 0) gpio_set_level(static_cast<gpio_num_t>(cfg_.enable), 1);
+      return true;
+    case hg::PowerKey::Event::None:
+      break;
   }
   return false;
 }
