@@ -17,6 +17,7 @@
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "panel_box3.hpp"
+#include "panel_nv3031a.hpp"
 #include "panel_sh8601.hpp"
 #include "panel_cores3.hpp"
 #include "panel_spotpear128.hpp"
@@ -118,6 +119,7 @@ bool SpiDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
   }
   controller_name_ = cfg.controller == LcdController::Sh8601 ? "sh8601"
                      : cfg.controller == LcdController::Spd2010 ? "spd2010"
+                     : cfg.controller == LcdController::Nv3031a ? "nv3031a"
                      : qspi ? "st77916" : gc9a01 ? "gc9a01"
                      : cfg.controller == LcdController::Ili9341 ? "ili9341"
                      : ili9341 ? "ili9342" : "st7789";
@@ -311,7 +313,14 @@ bool SpiDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
     if (!esp_ok(esp_lcd_new_panel_st7789(io_, &panel_cfg, &panel_), TAG, "esp_lcd_new_panel_st7789")) return false;
   }
   if (!esp_ok(esp_lcd_panel_reset(panel_), TAG, "esp_lcd_panel_reset")) return false;
-  if (!esp_ok(esp_lcd_panel_init(panel_), TAG, "esp_lcd_panel_init")) return false;
+  if (cfg.controller == LcdController::Nv3031a) {
+    for (const auto& c : kNv3031aPanelInit) {
+      if (!esp_ok(esp_lcd_panel_io_tx_param(io_, c.cmd, c.data, c.len), TAG, "nv3031a init")) return false;
+      if (c.delay_ms > 0) vTaskDelay(std::max<TickType_t>(1, pdMS_TO_TICKS(c.delay_ms)));
+    }
+  } else {
+    if (!esp_ok(esp_lcd_panel_init(panel_), TAG, "esp_lcd_panel_init")) return false;
+  }
   if (!esp_ok(esp_lcd_panel_invert_color(panel_, cfg.invert), TAG, "esp_lcd_panel_invert_color")) return false;
   if (cfg.controller != LcdController::Sh8601) {
     // The SH8601 component rejects even no-op swap_xy/mirror calls (it drives

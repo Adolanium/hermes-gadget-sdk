@@ -164,6 +164,9 @@ menu "Hermes Gadget"
         config HG_BOARD_M5STACK_TAB5
             bool "M5Stack Tab5 (720x1280 ST7121 DSI, ST7123 touch, ES8388+ES7210 audio, C6 Wi-Fi, experimental)"
             depends on IDF_TARGET_ESP32P4
+        config HG_BOARD_OPENGND_S1
+            bool "OpenGND S1 (NV3031A 320x240, CST226SE, ES8311+ES7210, rotary dial)"
+            depends on IDF_TARGET_ESP32S3
         config HG_BOARD_CUSTOM
             bool "Custom pins (configure below)"
     endchoice

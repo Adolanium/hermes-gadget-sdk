@@ -465,3 +465,11 @@ Apache License 2.0, cross-checked against xiaozhi-esp32's sensecap-watcher
 board,
 https://github.com/78/xiaozhi-esp32/tree/aaf1eb7798cabee87a0c6a0649aabf4d17e9e383/main/boards/sensecap-watcher,
 MIT License. Only these hardware facts are used. No vendor source is copied.
+
+The OpenGND S1 (SKU-01) pin map, NV3031A display initialization sequence,
+CST226SE touch register protocol and IO7 soft-power latch timing in
+firmware/esp32/main/board.cpp, firmware/esp32/main/panel_nv3031a.hpp,
+firmware/esp32/main/port_touch.cpp and firmware/esp32/main/port_opengnd_s1.cpp
+follow OpenGND's official S1 board support package,
+https://github.com/OpenGND/s1-firmware, Apache License 2.0, Copyright (c) 2026
+OpenGND.

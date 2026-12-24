@@ -30,6 +30,9 @@ if(IDF_TARGET STREQUAL "esp32s3")
         list(APPEND HG_CORES3_CAMERA_SOURCES "port_camera_cores3.cpp")
         list(APPEND HG_CORES3_CAMERA_REQUIRES esp32-camera)
     endif()
+    if(CONFIG_HG_BOARD_OPENGND_S1)
+        list(APPEND HG_CORES3_CAMERA_SOURCES "port_opengnd_s1.cpp")
+    endif()
 endif()
 # The RGB panel driver (ST7701 over an I/O expander) is pulled in for the chips
 # whose boards have an RGB panel. port_rgb.cpp builds only where it is

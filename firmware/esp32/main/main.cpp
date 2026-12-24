@@ -579,6 +579,10 @@ void dispatch(hg::App& app, hgp::Event& ev) {
 }  // namespace
 
 /** Initialize the selected board and serialize App, input and display work on this task. */
+#if CONFIG_HG_BOARD_OPENGND_S1
+namespace hgp { void opengnd_s1_start_supervisor(LatchPower& latch_power); }
+#endif
+
 extern "C" void app_main(void) {
   hgp::diag::begin();  // first, so `diag log` has the whole boot
   init_nvs();
@@ -602,6 +606,9 @@ extern "C" void app_main(void) {
                             hgp::tca9554_levels_begin(hgp::i2c::bus(board.i2c), board.expander_levels);
   const bool latch_power = board.latch_power.enabled && g_latch_power.begin(board.latch_power);
   if (early_levels && board.expander_levels.power_hold) g_latch_power.board_power_off = [] { return hgp::expander_power_off(); };
+#if CONFIG_HG_BOARD_OPENGND_S1
+  hgp::opengnd_s1_start_supervisor(g_latch_power);
+#endif
 #endif
 #if SOC_MIPI_DSI_SUPPORTED
   // The Tab5's C6 is unpowered until its expander switches it on: before Wi-Fi.

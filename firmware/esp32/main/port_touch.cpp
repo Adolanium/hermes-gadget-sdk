@@ -156,6 +156,17 @@ bool TouchInput::begin(const TouchConfig& touch, const ExpanderKeyConfig& key, c
         }
       }
     }
+  } else if (touch.enabled && touch.controller == TouchController::Cst226) {
+    // Hynitron CST226SE shares reset with the display (already pulsed) and uses
+    // 100 kHz I2C with 0xD000 7-byte reads + 0xD000AB frame clear.
+    i2c_device_config_t dev = {};
+    dev.dev_addr_length = I2C_ADDR_BIT_LEN_7;
+    dev.device_address = touch.addr;
+    dev.scl_speed_hz = 100000;
+    if (i2c_master_bus_add_device(bus, &dev, &touch_dev_) != ESP_OK) {
+      ESP_LOGW(TAG, "CST226SE at 0x%02x could not be added", touch.addr);
+      touch_dev_ = nullptr;
+    }
   } else if (touch.enabled) {
     if (touch.rst >= 0) {
       gpio_config_t rst = {};
@@ -277,6 +288,25 @@ bool TouchInput::read_touch(TouchSample& out) {
       if (touch_.mirror_x && touch_.width) out.x = static_cast<int16_t>(touch_.width - 1 - out.x);
       if (touch_.mirror_y && touch_.height) out.y = static_cast<int16_t>(touch_.height - 1 - out.y);
     }
+    return true;
+  }
+  if (touch_.controller == TouchController::Cst226) {
+    static const uint8_t reg_read[2] = {0xD0, 0x00};
+    static const uint8_t reg_clear[3] = {0xD0, 0x00, kCstAck};
+    uint8_t buf[7] = {};
+    if (i2c_master_transmit_receive(touch_dev_, reg_read, sizeof(reg_read), buf, sizeof(buf), 20) != ESP_OK) return false;
+    if (buf[6] != kCstAck) return false;
+    (void)i2c_master_transmit(touch_dev_, reg_clear, sizeof(reg_clear), 20);
+    const uint8_t points = buf[5] & 0x7F;
+    const bool down = (buf[0] != kCstAck) && ((buf[0] & 0x0F) == 0x06) && (points > 0) && (buf[5] != 0x80);
+    int x = (buf[1] << 4) | ((buf[3] >> 4) & 0x0F);
+    int y = (buf[2] << 4) | (buf[3] & 0x0F);
+    if (touch_.width && x >= touch_.width) x = touch_.width - 1;
+    if (touch_.height && y >= touch_.height) y = touch_.height - 1;
+    if (touch_.mirror_x && touch_.width) x = touch_.width - 1 - x;
+    if (touch_.mirror_y && touch_.height) y = touch_.height - 1 - y;
+    if (touch_.swap_xy) std::swap(x, y);
+    out = {down, static_cast<int16_t>(x), static_cast<int16_t>(y)};
     return true;
   }
   const uint8_t reg[2] = {0xD0, 0x00};
@@ -683,7 +713,7 @@ void TouchInput::task(void* arg) {
 }
 
 hg::json::Value TouchInput::stats() const {
-  static const char* const kControllers[] = {"cst9217", "box3", "ft5x06", "cst816", "gt911", "spd2010", "axs5106", "st7123"};
+  static const char* const kControllers[] = {"cst9217", "box3", "ft5x06", "cst816", "gt911", "spd2010", "axs5106", "st7123", "cst226"};
   const int64_t now = esp_timer_get_time();
   const auto ago_ms = [now](int64_t at) { return at ? static_cast<long long>((now - at) / 1000) : -1LL; };
   hg::json::Value t = hg::json::Value::object();

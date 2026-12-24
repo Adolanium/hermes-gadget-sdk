@@ -86,6 +86,8 @@ namespace {
 #define HG_BOARD_NAME "waveshare-esp32s3-lcd-154"
 #elif CONFIG_HG_BOARD_WS_ESP32S3_TOUCH_LCD_147
 #define HG_BOARD_NAME "esp32-s3-touch-lcd-147"
+#elif CONFIG_HG_BOARD_OPENGND_S1
+#define HG_BOARD_NAME "opengnd-s1"
 #elif CONFIG_HG_BOARD_WS_ESP32S3_TOUCH_LCD_183
 #define HG_BOARD_NAME "waveshare-esp32-s3-touch-lcd-1.83"
 #elif CONFIG_HG_BOARD_ESP32_CYD
@@ -2071,6 +2073,75 @@ BoardConfig make() {
   b.cw2017 = true;
   b.talk_label = "OK";
   b.cancel_label = "HOLD";
+  return b;
+}
+#elif CONFIG_HG_BOARD_OPENGND_S1
+// OpenGND S1 (SKU-01): ESP32-S3-WROOM-1U-N16R8 (16 MB flash, 8 MB octal PSRAM),
+// 2.8" 320x240 NV3031A IPS over SPI, Hynitron CST226SE capacitive touch (0x5A),
+// ES8311 mono DAC + NS4150B PA (GPIO 45) + ES7210 dual-mic ADC on shared I2C/I2S,
+// top quadrature rotary dial with push (GPIO 14/47/21), back key SW3 (GPIO 48),
+// power/settings key SW4 (GPIO 18), and IO7 soft-power battery latch (GPIO 7)
+// with 4:1 VBAT ADC (GPIO 5) and TP4056 CHRG_STAT (GPIO 6).
+// Pinout and NV3031A init table follow github.com/OpenGND/s1-firmware (Apache-2.0).
+BoardConfig make() {
+  BoardConfig b{};
+  b.name = kBoardName;
+  b.lcd.enabled = true;
+  b.lcd.controller = LcdController::Nv3031a;
+  b.lcd.width = 320;
+  b.lcd.height = 240;
+  b.lcd.swap_xy = true;
+  b.lcd.mirror_x = true;
+  b.lcd.mirror_y = false;
+  b.lcd.invert = false;
+  b.lcd.mosi = 13;
+  b.lcd.sclk = 10;
+  b.lcd.cs = 12;
+  b.lcd.dc = 11;
+  b.lcd.rst = 9;
+  b.lcd.backlight = 8;
+  b.lcd.spi_mhz = 40;
+  b.i2c = {/*sda*/ 2, /*scl*/ 1, 100000};
+  b.codec.enabled = true;
+  b.codec.mclk = 42;
+  b.codec.bclk = 40;
+  b.codec.ws = 39;
+  b.codec.dout = 41;
+  b.codec.din = 38;
+  b.codec.pa = 45;
+  b.codec.amp_supply_v = 3.3f;
+  b.codec.mic_gain_db = 24.0f;
+  b.codec.speaker = SpeakerCodec::Es8311;
+  b.codec.mic = MicCodec::Es7210;
+  b.codec.es7210_mics = 0x03;  // MIC1 + MIC2; MIC3 is playback reference
+  b.touch.enabled = true;
+  b.touch.controller = TouchController::Cst226;
+  b.touch.addr = 0x5A;
+  b.touch.rst = -1;  // shared with LCD RST (GPIO 9), already pulsed by SpiDisplay
+  b.touch.int_gpio = 46;
+  b.touch.width = 240;
+  b.touch.height = 320;
+  b.touch.mirror_x = true;
+  b.touch.mirror_y = false;
+  b.touch.swap_xy = true;
+  b.touch.ppi = 143;  // 320x240 across a 2.8 inch diagonal
+  b.buttons.talk = 14;    // rotary knob push
+  b.buttons.cancel = 48;  // SW3 back key
+  b.encoder.a = 47;
+  b.encoder.b = 21;
+  b.encoder.steps_per_detent = 4;
+  b.latch_power.enabled = true;
+  b.latch_power.adc = 5;       // ADC1_CH4, 4:1 VBAT divider
+  b.latch_power.enable = -1;   // IO7 RTC-held latch managed by port_opengnd_s1.cpp
+  b.latch_power.charging = 6;  // TP4056-MS CHRG_STAT (active low)
+  b.latch_power.mv_ratio = 4;
+  b.latch_power.max_battery_mv = 4500;
+  b.latch_power.power_off_supported = true;
+  b.latch_power.charging_active_high = false;
+  b.latch_power.usb_external_power = true;
+  b.latch_power.key = 18;      // SW4 short press: screen sleep/wake; hold: power off
+  b.talk_label = "KNOB";
+  b.cancel_label = "BACK";
   return b;
 }
 #else
