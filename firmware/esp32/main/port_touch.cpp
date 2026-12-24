@@ -13,6 +13,7 @@
 #include "esp_timer.h"
 #include "axs5106.hpp"
 #include "cst816.hpp"
+#include "touch_delivery.hpp"
 #include "esp_lcd_touch_gt911.h"
 #if SOC_MIPI_DSI_SUPPORTED
 #include "esp_lcd_touch_st7123.h"
@@ -550,9 +551,12 @@ void IRAM_ATTR TouchInput::on_int(void* arg) {
 // clears it. may_read consumes the pending flag before that read, so a failed
 // status read would otherwise never be retried: the line never rises, and no
 // second falling edge arrives. An idle FT3168 sits high and is not polled.
+// A finger down is no reason to read an SPD2010: between reports it answers
+// "no points", which reads as a lift and makes one tap two.
 bool TouchInput::may_read(bool was_touching) {
   if (!int_gated_) return true;
-  if (int_pending_.exchange(false) || was_touching) return true;
+  if (int_pending_.exchange(false)) return true;
+  if (was_touching && touch_.controller != TouchController::Spd2010) return true;
   return gpio_get_level(static_cast<gpio_num_t>(touch_.int_gpio)) == 0;
 }
 
@@ -580,6 +584,8 @@ void TouchInput::task(void* arg) {
   }
   hg::Cst816Fault fault;
   TouchSample last{};
+  const bool spd2010 = self->touch_.controller == TouchController::Spd2010;
+  hg::TouchDelivery<TouchSample> delivery;  // SPD2010 only
   // Touch INT on the key's expander (TouchConfig::int_expander_bit): one read of its input
   // port serves both. The first second is read regardless, so a controller still in its boot
   // state (its INT not yet meaningful) gets the reads that start it.
@@ -618,8 +624,11 @@ void TouchInput::task(void* arg) {
       // Glass rows above the UI inset still belong to the top bar, not off-screen.
       s.y = static_cast<int16_t>(std::max(0, s.y - self->touch_.offset_y));
       fault.valid();
-      // Every sample while the finger is down (gestures need the motion), plus the lift.
-      if (s.touching || was_touching) {
+      if (spd2010) {
+        was_touching = s.touching;
+        delivery.offer(s);
+      } else if (s.touching || was_touching) {
+        // Every sample while the finger is down (gestures need the motion), plus the lift.
         const bool posted = events::post(EventType::Touch, &s, sizeof(s));
         (posted ? self->posted_ : self->post_drops_).fetch_add(1, std::memory_order_relaxed);
         // CST816: keep the delivered state until enqueue succeeds, including a lift.
@@ -639,6 +648,13 @@ void TouchInput::task(void* arg) {
         ESP_LOGW(TAG, "%s fault: held touch released after five failed polls",
                  self->touch_.controller == TouchController::Axs5106 ? "AXS5106" : "CST816");
       }
+    }
+    if (spd2010) {
+      delivery.flush([self](const TouchSample& t) {
+        const bool posted = events::post(EventType::Touch, &t, sizeof(t));
+        (posted ? self->posted_ : self->post_drops_).fetch_add(1, std::memory_order_relaxed);
+        return posted;
+      });
     }
     const bool pressed = port_ok && self->key_level(port);
     if (port_ok && !key_baseline) {
