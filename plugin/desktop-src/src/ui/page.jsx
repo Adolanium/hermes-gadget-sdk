@@ -424,10 +424,10 @@ export function GadgetsPage({ rest, storage }) {
     if (answer?.ok) setWaiting(answer.waiting ?? [])
   }, 1500)
 
-  const approve = async id => {
+  const approve = async ({ id, code }) => {
     setApproving(id)
     try {
-      await rest(`/pairing/${id}/approve`, { method: 'POST' })
+      await rest(`/pairing/${id}/approve?code=${encodeURIComponent(code)}`, { method: 'POST' })
     } finally {
       setApproving(null)
     }
@@ -465,7 +465,7 @@ export function GadgetsPage({ rest, storage }) {
                         <div className="hg-dev-name">{w.name}</div>
                         <div className="hg-dev-meta">{w.board || w.id} · check the code on its screen</div>
                       </div>
-                      <button type="button" className="hg-btn hg-btn--primary" disabled={approving === w.id} onClick={() => approve(w.id)}>
+                      <button type="button" className="hg-btn hg-btn--primary" disabled={approving === w.id} onClick={() => approve(w)}>
                         Approve
                       </button>
                       <div className="hg-pair-code">{w.code}</div>

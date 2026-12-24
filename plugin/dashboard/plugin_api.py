@@ -178,14 +178,19 @@ def pairing() -> dict[str, Any]:
 
 
 @router.post("/pairing/{device_id}/approve")
-def approve(device_id: str) -> dict[str, Any]:
-    """Approve the code a device is showing. Only a device that is waiting can be approved."""
+def approve(device_id: str, code: str = "") -> dict[str, Any]:
+    """Approve the code a device is showing. Only a device that is waiting can be approved.
+
+    ``code`` is the one the page showed: when the device has a newer one, nobody has checked that
+    yet, so it is refused. A Desktop page from before it was sent leaves it out."""
     from gateway.pairing import PairingStore
 
     store, approvals = DeviceStore(_data_dir()), PairingStore()
     found = store.pairing_for(device_id)
     if not found or approvals.is_approved("gadget", device_id):
         return _error("That gadget isn't waiting to pair. It gets a new code when it reconnects.", 404)
+    if code and code != found[0]:
+        return _error("The gadget has a new code since this page loaded. Check it against the screen, then approve again.", 409)
     if approvals.approve_code("gadget", found[0]) is None:
         return _error("Hermes didn't accept the code: it may have expired. The gadget gets a new one when it reconnects.", 409)
     return {"ok": True, "approved": device_id}

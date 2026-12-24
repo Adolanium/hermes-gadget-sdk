@@ -64,7 +64,10 @@ class DeviceStore:
         now = time.time()
         devices = dict(raw.get("devices") or {})
         self._data["devices"] = {k: v for k, v in devices.items() if not _expired(v, now)}
-        self._data["pairing"] = dict(raw.get("pairing") or {})
+        # Expired records are only left out here; the next change to the file drops them. Looking a
+        # code up must not write: the dashboard polls it while the gateway changes the same file.
+        self._data["pairing"] = {k: v for k, v in dict(raw.get("pairing") or {}).items()
+                                 if v.get("expires_at", 0) >= now}
 
     def _save(self) -> None:
         self._dir.mkdir(parents=True, exist_ok=True)
@@ -177,13 +180,7 @@ class DeviceStore:
         with self._lock:
             self._load()
             rec = self._data["pairing"].get(device_id)
-            if not rec:
-                return None
-            if rec.get("expires_at", 0) < time.time():
-                self._data["pairing"].pop(device_id, None)
-                self._save()
-                return None
-            return rec["code"], rec["command"]
+            return (rec["code"], rec["command"]) if rec else None
 
     def clear_pairing(self, device_id: str) -> None:
         with self._lock:

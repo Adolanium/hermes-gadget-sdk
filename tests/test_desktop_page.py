@@ -203,6 +203,27 @@ def test_pairing_lists_waiting_codes_and_approves_one(api):
     assert again["ok"] is False and again["status"] == 404
 
 
+def test_only_the_code_the_page_showed_is_approved(api):
+    store = _enroll(api.dir, paired=False)
+    store.remember_pairing(DEVICE, "NEWCODE2", "x", 300)  # reissued after the page showed OLDCODE1
+    api.approvals.codes["NEWCODE2"] = DEVICE
+    url = f"/api/plugins/gadget/pairing/{DEVICE}/approve"
+    got = api.client.post(url, params={"code": "OLDCODE1"}).json()
+    assert got["ok"] is False and got["status"] == 409 and "new code" in got["error"]
+    assert not api.approvals.approved
+    assert api.client.post(url, params={"code": "NEWCODE2"}).json() == {"ok": True, "approved": DEVICE}
+
+
+def test_listing_expired_codes_does_not_write_the_registry(api):
+    store = _enroll(api.dir, paired=False)
+    store.remember_pairing(DEVICE, "OLDCODE1", "x", -1)
+    before = store.path.read_bytes(), store.path.stat().st_ino
+    assert api.client.get("/api/plugins/gadget/pairing").json()["waiting"] == []
+    assert (store.path.read_bytes(), store.path.stat().st_ino) == before  # a save replaces the file
+    store.touch(DEVICE)
+    assert "OLDCODE1" not in store.path.read_text()  # the next change drops it
+
+
 def test_approving_an_expired_code_says_so(api):
     store = _enroll(api.dir, paired=False)
     store.remember_pairing(DEVICE, "OLDCODE1", "x", 300)  # Hermes no longer knows this code

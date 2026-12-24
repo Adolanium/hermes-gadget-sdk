@@ -116,7 +116,7 @@ The gateway replaces `status.json` in one step (a temporary file, then a rename)
 |---|---|
 | `GET /api/plugins/gadget/devices` | `gateway`: `running` and `updated_at` of the status file; `devices`: `id`, `name`, `board`, `firmware`, `last_seen`, `enrolled_at`, `pending`, `online`, `connected_at` and `battery` (null when offline or not reported), and for the Desktop page `paired`, `actions` and `activity` (`state`, `heard`, `reply`, `status`) |
 | `GET /api/plugins/gadget/pairing` | Devices showing a pairing code Hermes hasn't approved: `id`, `name`, `board`, `code` |
-| `POST /api/plugins/gadget/pairing/{id}/approve` | Approves the code that device is showing, through Hermes's `PairingStore`, as `hermes gadget pair` does |
+| `POST /api/plugins/gadget/pairing/{id}/approve?code=` | Approves the code that device is showing, through Hermes's `PairingStore`, as `hermes gadget pair` does. `code` is the one the page showed; if the device has a newer one, the answer is an error and nothing is approved |
 | `POST /api/plugins/gadget/devices/{id}/card?title=&text=&seconds=` | Shows a card on a connected, paired device's screen; waits up to 8 seconds for the gateway's answer |
 | `POST /api/plugins/gadget/devices/{id}/action?name=&args=` | Runs one of the actions that device advertises, with `args` as a JSON object; waits up to 18 seconds |
 | `POST /api/plugins/gadget/devices/{id}/diag` | A connected device's diagnostics report with the gateway's recent plugin log: `file` (a name to save it under) and `text`. The device needn't be paired; waits up to 15 seconds |

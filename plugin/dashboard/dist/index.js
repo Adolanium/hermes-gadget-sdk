@@ -96,7 +96,7 @@
     const approve = (device) => {
       setBusy(device.id);
       setError("");
-      post(`/pairing/${encodeURIComponent(device.id)}/approve`).catch((e) => setError(errorText(e))).finally(() => {
+      post(`/pairing/${encodeURIComponent(device.id)}/approve`, { code: device.code }).catch((e) => setError(errorText(e))).finally(() => {
         setBusy("");
         onChange();
       });
@@ -127,7 +127,7 @@
     };
     const save = (e) => {
       e.preventDefault();
-      change("/tiles", draft, () => setDraft(NEW_TILE));
+      change("/tiles", draft, () => setDraft((d) => d === draft ? NEW_TILE : d));
     };
     return /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement(CardHeader, null, /* @__PURE__ */ React.createElement(CardTitle, null, "Status tiles"), /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, "Up to ", data.max, " lines every gadget shows on its dashboard. Setting a name again replaces that tile.")), /* @__PURE__ */ React.createElement(CardContent, null, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-3" }, data.tiles.map((t) => /* @__PURE__ */ React.createElement("div", { key: t.id, className: "flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2 text-sm" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("span", { className: "font-medium" }, t.label), t.label !== t.id && /* @__PURE__ */ React.createElement("span", { className: "font-mono text-xs text-muted-foreground" }, " ", t.id)), /* @__PURE__ */ React.createElement("span", { className: "flex items-center gap-3" }, /* @__PURE__ */ React.createElement("span", null, t.value), t.state && /* @__PURE__ */ React.createElement(Badge, { tone: STATE_TONE[t.state], variant: "outline" }, STATE_TEXT[t.state]), /* @__PURE__ */ React.createElement(
       Button,
@@ -187,7 +187,12 @@
         if (request === latestRequest) setLoading(false);
       });
     }, []);
+    const mounted = React.useRef(false);
+    const changed = useCallback(() => {
+      if (mounted.current) load();
+    }, [load]);
     useEffect(() => {
+      mounted.current = true;
       let timer = null;
       let stopped = false;
       const poll = () => load().finally(() => {
@@ -196,6 +201,7 @@
       poll();
       return () => {
         stopped = true;
+        mounted.current = false;
         clearTimeout(timer);
         ++latestRequest;
         if (activeRequest) activeRequest.abort();
@@ -203,7 +209,7 @@
     }, [load]);
     const devices = data && data.devices || [];
     const online = devices.filter((d) => d.online).length;
-    return /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-4" }, /* @__PURE__ */ React.createElement(Pairing, { waiting, onChange: load }), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement(CardHeader, null, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement(CardTitle, null, "Gadgets"), /* @__PURE__ */ React.createElement(Button, { variant: "outline", size: "sm", onClick: load, disabled: loading }, "Refresh")), data && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, devices.length, " known, ", online, " online.")), /* @__PURE__ */ React.createElement(CardContent, null, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-3" }, error && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the devices: ", error), failed.pairing && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the gadgets waiting to pair: ", failed.pairing), failed.tiles && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the status tiles: ", failed.tiles), data && /* @__PURE__ */ React.createElement(GatewayNote, { gateway: data.gateway, count: devices.length }), data && !devices.length && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, "No gadgets have connected yet. Set up a board from the installer, then approve it here or with ", /* @__PURE__ */ React.createElement("code", null, "hermes gadget pair"), "."), devices.length > 0 && /* @__PURE__ */ React.createElement(DeviceTable, { devices })))), tiles && /* @__PURE__ */ React.createElement(Tiles, { data: tiles, onChange: load }));
+    return /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-4" }, /* @__PURE__ */ React.createElement(Pairing, { waiting, onChange: changed }), /* @__PURE__ */ React.createElement(Card, null, /* @__PURE__ */ React.createElement(CardHeader, null, /* @__PURE__ */ React.createElement("div", { className: "flex items-center justify-between gap-2" }, /* @__PURE__ */ React.createElement(CardTitle, null, "Gadgets"), /* @__PURE__ */ React.createElement(Button, { variant: "outline", size: "sm", onClick: load, disabled: loading }, "Refresh")), data && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, devices.length, " known, ", online, " online.")), /* @__PURE__ */ React.createElement(CardContent, null, /* @__PURE__ */ React.createElement("div", { className: "flex flex-col gap-3" }, error && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the devices: ", error), failed.pairing && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the gadgets waiting to pair: ", failed.pairing), failed.tiles && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-destructive" }, "Could not load the status tiles: ", failed.tiles), data && /* @__PURE__ */ React.createElement(GatewayNote, { gateway: data.gateway, count: devices.length }), data && !devices.length && /* @__PURE__ */ React.createElement("p", { className: "text-sm text-muted-foreground" }, "No gadgets have connected yet. Set up a board from the installer, then approve it here or with ", /* @__PURE__ */ React.createElement("code", null, "hermes gadget pair"), "."), devices.length > 0 && /* @__PURE__ */ React.createElement(DeviceTable, { devices })))), tiles && /* @__PURE__ */ React.createElement(Tiles, { data: tiles, onChange: changed }));
   }
   window.__HERMES_PLUGINS__.register("gadget", GadgetsPage);
 })();

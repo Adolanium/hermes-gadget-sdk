@@ -175,7 +175,7 @@ function Pairing({ waiting, onChange }) {
   const approve = (device) => {
     setBusy(device.id);
     setError("");
-    post(`/pairing/${encodeURIComponent(device.id)}/approve`)
+    post(`/pairing/${encodeURIComponent(device.id)}/approve`, { code: device.code })
       .catch((e) => setError(errorText(e)))
       .finally(() => { setBusy(""); onChange(); });
   };
@@ -229,7 +229,8 @@ function Tiles({ data, onChange }) {
   const field = (key) => (e) => { const value = e.target.value; setDraft((d) => ({ ...d, [key]: value })); };
   const save = (e) => {
     e.preventDefault();
-    change("/tiles", draft, () => setDraft(NEW_TILE));
+    // Typing on while it saves makes a new draft, which stays.
+    change("/tiles", draft, () => setDraft((d) => (d === draft ? NEW_TILE : d)));
   };
   return (
     <Card>
@@ -318,7 +319,13 @@ function GadgetsPage() {
       });
   }, []);
 
+  // An approval or tile change can finish after the tab is left: it must not start a load then,
+  // which would replace the one a reopened tab is waiting for.
+  const mounted = React.useRef(false);
+  const changed = useCallback(() => { if (mounted.current) load(); }, [load]);
+
   useEffect(() => {
+    mounted.current = true;
     // The next poll starts REFRESH_MS after this one settles, not on a fixed clock: a response
     // slower than REFRESH_MS is then still shown, rather than replaced by the next request's.
     let timer = null;
@@ -328,6 +335,7 @@ function GadgetsPage() {
     return () => {
       // Leaving the tab: no next poll, and the request in flight is cancelled and its answer ignored.
       stopped = true;
+      mounted.current = false;
       clearTimeout(timer);
       ++latestRequest;
       if (activeRequest) activeRequest.abort();
@@ -339,7 +347,7 @@ function GadgetsPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <Pairing waiting={waiting} onChange={load} />
+      <Pairing waiting={waiting} onChange={changed} />
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between gap-2">
@@ -370,7 +378,7 @@ function GadgetsPage() {
           </div>
         </CardContent>
       </Card>
-      {tiles && <Tiles data={tiles} onChange={load} />}
+      {tiles && <Tiles data={tiles} onChange={changed} />}
     </div>
   );
 }
