@@ -9,7 +9,7 @@ The dependencies below keep their own licenses and are downloaded when you build
 | Third-party code | Used for | License |
 |---|---|---|
 | [ESP-IDF](https://github.com/espressif/esp-idf) | The ESP32 framework and drivers | Apache 2.0 |
-| [esp_codec_dev](https://components.espressif.com/components/espressif/esp_codec_dev) | ES8311 / ES7210 / ES8388 audio codecs | Apache 2.0 |
+| [esp_codec_dev](https://components.espressif.com/components/espressif/esp_codec_dev) | ES8311 / ES7210 / ES8388 / ES8389 audio codecs | Apache 2.0 |
 | [esp-opus](https://components.espressif.com/components/78/esp-opus) (Xiph's [libopus](https://opus-codec.org/) built for ESP-IDF) | Decoding Opus reply audio on the device | BSD 3-Clause (libopus `COPYING`); the registry lists the package as MIT |
 | [esp_websocket_client](https://components.espressif.com/components/espressif/esp_websocket_client) | The device's WebSocket connection | Apache 2.0 |
 | [esp_video 2.5.0](https://components.espressif.com/components/espressif/esp_video/versions/2.5.0) | ESP32-P4 MIPI-CSI video capture and ISP pipeline | ESPRESSIF MIT; [license](https://components.espressif.com/components/espressif/esp_video/versions/2.5.0/license?language=en), copied to `LICENSES/Espressif-MIT.txt` |
@@ -138,6 +138,10 @@ The CrowPanel Advanced 10.1-inch P4 pin map, DSI timings, backlight polarity, an
 The ESP32-2432S028 (CYD, two-USB revision) pin map and panel settings in `firmware/esp32/main/board.cpp` follow Brian Lough's [ESP32-Cheap-Yellow-Display](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/tree/0564a140c76de76ef34a8b7115044e7c6c852695) reference at commit `0564a140c76de76ef34a8b7115044e7c6c852695`: [`PINS.md`](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/blob/0564a140c76de76ef34a8b7115044e7c6c852695/PINS.md) and [`DisplayConfig/CYD2USB/User_Setup.h`](https://github.com/witnessmenow/ESP32-Cheap-Yellow-Display/blob/0564a140c76de76ef34a8b7115044e7c6c852695/DisplayConfig/CYD2USB/User_Setup.h). The repository is under the MIT License (Copyright (c) 2023 Brian Lough); only these hardware facts are used and no code is copied. The panel uses ESP-IDF's built-in ST7789 driver and the speaker beeps use ESP-IDF's DAC driver, so the board adds no managed component.
 
 The QMI8658 driver's register values follow the [QST QMI8658A datasheet Rev A](https://qstcorp.com/upload/pdf/202301/13-52-25%20QMI8658A%20Datasheet%20Rev%20A.pdf) (© 2022 QST Corporation), and the PCF85063 driver's follow the [NXP PCF85063A datasheet](https://www.nxp.com/docs/en/data-sheet/PCF85063A.pdf). Only hardware facts (register addresses, values and data layouts) were taken; no vendor code is copied. See [NOTICE](NOTICE).
+
+The BQ27220 driver's command addresses, units and default capacity follow TI's [BQ27220 Technical Reference Manual](https://www.ti.com/lit/pdf/sluubd4) (SLUUBD4A, revised November 2022). Only hardware facts are used; no TI source is copied. See [NOTICE](NOTICE).
+
+The ESP32-S31-Touch-LCD-4.3C pin map, RGB panel timings, backlight polarity, touch and codec wiring in `firmware/esp32/main/board.cpp` and `docs/hardware.md` follow Waveshare's [board configuration](https://github.com/waveshareteam/waveshare_boards/tree/ea1460dd27fbe620810666b599d283141ce2b08b/boards/esp32_s31_touch_lcd_4_3c) at commit `ea1460dd27fbe620810666b599d283141ce2b08b`, its [schematic repository](https://github.com/waveshareteam/ESP32-S31-Touch-LCD-4.3C/tree/aeafb2ce1c37fc05409856cff1bfed7d83fc0d58) at commit `aeafb2ce1c37fc05409856cff1bfed7d83fc0d58`, and its [product wiki](https://docs.waveshare.com/ESP32-S31-Touch-LCD-4.3C), which is unpinned and used only to cross-check. Both repositories are Apache-2.0. The 48 kHz audio rate and 30 dB microphone gain come from the codec microphone example in the schematic repository (`examples/esp-idf/06_codec_mic_raw`). Only hardware facts are used; no vendor source code is copied.
 
 ## Release packages
 
