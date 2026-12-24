@@ -404,6 +404,24 @@ def test_streaming_tts_seam_streams_pcm_to_the_device(gadget, make_sim):
         assert abs(w.getnframes() - 16000) <= 4
 
 
+@pytest.mark.parametrize(("extra", "streams"), [({}, True), ({"stream_speech": False}, False),
+                                                  ({"stream_speech": "false"}, False)])
+def test_stream_speech_setting_decides_whether_replies_stream(extra, streams):
+    # stream_speech: false leaves every reply to whole-file speech, which Hermes doesn't cut off.
+    import types
+
+    from gateway.config import PlatformConfig
+    from gateway.platforms.base import AudioFormat
+    from hermes_gadget_plugin.adapter import GadgetAdapter
+
+    adapter = GadgetAdapter(PlatformConfig(enabled=True, extra={"host": "127.0.0.1", "port": 0, **extra}))
+    session = types.SimpleNamespace(paired=True, has_speaker=True, device_id="hg-aaaaaaaaaaaaaaaa")
+    adapter._session = lambda chat_id: session
+    adapter._owner_output_held = lambda device_id: False
+    fmt = AudioFormat(sample_rate=24000, channels=1, sample_width=2)
+    assert adapter.supports_streaming_tts(session.device_id, fmt) is streams
+
+
 def test_agent_tools_find_the_device_the_turn_came_from(monkeypatch):
     # With two gadgets connected, the tools pick the one the turn came from, not ask which.
     import types

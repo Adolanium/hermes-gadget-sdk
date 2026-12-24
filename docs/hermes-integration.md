@@ -35,6 +35,7 @@ platforms:
       port: 8765
       path: /gadget
       speak_replies: true    # spoken replies for devices with a speaker
+      # stream_speech: true  # speak replies while they are written; false waits for each whole reply (see below)
       # speech_queue_wait_s: 600          # how long a message waits for a busy device to be spoken
       # speech_overflow_target: telegram  # where a message that couldn't be spoken goes (a send_message target)
       auto_home: true        # first approved device becomes the gadget home channel
@@ -188,6 +189,8 @@ To use `deliver="gadget"`, configure the gadget home channel. By default, `auto_
 5. **Reply text:** `send(text)` → `reply` frame. Then `turn.end`.
 
 Because a gadget is voice-first, `GadgetAdapter` answers `True` from `_should_auto_tts_for_chat` for devices that declare a speaker. The gateway then reads every reply aloud for that chat, both typed and spoken input. `/voice off` in the device's chat, or `speak_replies: false`, turns it off.
+
+**Long replies and streamed speech.** Hermes gives streamed speech 10 seconds after a reply's text is complete to finish, then aborts it, and the device drops what it has not played yet. A provider that synthesizes a long reply slower than that, such as xAI for a one-minute story, is cut off partway through. `stream_speech: false` makes the adapter decline streaming, so Hermes synthesizes each whole reply first and plays it with `play_tts`. Long replies then play to the end, but speech starts only once the whole reply is synthesized.
 
 ### Interpreter mode
 
