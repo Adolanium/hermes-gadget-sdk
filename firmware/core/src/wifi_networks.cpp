@@ -20,6 +20,16 @@ std::string wifi_network_error(std::string_view ssid, std::string_view password)
 namespace {
 constexpr char kUndo[] = "wifi_undo";
 constexpr const char* kSetupKeys[] = {"wifi_nets", "wifi_ssid", "wifi_pass", "server", "ts_key", "tailnet"};
+
+// Records the current values, for recover().
+bool write_undo(Storage& storage) {
+  json::Value old = json::Value::object();
+  for (const char* key : kSetupKeys) {
+    const auto value = storage.get(key);
+    old.set(key, value ? json::Value(*value) : json::Value(nullptr));
+  }
+  return storage.set(kUndo, old.dump());
+}
 }  // namespace
 
 std::optional<std::string> WifiNetworks::read_setting(Storage& storage, std::string_view key) {
@@ -54,13 +64,7 @@ bool WifiNetworks::recover(Storage& storage) {
 }
 
 bool WifiNetworks::save_setup(Storage& storage, const WifiCredentials& c) {
-  if (!recover(storage)) return false;
-  json::Value old = json::Value::object();
-  for (const char* key : kSetupKeys) {
-    const auto value = storage.get(key);
-    old.set(key, value ? json::Value(*value) : json::Value(nullptr));
-  }
-  if (!storage.set(kUndo, old.dump())) return false;
+  if (!recover(storage) || !write_undo(storage)) return false;
   if (write_list(storage) && storage.set("server", c.server) &&
       (!c.tailnet_given || ((!c.ts_key[0] || storage.set("ts_key", c.ts_key)) &&
                             storage.set("tailnet", c.tailnet_on ? "on" : "off"))) &&
@@ -102,7 +106,14 @@ WifiNetworks WifiNetworks::load(Storage& storage) {
 }
 
 bool WifiNetworks::save(Storage& storage) {
-  return recover(storage) && write_list(storage);
+  if (!recover(storage)) return false;
+  // Forgetting the last network keeps whatever it managed to erase, rather than bring it back.
+  if (empty()) return write_list(storage);
+  if (!write_undo(storage)) return false;
+  if (write_list(storage) && storage.erase_checked(kUndo)) return true;
+  dirty_ = true;
+  recover(storage);  // if storage is still unavailable the undo record remains authoritative
+  return false;
 }
 
 bool WifiNetworks::write_list(Storage& storage) {
@@ -158,11 +169,19 @@ bool WifiNetworks::move_first(std::string_view ssid) {
   return true;
 }
 
+bool WifiNetworks::move(std::string_view ssid, size_t to) {
+  const size_t at = find(ssid);
+  if (at == size() || to >= size()) return false;
+  WifiNetwork moved = std::move(list_[at]);
+  list_.erase(list_.begin() + static_cast<std::ptrdiff_t>(at));
+  list_.insert(list_.begin() + static_cast<std::ptrdiff_t>(to), std::move(moved));
+  return true;
+}
+
 bool WifiNetworks::joined(std::string_view ssid) {
   const size_t at = find(ssid);
-  if (at == size() || (at == 0 && list_[0].tested)) return false;
-  move_first(ssid);
-  list_[0].tested = true;
+  if (at == size() || list_[at].tested) return false;
+  list_[at].tested = true;
   return true;
 }
 

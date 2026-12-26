@@ -392,7 +392,8 @@ class App {
   std::function<bool(uint32_t)> phone_authorized;
   std::string console(std::string_view line, bool usb = false, uint32_t phone_generation = 0);
   // Invoked after a setting changes through the console (e.g. Wi-Fi keys).
-  // The `wifi` command reports a changed network list as "wifi_nets".
+  // The `wifi` command reports a changed network list as "wifi_nets", and `wifi join`,
+  // which asks for that network now, as "wifi_join".
   std::function<void(std::string_view key)> on_setting_changed;
   // The name of the Wi-Fi network the device is on, or empty; for `wifi list`.
   std::function<std::string()> current_wifi;

@@ -11,17 +11,33 @@ namespace {
 struct MemoryStorage : hg::Storage {
   std::map<std::string, std::string> kv;
   bool full = false;
+  int fail_at = -1;           // the write or erase that fails, counted from 0; -1: none
+  bool stays_broken = false;  // ...and every one after it
+  bool fails() {
+    if (fail_at < 0) return false;
+    if (fail_at == 0) {
+      if (!stays_broken) fail_at = -1;
+      return true;
+    }
+    --fail_at;
+    return false;
+  }
   std::optional<std::string> get(std::string_view key) override {
     auto it = kv.find(std::string(key));
     if (it == kv.end()) return std::nullopt;
     return it->second;
   }
   bool set(std::string_view key, std::string_view value) override {
-    if (full) return false;
+    if (full || fails()) return false;
     kv[std::string(key)] = std::string(value);
     return true;
   }
   void erase(std::string_view key) override { kv.erase(std::string(key)); }
+  bool erase_checked(std::string_view key) override {
+    if (fails()) return false;
+    erase(key);
+    return true;
+  }
 };
 
 std::string names(const hg::WifiNetworks& n) {
@@ -73,7 +89,7 @@ TEST("wifi networks: set wifi_ssid puts a network first and keeps the others") {
   hg::WifiNetworks n;
   n.add("Home", "password1");
   n.add("Office", "password2");
-  n.joined("Home");
+  CHECK(n.joined("Home"));
   n.save(s);
   s.kv["wifi_ssid"] = "Cafe";  // old firmware, or `set wifi_ssid`, then `set wifi_pass`
   s.kv["wifi_pass"] = "password3";
@@ -119,21 +135,78 @@ TEST("wifi networks: at most five, and a sixth is refused") {
   // Saving again with a new password updates in place and needs a new test.
   n.joined("Net3");
   CHECK(n.add("Net3", "password9") == hg::WifiNetworks::Added::Updated);
-  CHECK_EQ(names(n), std::string("Net3,Net0,Net1,Net2,Net4"));
+  CHECK_EQ(names(n), std::string("Net0,Net1,Net2,Net3,Net4"));
   CHECK(n.add("Net3", "password9") == hg::WifiNetworks::Added::Unchanged);
   // The setup page's network goes first even when the list is full; the last one drops.
   n.put_first("Setup", "password8", true);
-  CHECK_EQ(names(n), std::string("Setup*,Net3,Net0,Net1,Net2"));
+  CHECK_EQ(names(n), std::string("Setup*,Net0,Net1,Net2,Net3"));
 }
 
-TEST("wifi networks: joining moves a network first once and marks it tested") {
+TEST("wifi networks: joining marks a network tested and leaves the order alone") {
   hg::WifiNetworks n;
   n.add("Home", "password1");
   n.add("Phone", "password2");
   CHECK(n.joined("Phone"));
-  CHECK_EQ(names(n), std::string("Phone*,Home"));
+  CHECK_EQ(names(n), std::string("Home,Phone*"));
   CHECK(!n.joined("Phone"));  // nothing to save on the next reconnect
   CHECK(!n.joined("Elsewhere"));
+}
+
+TEST("wifi networks: a network moves to any position, and the first one is mirrored") {
+  MemoryStorage s;
+  hg::WifiNetworks n;
+  for (const char* ssid : {"A", "B", "C", "D"}) n.add(ssid, std::string("password-") + ssid);
+  CHECK(n.move("D", 0));
+  CHECK_EQ(names(n), std::string("D,A,B,C"));
+  CHECK(n.move("D", 2));
+  CHECK_EQ(names(n), std::string("A,B,D,C"));
+  CHECK(n.move("A", 3));
+  CHECK_EQ(names(n), std::string("B,D,C,A"));
+  CHECK(n.move("C", 2));  // already there
+  CHECK_EQ(names(n), std::string("B,D,C,A"));
+  CHECK(!n.move("C", 4));
+  CHECK(!n.move("Elsewhere", 0));
+  CHECK_EQ(names(n), std::string("B,D,C,A"));
+  CHECK(n.save(s));
+  CHECK_EQ(s.kv["wifi_ssid"], std::string("B"));
+  CHECK_EQ(s.kv["wifi_pass"], std::string("password-B"));
+  CHECK_EQ(names(hg::WifiNetworks::load(s)), std::string("B,D,C,A"));
+}
+
+TEST("wifi networks: a list written by 0.7.0 loads as it is, in its order") {
+  MemoryStorage s;
+  s.kv = {{"wifi_nets", R"([{"ssid":"Phone","pass":"password2","tested":true},{"ssid":"Home","pass":"password1","tested":true}])"},
+          {"wifi_ssid", "Phone"}, {"wifi_pass", "password2"}};
+  auto n = hg::WifiNetworks::load(s);
+  CHECK(!n.dirty());
+  CHECK_EQ(names(n), std::string("Phone*,Home*"));
+}
+
+TEST("wifi networks: a save that fails at any write keeps the old names with their passwords") {
+  // 0: the undo record, then the list, the name, the password, and the undo record's erase.
+  for (int fail_at = 0; fail_at < 5; ++fail_at) {
+    for (bool stays_broken : {false, true}) {
+      MemoryStorage s;
+      hg::WifiNetworks before;
+      before.add("Home", "password1");
+      before.add("Phone", "password2");
+      CHECK(before.save(s));
+      auto n = hg::WifiNetworks::load(s);
+      CHECK(n.move("Phone", 0));
+      s.fail_at = fail_at;
+      s.stays_broken = stays_broken;
+      CHECK(!n.save(s));
+      const auto kept = hg::WifiNetworks::load(s);
+      CHECK_EQ(names(kept), std::string("Home,Phone"));
+      CHECK_EQ(kept.all()[0].password, std::string("password1"));
+      CHECK_EQ(kept.all()[1].password, std::string("password2"));
+      s.fail_at = -1;
+      s.stays_broken = false;
+      CHECK(n.save(s));  // storage is back: the same edit saves
+      CHECK_EQ(names(hg::WifiNetworks::load(s)), std::string("Phone,Home"));
+      CHECK(!s.kv.count("wifi_undo"));
+    }
+  }
 }
 
 TEST("wifi networks: a list that can't be saved leaves the mirror alone") {

@@ -56,7 +56,7 @@ If your phone cannot keep its hotspot active while joined to the setup network, 
 
 To keep Hermes off the internet entirely, the gadget can instead join your tailnet itself; see [Reach Hermes over your tailnet](tailnet.md). That needs firmware you build with the feature turned on.
 
-The board stores one Wi-Fi network. A successful setup replaces its Wi-Fi credentials; a failed connection check restores the previous settings. Re-enter your home Wi-Fi credentials when you return. The same Funnel address works on both networks, and changing Wi-Fi preserves the gadget's identity and pairing with the same Hermes host.
+The board keeps up to five [Wi-Fi networks](hardware.md#saved-wi-fi-networks). A successful setup puts the new one first and keeps the others; a failed connection check restores the previous settings. When you return, the board joins your home network if the hotspot is off. The same Funnel address works on both networks, and changing Wi-Fi preserves the gadget's identity and pairing with the same Hermes host.
 
 ## Verify the connection
 

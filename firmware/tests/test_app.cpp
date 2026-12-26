@@ -5391,10 +5391,37 @@ TEST("app: wifi saves, lists, joins and forgets networks without showing passwor
   CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("Phone"));
   CHECK(!r.fake.kv.count("wifi_pass"));
   CHECK_EQ(r.app.console(R"(wifi forget "My Home")"), std::string("@ok wifi forget"));
-  CHECK_EQ(changed, std::vector<std::string>({"wifi_nets", "wifi_nets", "wifi_nets", "wifi_nets"}));
+  CHECK_EQ(changed, std::vector<std::string>({"wifi_nets", "wifi_nets", "wifi_join", "wifi_nets"}));
   CHECK_EQ(r.app.console("wifi forget Elsewhere"), std::string("@error no saved network Elsewhere"));
   CHECK_EQ(r.app.console("wifi join Elsewhere"), std::string("@error no saved network Elsewhere"));
   CHECK_EQ(changed.size(), size_t(4));
+}
+
+TEST("app: wifi move puts a network at a position, over USB only") {
+  Rig r;
+  std::vector<std::string> changed;
+  for (const char* ssid : {"Home", "Work", "Phone"}) r.app.console(std::string("wifi add ") + ssid + " password1");
+  r.app.on_setting_changed = [&](std::string_view key) { changed.emplace_back(key); };
+  auto order = [&] {
+    Value v;
+    CHECK(hg::json::parse(r.app.console("wifi list").substr(6), v));
+    std::string out;
+    for (size_t i = 0; i < v["networks"].size(); ++i) out += v["networks"][i]["ssid"].as_string() + " ";
+    return out;
+  };
+  CHECK_EQ(r.app.console("wifi move Phone 1"), std::string("@ok wifi move"));
+  CHECK_EQ(order(), std::string("Phone Home Work "));
+  CHECK_EQ(r.app.console("wifi move Phone 3"), std::string("@ok wifi move"));
+  CHECK_EQ(order(), std::string("Home Work Phone "));
+  CHECK_EQ(changed, std::vector<std::string>({"wifi_nets", "wifi_nets"}));
+  for (const char* bad : {"0", "4", "-1", "x", "1x", "11"})
+    CHECK_EQ(r.app.console(std::string("wifi move Home ") + bad), std::string("@error position must be 1..3"));
+  CHECK_EQ(r.app.console("wifi move Elsewhere 1"), std::string("@error no saved network Elsewhere"));
+  CHECK(r.app.console("wifi move Home").rfind("@error usage", 0) == 0);
+  r.app.phone_authorized = [](uint32_t) { return true; };
+  CHECK_EQ(r.app.console("wifi move Phone 1", false, 1), std::string("@error Wi-Fi configuration requires USB"));
+  CHECK_EQ(order(), std::string("Home Work Phone "));
+  CHECK_EQ(changed.size(), size_t(2));
 }
 
 TEST("app: wifi refuses bad networks, a sixth network and malformed commands") {

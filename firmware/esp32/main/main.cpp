@@ -910,7 +910,8 @@ extern "C" void app_main(void) {
 #endif
   app.on_setting_changed = [](std::string_view key) {
     if (key == "wifi_ssid" || key == "wifi_pass") app.close_wifi_setup();
-    if (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_nets") g_wifi.networks_changed();
+    if (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_join") g_wifi.networks_changed(true);
+    if (key == "wifi_nets") g_wifi.networks_changed(false);
     if (key == "touch_cancel") apply_touch_cancel();
     if (key == "clock") g_time.set_wanted(app.clock_enabled());
     if (key == "timezone") g_time.apply_timezone(g_storage);

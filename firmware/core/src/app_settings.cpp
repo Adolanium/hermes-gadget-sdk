@@ -728,10 +728,10 @@ void App::close_wifi_setup() {
   update_model();
 }
 
-// `wifi [list | add <ssid> [password] | join <ssid> | forget <ssid>]`. Arguments
+// `wifi [list | add <ssid> [password] | join <ssid> | move <ssid> <position> | forget <ssid>]`. Arguments
 // with spaces or quotes go in double quotes (hg/console_args.hpp).
 std::string App::wifi_command(std::string_view line) {
-  static const char* const kUsage = "@error usage: wifi [list | add <ssid> [password] | join <ssid> | forget <ssid>]";
+  static const char* const kUsage = "@error usage: wifi [list | add <ssid> [password] | join <ssid> | move <ssid> <position> | forget <ssid>]";
   if (!hal_.storage) return "@error no storage";
   const std::vector<std::string> args = split_args(line);
   const std::string sub = args.empty() ? "list" : args[0];
@@ -752,7 +752,7 @@ std::string App::wifi_command(std::string_view line) {
     }
     return "@wifi " + out.dump();
   }
-  if (args.size() < 2 || args.size() > (sub == "add" ? 3u : 2u)) return kUsage;
+  if (args.size() < 2 || args.size() > (sub == "add" || sub == "move" ? 3u : 2u)) return kUsage;
   const std::string& ssid = args[1];
   if (sub == "add") {
     const std::string password = args.size() > 2 ? args[2] : std::string();
@@ -764,12 +764,20 @@ std::string App::wifi_command(std::string_view line) {
     if (networks.find(ssid) == networks.size()) return "@error no saved network " + ssid;
     if (sub == "join") networks.move_first(ssid);
     else networks.forget(ssid);
+  } else if (sub == "move") {
+    if (args.size() != 3) return kUsage;
+    if (networks.find(ssid) == networks.size()) return "@error no saved network " + ssid;
+    // 1 is the first network: the numbers people see.
+    const std::string& to = args[2];
+    if (to.size() != 1 || to[0] < '1' || !networks.move(ssid, static_cast<size_t>(to[0] - '1')))
+      return "@error position must be 1.." + std::to_string(networks.size());
   } else {
     return kUsage;
   }
   const bool saved = networks.save(*hal_.storage);
   // The list and SSID can already be gone when erasing the old password fails.
-  if ((saved || sub == "forget") && on_setting_changed) on_setting_changed("wifi_nets");
+  // `join` asks for this network now; the other edits leave a good connection alone.
+  if ((saved || sub == "forget") && on_setting_changed) on_setting_changed(sub == "join" ? "wifi_join" : "wifi_nets");
   if (!saved && sub == "forget" && networks.empty() && !hal_.storage->get("wifi_ssid") &&
       hal_.storage->get("wifi_pass")) return "@error network removed; run set wifi_pass to clear the old password";
   if (!saved) return "@error could not save the network list";

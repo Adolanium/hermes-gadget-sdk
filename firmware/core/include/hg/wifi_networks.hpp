@@ -1,4 +1,5 @@
-// The Wi-Fi networks the device keeps, first one tried first.
+// The Wi-Fi networks the device keeps, in the order the user wants them tried.
+// Joining a network never changes the order.
 //
 // Storage: the list lives in "wifi_nets" as JSON. The first network is also
 // mirrored into the older "wifi_ssid" / "wifi_pass" keys, so `set wifi_ssid`
@@ -37,7 +38,9 @@ class WifiNetworks {
   static std::optional<std::string> read_setting(Storage& storage, std::string_view key);
   static bool recover(Storage& storage);
   bool save_setup(Storage& storage, const WifiCredentials& credentials);
-  // Writes the list, then the mirror keys. False on any failed write or erase.
+  // Writes the list and the mirror keys. False on any failed write or erase; readers
+  // then keep seeing the previous list, name and password, which belong together (an
+  // emptied list isn't brought back).
   bool save(Storage& storage);
   // True when load() changed what was stored (a first load, a mirror edit).
   bool dirty() const { return dirty_; }
@@ -54,7 +57,9 @@ class WifiNetworks {
   bool forget(std::string_view ssid);
   // Moves a saved network first. False when it isn't saved or already first.
   bool move_first(std::string_view ssid);
-  // The device joined this network: it goes first and counts as tested.
+  // Moves a saved network to a position, 0 first. False when either doesn't exist.
+  bool move(std::string_view ssid, size_t to);
+  // The device joined this network: it counts as tested and keeps its place.
   // False when nothing changed (or it isn't saved).
   bool joined(std::string_view ssid);
   // Saves the network first, dropping the last one when the list is full.

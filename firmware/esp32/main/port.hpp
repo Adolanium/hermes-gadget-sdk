@@ -1009,9 +1009,11 @@ class Wifi {
   // so start-up continues to the console in a degraded mode.
   void begin(NvsStorage& storage, bool radio_powered = true);
   bool radio() const { return radio_; }
-  void reconfigure();  // join the first saved network
-  // The saved networks changed through the console: rejoin unless the device is on the first one.
-  void networks_changed();
+  // Joins a saved network: the first one in range, or with `first` the first one, without looking.
+  void reconfigure(bool first = false);
+  // The saved networks changed. The link stays while its network is still saved as it was; with
+  // `first` (the user named that network), only while it is the first one.
+  void networks_changed(bool first);
   void scan_done();
   // The network the device is on, or empty.
   std::string current() const { return link_up_ ? ssid_ : std::string(); }
@@ -1033,10 +1035,16 @@ class Wifi {
  private:
   static void on_event(void* arg, const char* base, int32_t id, void* data);
   static esp_err_t setup_http(httpd_req_t* request);
+  void leave();  // stop whatever is under way and drop the link
   void join(const std::string& ssid, const std::string& password);
-  // With `aim`, the station joins that access point on its channel without scanning.
-  bool configure(const std::string& ssid, const std::string& password, const hg::WifiFastAp* aim = nullptr);
+  void search();  // scan, then join the first saved network in range
+  // With `aim`, the station joins that access point on its channel without scanning. With
+  // `channel`, it looks there first: a scan just saw the network on it.
+  bool configure(const std::string& ssid, const std::string& password, const hg::WifiFastAp* aim = nullptr,
+                 uint8_t channel = 0);
   void attempt(uint32_t now);
+  void try_network(size_t index, uint8_t channel, bool fast);
+  std::vector<std::string> saved_names() const;
   void remember_ap();
   void forget_unsaved_ap();
   void setup_status(std::string status);
@@ -1047,6 +1055,9 @@ class Wifi {
   hg::WifiPick pick_;
   hg::WifiFastJoin fast_;
   bool aimed_ = false;      // the station config names one access point (fast_)
+  // Leaving a network posts one disconnect event, which can arrive while the next attempt runs.
+  bool leaving_ = false;
+  unsigned scan_misses_ = 0;  // scans in a row that didn't start or never finished
   bool static_ip_ = false;  // DHCP stopped for a reused lease (CONFIG_HG_WIFI_REUSE_IP)
   std::string ssid_, password_;  // what the station is configured for
   bool link_up_ = false, scanning_ = false;

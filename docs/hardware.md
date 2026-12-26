@@ -1785,6 +1785,7 @@ A device refused for a gateway route has `"unpaired_reason": "routed"` in `statu
 | `wifi` / `wifi list` | The [saved Wi-Fi networks](#saved-wi-fi-networks) as `@wifi` JSON, without passwords |
 | `wifi add <ssid> [password]` | Save a network without joining it; leave out the password for an open network |
 | `wifi join <ssid>` | Move a saved network first and join it now |
+| `wifi move <ssid> <position>` | Change a saved network's place in the order; 1 is tried first |
 | `wifi forget <ssid>` | Remove a saved network |
 | `phone` / `phone pair` / `phone pair close` / `phone forget` | On boards with Bluetooth: phone app state, open or close pairing, or remove every paired phone ([protocol](protocol.md#phone-app-over-bluetooth)) |
 | `perf` / `perf on` / `perf off` / `perf bench` | Frame timing and the renderer bench ([measure frame timing](development.md#measure-frame-timing)) |
@@ -1800,7 +1801,7 @@ In the `diag` report, `i2c` lists the addresses that answered, such as `0x18`. A
 
 ### Saved Wi-Fi networks
 
-The device keeps up to five Wi-Fi networks and joins whichever is in range, so it can move between home, an office and a phone hotspot without new setup:
+The device keeps up to five Wi-Fi networks and joins the first one in your order that is in range, so it can move between home, an office and a phone hotspot without new setup:
 
 ```
 gadget> wifi add "Home Wi-Fi" "correct horse"
@@ -1812,9 +1813,11 @@ gadget> wifi
 ```
 
 - Put a name or password with spaces in double quotes. Inside quotes, `\"` is a quote and `\\` a backslash.
-- The list is in order: the network that last worked comes first and is tried first at startup.
+- The list is in the order the device prefers them, and only you change it: `wifi move "Home Wi-Fi" 1` puts a network first. `wifi add` puts a new one last. Joining a network leaves the order alone. (Firmware 0.3.0 to 0.7.0 moved each network it joined to the front, so after an update the list starts in that order.)
 - `tested` turns true once the device has joined the network with its saved password. Saving a new password for a network clears it again. `wifi add` does not check the password, so a network saved out of range shows `false` until the device first joins it.
-- When the link drops, the device retries the same network once. If that fails too, it scans and joins the first network if the scan saw it, else the strongest saved network it saw. A network that failed twice is passed over while another saved one is in range. When the scan finds no saved network, for example because it is hidden, the device tries the next one in the list. With one saved network it never scans and retries as before.
+- With two or more saved, the device scans at startup and whenever the link drops, then joins the first network in the list that the scan saw, even if one lower down is stronger. It doesn't try a network the scan did not see while another saved one is in range. A network that failed twice is passed over while another one is in range. With one saved network it never scans first.
+- A hidden network doesn't show in a scan. The device tries it only when no saved network is visible: it then tries each in turn, with a scan in between.
+- `wifi add`, `wifi move` and `wifi forget` keep the current connection, unless they change or remove its network. A new order applies the next time the device looks for a network; `wifi join` switches now.
 - `set wifi_ssid` and `set wifi_pass` work on the first network: setting a new name saves that network first and keeps the others. If five are saved, the last one is dropped. An empty `wifi_ssid` forgets the first network. [Phone setup](setup-board.md#set-up-wi-fi-with-your-phone) saves its network first the same way.
 - `factory-reset` forgets every network, and the access point it last joined.
 
@@ -1824,7 +1827,7 @@ Machine-readable lines start with `@`, so tools can drive a bench device. `herme
 
 A join that names no access point first scans every channel. To skip that, the device records the access point it joined after each good connection: its BSSID, its channel and the DHCP lease (key `wifi_fast`, written only when something changed).
 
-- **At boot and after the link drops,** the first attempt on the same network aims at that access point on that channel, with no scan.
+- **At boot and after the link drops,** the first attempt on the same network aims at that access point on that channel, with no scan. With several networks saved, the device scans first to follow [your order](#saved-wi-fi-networks), then aims at that access point if the scan saw it.
 - **If that attempt fails,** for example because the router moved to another channel or the device is somewhere else, the device joins normally at once: the usual scan and retries in [saved Wi-Fi networks](#saved-wi-fi-networks). The failed fast attempt doesn't count against the network or lengthen the battery backoff. The next good join replaces the record.
 - **DHCP** asks for the last address first (`CONFIG_LWIP_DHCP_RESTORE_LAST_IP`, on for every board), which skips the discovery round when the router still has the lease.
 - **Static address (opt-in):** with `CONFIG_HG_WIFI_REUSE_IP` (menuconfig, **Hermes Gadget**), a fast join reuses the last lease as a static address and skips DHCP. Turn it on only when the router reserves that address for the device. Nothing renews the lease, and an address the router gave to someone else in the meantime conflicts. Every other join uses DHCP.
