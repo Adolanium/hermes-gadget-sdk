@@ -91,6 +91,11 @@ def _script_step(sim, cmd: str, rest: str) -> None:
         sim.run_for(float(rest))
     elif cmd == "console":
         print(sim.console(rest))
+    elif cmd == "wifi":
+        try:
+            sim.set_wifi(json.loads(rest))
+        except ValueError as exc:
+            sys.exit(f"script: invalid Wi-Fi state: {exc}")
     elif cmd == "power":
         try:
             sim.set_power(json.loads(rest))
@@ -264,6 +269,128 @@ def cmd_provision(args) -> int:
     return 0
 
 
+def wifi_line(command: str, ssid: str, *rest: str) -> str:
+    """A `wifi` console line. The console drops anything but ASCII, so another name goes as hex."""
+    if ssid.isascii() and ssid.isprintable():
+        words = ["wifi", command, console_arg(ssid)]
+    else:
+        words = ["wifi", "hex", command, ssid.encode().hex()]
+    return " ".join([*words, *rest])
+
+
+def _wifi_password(ssid: str) -> str:
+    """The password from a hidden prompt; typing and pasting both work."""
+    import getpass
+
+    # Without a terminal getpass falls back to an ordinary prompt that shows what is typed.
+    if not sys.stdin.isatty():
+        raise SystemExit("run this in a terminal: the password is asked for there and not shown")
+    password = getpass.getpass(f"Password for {ssid}: ").strip("\r\n")
+    if not password:
+        raise SystemExit("no password given; use --open for a network without one")
+    if not (password.isascii() and password.isprintable()):
+        raise SystemExit("the password has a character that isn't printable ASCII; Wi-Fi passwords can't")
+    return password
+
+
+def _shown(text) -> str:
+    """Text from the board, without what a terminal would act on."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def _wifi_state(network: dict) -> str:
+    """Where a saved network is and why the last try to join it failed, as far as the board says."""
+    states = {"connected": "connected", "in_range": "in range", "away": "away",
+              "passed_over": "skipped for now", "joining": "joining"}
+    said = [states.get(str(network.get("state")), "")]
+    if "rssi" in network:
+        said.append(f"{_shown(network['rssi'])} dBm")
+    if network.get("error"):
+        said.append(f"last join failed {_shown(network.get('error_s_ago', '?'))} s ago: {_shown(network['error'])}")
+    return ", ".join(s for s in said if s)
+
+
+def _wifi_jump_result(ser, ssid: str) -> int:
+    """Waits for the join `wifi jump` started and says how it ended."""
+    import json
+
+    for _ in range(45):  # a try takes up to 20 s
+        time.sleep(1)
+        reply = _serial_command(ser, "wifi list")
+        if not reply.startswith("@wifi "):
+            continue
+        network = next((n for n in json.loads(reply[len("@wifi "):])["networks"] if n["ssid"] == ssid), {})
+        if network.get("state") == "connected":
+            print(f"connected to {_shown(ssid)} ({_shown(network.get('rssi', '?'))} dBm)")
+            return 0
+        if network.get("error"):
+            why = _shown(network["error"])
+            print(f"{_shown(ssid)} wasn't seen: {why}" if why.startswith("reason 201 ") else
+                  f"joining {_shown(ssid)} failed: {why}", file=sys.stderr)
+            print("The gadget goes back to its networks in order.", file=sys.stderr)
+            return 1
+    print("no result yet; look again with: hermes-gadget wifi list", file=sys.stderr)
+    return 1
+
+
+def cmd_wifi(args) -> int:
+    import json
+
+    command = args.wifi_command
+    ssid = getattr(args, "ssid", "")
+    rest = []
+    if command == "add":
+        if "'" in ssid:
+            print("Note: an iPhone's hotspot name has a curly apostrophe (\u2019), which is a different name. "
+                  "Copy it from the phone if the gadget doesn't find this one.")
+        if not args.open:
+            rest = [console_arg(_wifi_password(ssid))]
+    elif command == "move":
+        rest = [str(args.position)]
+    ser = _serial(args.port, args.baud)
+    with ser:
+        time.sleep(0.5)
+        ser.reset_input_buffer()
+        if command != "list":
+            reply = _serial_command(ser, wifi_line(command, ssid, *rest))
+            if not reply.startswith("@ok"):
+                if reply.startswith("@error usage"):
+                    reply = "this needs newer firmware on the gadget"
+                print(f"{command} failed: {_shown(reply.removeprefix('@error ')) or 'no answer'}", file=sys.stderr)
+                return 1
+            if command == "jump":
+                return _wifi_jump_result(ser, ssid)
+        reply = _serial_command(ser, "wifi list")
+    if not reply.startswith("@wifi "):
+        print(f"no network list: {_shown(reply) or 'no answer'}", file=sys.stderr)
+        return 1
+    networks = json.loads(reply[len("@wifi "):])["networks"]
+    for n, network in enumerate(networks, 1):
+        state = _wifi_state(network)
+        print(f"{n}. {_shown(network['ssid'])}" + (f"  ({state})" if state else ""))
+    if not networks:
+        print("no saved networks")
+    return 0
+
+
+def _wifi_summary(saved) -> list[str]:
+    """The saved networks in a ``diag`` report, one line each."""
+    networks = saved.get("networks") if isinstance(saved, dict) else None
+    networks = [n for n in networks if isinstance(n, dict)] if isinstance(networks, list) else []
+    if not networks:
+        return []
+    ago = saved.get("scan_s_ago")
+    out = ["saved Wi-Fi networks, " + ("no scan yet:" if ago is None else f"last scan {_shown(ago)} s ago:")]
+    for n, network in enumerate(networks, 1):
+        state = _wifi_state(network) or "not known"
+        if network.get("state") == "away":
+            state = state.replace("away", "away: that scan didn't see this name", 1)
+        if network.get("tested") is False and not network.get("error") and network.get("state") != "connected":
+            state += ", not joined yet"
+        out.append(f"  {n}. {_shown(network.get('ssid'))}  ({state})")
+    return out
+
+
 def _diag_summary(report: dict) -> list[str]:
     """A few lines from a ``diag`` report, for the terminal."""
     out = []
@@ -286,6 +413,7 @@ def _diag_summary(report: dict) -> list[str]:
     if isinstance(wifi, dict):
         out.append(f"Wi-Fi: joined {wifi.get('ssid')} ({wifi.get('rssi')} dBm), {wifi.get('ip', 'no address')}"
                    if wifi.get("joined") else "Wi-Fi: not joined")
+    out += _wifi_summary(report.get("wifi_networks"))
     touch = report.get("touch")
     if isinstance(touch, dict) and "reads" in touch:
         out.append(f"touch: {touch.get('controller')} read on {touch.get('read_on')}, {touch.get('reads')} reads, "
@@ -500,7 +628,7 @@ def build_parser() -> argparse.ArgumentParser:
     pi.set_defaults(func=cmd_plugin_install)
 
     pr = sub.add_parser("provision", help="Configure a board over its serial console")
-    pr.add_argument("--port", required=True, help="Serial port, e.g. COM5 or /dev/ttyUSB0")
+    pr.add_argument("--port", required=True, help="USB serial port the board is plugged into, e.g. /dev/cu.usbmodem101 (macOS), /dev/ttyACM0 (Linux) or COM5")
     pr.add_argument("--baud", type=int, default=115200)
     pr.add_argument("--wifi-ssid")
     pr.add_argument("--wifi-pass")
@@ -509,13 +637,32 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--name")
     pr.set_defaults(func=cmd_provision)
 
+    w = sub.add_parser("wifi", help="The Wi-Fi networks a board has saved, over its serial console")
+    ws = w.add_subparsers(dest="wifi_command", required=True)
+    for name, text in (("list", "Show the saved networks in order"),
+                       ("add", "Save a network last in the order; asks for its password without showing it"),
+                       ("move", "Change a network's place in the order"),
+                       ("forget", "Remove a network"),
+                       ("join", "Put a network first and join it now"),
+                       ("jump", "Join a network now without changing the order, and say how it went")):
+        wp = ws.add_parser(name, help=text)
+        if name != "list":
+            wp.add_argument("ssid", help="The network's exact name")
+        if name == "move":
+            wp.add_argument("position", type=int, help="1 is tried first")
+        if name == "add":
+            wp.add_argument("--open", action="store_true", help="The network has no password")
+        wp.add_argument("--port", required=True, help="USB serial port the board is plugged into, e.g. /dev/cu.usbmodem101 (macOS), /dev/ttyACM0 (Linux) or COM5")
+        wp.add_argument("--baud", type=int, default=115200)
+        wp.set_defaults(func=cmd_wifi)
+
     c = sub.add_parser("console", help="Interactive serial console for a board")
     c.add_argument("--port", required=True)
     c.add_argument("--baud", type=int, default=115200)
     c.set_defaults(func=cmd_console)
 
     dg = sub.add_parser("diag", help="Save a board's diagnostics report (for bug reports)")
-    dg.add_argument("--port", required=True, help="Serial port, e.g. COM5 or /dev/ttyUSB0")
+    dg.add_argument("--port", required=True, help="USB serial port the board is plugged into, e.g. /dev/cu.usbmodem101 (macOS), /dev/ttyACM0 (Linux) or COM5")
     dg.add_argument("--baud", type=int, default=115200)
     dg.add_argument("--out", help="Report file (default: hermes-gadget-diag-<device>-<time>.txt)")
     dg.set_defaults(func=cmd_diag)

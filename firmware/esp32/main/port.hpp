@@ -36,9 +36,11 @@
 #include "tag_scanner.hpp"
 #include "tailnet_watch.hpp"
 #include "wifi_fast.hpp"
+#include "wifi_fails.hpp"
 #include "wifi_pick.hpp"
 #include "wifi_power.hpp"
 #include "wifi_retry.hpp"
+#include "wifi_return.hpp"
 #include "hg/link_policy.hpp"
 #include "ws_link.hpp"
 #include "driver/i2c_master.h"
@@ -1009,10 +1011,19 @@ class Wifi {
   // so start-up continues to the console in a degraded mode.
   void begin(NvsStorage& storage, bool radio_powered = true);
   bool radio() const { return radio_; }
-  void reconfigure();  // join the first saved network
-  // The saved networks changed through the console: rejoin unless the device is on the first one.
-  void networks_changed();
-  void scan_done();
+  // Joins a saved network: the first one in range, or with `first` the first one, without looking.
+  void reconfigure(bool first = false);
+  // The saved networks changed. The link stays while its network is still saved as it was; with
+  // `first` (the user named that network), only while it is the first one.
+  void networks_changed(bool first);
+  void scan_done(const hg::App& app);
+  // Pass over the current network and join another saved one, now.
+  void next_network();
+  // Join this saved network now, whatever the order; false during phone setup. One try: if it
+  // fails, the order decides again.
+  bool jump(const std::string& ssid);
+  hg::WifiView view(const std::vector<std::string>& names) const;
+  void check();  // the user asks: scan once for view(), and go to a network higher in the order
   // The network the device is on, or empty.
   std::string current() const { return link_up_ ? ssid_ : std::string(); }
   void disconnected();
@@ -1028,18 +1039,31 @@ class Wifi {
   bool setup_closing() const { return closing_ap_; }
   // The temporary network's credentials, for the setup screen's QR code.
   hg::WifiSetupAp setup_ap();
-  void provision(const hg::WifiCredentials& credentials);
+  void provision(hg::App& app, const hg::WifiCredentials& credentials);
 
  private:
   static void on_event(void* arg, const char* base, int32_t id, void* data);
   static esp_err_t setup_http(httpd_req_t* request);
+  void leave();  // stop whatever is under way and drop the link
+  void join_failed(const std::string& why);
+  void say_joining();  // the screen names the network being tried
   void join(const std::string& ssid, const std::string& password);
-  // With `aim`, the station joins that access point on its channel without scanning.
-  bool configure(const std::string& ssid, const std::string& password, const hg::WifiFastAp* aim = nullptr);
+  void search();  // scan, then join the first saved network in range
+  void move_to(size_t index, uint8_t channel, bool fast);  // leave this network for that one
+  void look_around(hg::App& app, uint32_t now);
+  void end_look(uint32_t now);
+  // With `aim`, the station joins that access point on its channel without scanning. With
+  // `channel`, it looks there first: a scan just saw the network on it.
+  bool configure(const std::string& ssid, const std::string& password, const hg::WifiFastAp* aim = nullptr,
+                 uint8_t channel = 0);
   void attempt(uint32_t now);
+  void try_network(size_t index, uint8_t channel, bool fast);
+  std::vector<std::string> saved_names() const;
   void remember_ap();
   void forget_unsaved_ap();
   void setup_status(std::string status);
+  void outdate_setup_page(bool saved = false);
+  void list_networks(const hg::App& app);  // into setup_list_
   NvsStorage* storage_ = nullptr;
   bool radio_ = false;
   bool configured_ = false;
@@ -1047,6 +1071,21 @@ class Wifi {
   hg::WifiPick pick_;
   hg::WifiFastJoin fast_;
   bool aimed_ = false;      // the station config names one access point (fast_)
+  // Leaving a network posts one disconnect event, which can arrive while the next attempt runs.
+  bool leaving_ = false;
+  unsigned scan_misses_ = 0;  // scans in a row that didn't start or never finished
+  // A scan while connected: for a network higher in the order, or for any other one
+  // because this one doesn't lead to Hermes (wifi_return.hpp), or since the user asked (check()).
+  enum class Look : uint8_t { None, Better, Other, Check };
+  Look look_ = Look::None;
+  uint32_t look_at_ = 0;
+  std::vector<std::pair<std::string, int8_t>> seen_;  // the saved networks the last scan saw
+  uint32_t seen_at_ = 0;
+  bool scanned_ = false;
+  hg::WifiFails fails_;
+  hg::WifiReturn return_;
+  hg::WifiReach reach_;
+  uint32_t answers_at_join_ = 0;
   bool static_ip_ = false;  // DHCP stopped for a reused lease (CONFIG_HG_WIFI_REUSE_IP)
   std::string ssid_, password_;  // what the station is configured for
   bool link_up_ = false, scanning_ = false;
@@ -1063,7 +1102,10 @@ class Wifi {
   httpd_handle_t http_ = nullptr;
   std::mutex setup_mutex_;
   std::string ap_name_, ap_password_, nonce_, setup_state_;
-  unsigned setup_attempt_ = 0;  // paired with nonce_, guarded with setup_state_ by setup_mutex_
+  hg::json::Value setup_list_;  // for the page: the saved networks and where they are
+  uint32_t setup_listed_at_ = 0;
+  bool list_saved_ = false;  // without a join: followed once setup closes, no join until then
+  unsigned setup_attempt_ = 0;  // never repeated, so that a page knows its own; guarded with setup_state_ by setup_mutex_
   bool accepting_setup_ = false;
   bool save_failed_ = false, closing_ap_ = false;
   uint32_t retry_close_at_ = 0;

@@ -284,6 +284,9 @@ std::string filled(Lang lang, Msg m) {
     case Msg::HoldButtonToTalk:
     case Msg::ButtonToReply:
     case Msg::HoldButtonWhileSpeaking: a = talk; break;
+    case Msg::WifiNextButton:
+    case Msg::WifiCheckButton: a = talk; break;
+    case Msg::WifiNextIn: a = "105"; break;
     case Msg::RetryIn:
     case Msg::Attempt:
     case Msg::NWaiting:
@@ -319,6 +322,8 @@ constexpr Msg kLines[] = {
     Msg::NoNetwork, Msg::Authenticating, Msg::ConnectingToHermes, Msg::PairingCode, Msg::PairThisDevice, Msg::RefusedByRoute,
     Msg::ProfileSwipe, Msg::ProfileInSettings,
     Msg::TimerLeft, Msg::TapScreenToStop,
+    Msg::CantReachHermes, Msg::WifiNextIn, Msg::WifiNoOther, Msg::WifiNextTouch, Msg::WifiNextButton, Msg::WifiTryingNext,
+    Msg::WifiCheckTouch, Msg::WifiCheckButton,
 };
 // A profile's greeting, in the name panel a touchscreen taps.
 constexpr Msg kNameLines[] = {Msg::ProfileGreeting};

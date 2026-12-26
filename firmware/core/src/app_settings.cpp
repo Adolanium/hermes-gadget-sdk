@@ -39,6 +39,7 @@ bool App::menu_offered(Menu item) const {
     case Menu::FaceDownSleep: return can_sleep_face_down();
     case Menu::Clock: return hal_.display != nullptr;
     case Menu::PowerOff: return hal_.power && hal_.power->can_power_off();
+    case Menu::WifiNetworks: return wifi_view && hal_.storage && hal_.display;
     case Menu::WifiSetup: return static_cast<bool>(on_wifi_setup);
     case Menu::Phone: return static_cast<bool>(on_phone_pair);
     case Menu::Camera:
@@ -62,6 +63,7 @@ bool App::open_settings() {
   stop_playback();
   dismiss_overlay();
   menu_ = Menu::Volume;
+  load_wifi_names();
   power_off_armed_ = false;
   check_result_.clear();
   update_model();
@@ -254,6 +256,9 @@ void App::settings_input(Button button, bool pressed) {
       break;
     }
     case Menu::Back: close_settings(); break;
+    case Menu::WifiNetworks:
+      if (on_wifi_check) on_wifi_check();
+      break;
     case Menu::WifiSetup: start_wifi_setup(); break;
     case Menu::Phone: start_phone_pairing(); break;
     case Menu::Power:
@@ -279,6 +284,10 @@ void App::settings_tick() {
     settings_scroll_ += d > 0 ? (d + 1) / 2 : (d - 1) / 2;
     update_model();
   }
+  if (menu_ == Menu::WifiNetworks && now() - wifi_shown_at_ >= 1000) {  // the signal and a scan's result
+    wifi_shown_at_ = now();
+    update_model();
+  }
   if (talk_held_ && cancel_held_ && !settings_chord_fired_ && !camera_open_ &&
       now() - talk_down_at_ >= 1000 && now() - cancel_down_at_ >= 1000) {
     if (open_settings()) {
@@ -291,6 +300,40 @@ void App::settings_tick() {
     check_result_ = tr(i18n::Msg::ToneFinished);
     update_model();
   }
+}
+
+void App::load_wifi_names() {
+  wifi_names_.clear();
+  if (!wifi_view || !hal_.storage) return;
+  const WifiNetworks networks = WifiNetworks::load(*hal_.storage);
+  for (const auto& w : networks.all()) wifi_names_.push_back(w.ssid);
+}
+
+// The network the device is on, then the saved ones in order, one line each:
+// "1* Home  -52 dBm" (the one it is on), "2 Work  away". Never a password.
+std::string App::wifi_networks_text() const {
+  using i18n::Msg;
+  using State = WifiPlace::State;
+  const std::string current = current_wifi ? current_wifi() : std::string();
+  std::string out = current.empty() ? std::string(tr(Msg::WifiNotConnected)) : i18n::fold_to_font(current);
+  if (wifi_names_.empty()) return out + "\n" + tr(Msg::WifiNoneSaved);
+  const WifiView view = wifi_view(wifi_names_);
+  for (size_t i = 0; i < wifi_names_.size(); ++i) {
+    const WifiPlace place = i < view.places.size() ? view.places[i] : WifiPlace{};
+    const bool on = place.state == State::Connected;
+    std::string state = "-";
+    if (on) state = std::to_string(place.rssi) + " dBm";
+    else if (place.state == State::InRange) state = tr(Msg::WifiInRange);
+    else if (place.state == State::Away) state = tr(Msg::WifiAway);
+    else if (place.state == State::PassedOver) state = tr(Msg::WifiSkipped);
+    else if (place.state == State::Joining) state = tr(Msg::WifiJoining);
+    const std::string name = std::to_string(i + 1) + (on ? "* " : " ") + i18n::fold_to_font(wifi_names_[i]);
+    out += "\n" + (ui_ ? ui_->settings_pair(name, state) : name + " " + state);
+  }
+  return out + "\n" +
+         (view.checking ? std::string(tr(Msg::WifiChecking))
+          : profile_.touch_screen ? std::string(tr(Msg::WifiCheckTouch))
+                                  : tr(Msg::WifiCheckButton, {control(profile_.talk_label)}));
 }
 
 bool App::battery_readable() const {
@@ -380,6 +423,7 @@ SettingRow App::settings_row(Menu item, const std::string& label, const std::str
     case Menu::FaceDownSleep: row.icon = Icon::FaceDown; row.kind = Kind::Toggle; row.level = face_down_sleep_; break;
     case Menu::Clock: row.icon = Icon::Clock; break;
     case Menu::PowerOff: row.icon = Icon::Power; row.kind = Kind::Action; break;
+    case Menu::WifiNetworks: row.icon = Icon::Wifi; break;
     case Menu::WifiSetup: row.icon = Icon::Wifi; row.kind = Kind::Action; break;
     case Menu::Phone: row.icon = Icon::Phone; row.kind = Kind::Action; break;
     case Menu::Language: row.icon = Icon::Globe; break;
@@ -652,6 +696,10 @@ void App::settings_item(Menu item, UiModel& m) const {
       m.detail = tr(Msg::PowerOff);
       m.body = tr(Msg::PowerOffIntro);
       break;
+    case Menu::WifiNetworks:
+      m.detail = tr(Msg::WifiNetworksItem);
+      m.body = wifi_networks_text();
+      break;
     case Menu::WifiSetup:
       m.detail = tr(Msg::WifiSetup);
       m.body = tr(Msg::WifiSetupIntro);
@@ -706,7 +754,8 @@ bool App::start_wifi_setup() {
 bool App::save_wifi_setup(const WifiCredentials& credentials) {
   if (!hal_.storage) return false;
   WifiNetworks networks = WifiNetworks::load(*hal_.storage);
-  networks.put_first(credentials.ssid, credentials.password, true);
+  if (credentials.listed) networks.replace(credentials);
+  else networks.put_first(credentials.ssid, credentials.password, true);
   if (credentials.tailnet_given && credentials.ts_key[0] && !valid_tailnet_key(credentials.ts_key)) return false;
   if (!networks.save_setup(*hal_.storage, credentials)) return false;
   load_settings();
@@ -728,31 +777,83 @@ void App::close_wifi_setup() {
   update_model();
 }
 
-// `wifi [list | add <ssid> [password] | join <ssid> | forget <ssid>]`. Arguments
-// with spaces or quotes go in double quotes (hg/console_args.hpp).
+// Names go to Hermes and to the screen as text.
+static bool is_utf8(std::string_view s) {
+  for (size_t i = 0; i < s.size();) {
+    const auto c = static_cast<unsigned char>(s[i]);
+    const size_t len = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+    if (!len || i + len > s.size()) return false;
+    uint32_t cp = len == 1 ? c : c & (0x7Fu >> len);
+    for (size_t k = 1; k < len; ++k) {
+      const auto next = static_cast<unsigned char>(s[i + k]);
+      if ((next & 0xC0) != 0x80) return false;
+      cp = cp << 6 | (next & 0x3Fu);
+    }
+    if ((len == 3 && cp < 0x800) || (len == 4 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp < 0xE000)) return false;
+    i += len;
+  }
+  return true;
+}
+
+void App::add_wifi_networks(json::Value& out) const {
+  const WifiNetworks networks = WifiNetworks::load(*hal_.storage);
+  json::Value list = json::Value::array();
+  std::vector<std::string> names;
+  for (const auto& w : networks.all()) names.push_back(w.ssid);
+  const WifiView view = wifi_view ? wifi_view(names) : WifiView{};
+  for (size_t i = 0; i < names.size(); ++i) {
+    const WifiNetwork& w = networks.all()[i];
+    json::Value e = json::Value::object();
+    e.set("ssid", w.ssid).set("tested", w.tested).set("open", w.password.empty());
+    if (i < view.places.size()) {
+      using State = WifiPlace::State;
+      static constexpr const char* kStates[] = {"unknown", "connected", "in_range", "away", "passed_over", "joining"};
+      const WifiPlace& place = view.places[i];
+      e.set("state", kStates[static_cast<int>(place.state)]);
+      if (place.state == State::Connected || place.state == State::InRange) e.set("rssi", place.rssi);
+      if (!place.error.empty()) e.set("error", place.error).set("error_s_ago", place.error_s);
+    }
+    list.push(std::move(e));
+  }
+  out.set("networks", list).set("max", static_cast<unsigned>(WifiNetworks::kMax));
+  if (view.scan_s >= 0) out.set("scan_s_ago", view.scan_s);
+  if (current_wifi) {
+    const std::string current = current_wifi();
+    if (!current.empty()) out.set("current", current);
+  }
+}
+
+// `wifi [list | add <ssid> [password] | join <ssid> | jump <ssid> | move <ssid> <position> | forget <ssid>]`. Arguments
+// with spaces or quotes go in double quotes (hg/console_args.hpp). `wifi hex <command>
+// <name in hex> ...` takes a name the USB console can't: it drops what isn't ASCII.
 std::string App::wifi_command(std::string_view line) {
-  static const char* const kUsage = "@error usage: wifi [list | add <ssid> [password] | join <ssid> | forget <ssid>]";
+  static const char* const kUsage = "@error usage: wifi [list | add <ssid> [password] | join <ssid> | jump <ssid> | move <ssid> <position> | forget <ssid>]";
   if (!hal_.storage) return "@error no storage";
-  const std::vector<std::string> args = split_args(line);
+  std::vector<std::string> args = split_args(line);
+  if (!args.empty() && args[0] == "hex") {
+    if (args.size() < 3) return kUsage;
+    const std::string hex = args[2];
+    std::string name;
+    auto nibble = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+      const int hi = nibble(hex[i]), lo = nibble(hex[i + 1]);
+      if (hi < 0 || lo < 0) return "@error the name must be lower-case hex";
+      name.push_back(static_cast<char>(hi << 4 | lo));
+    }
+    if (hex.size() % 2) return "@error the name must be lower-case hex";
+    if (!is_utf8(name)) return "@error the name must be UTF-8";
+    args.erase(args.begin());
+    args[1] = name;
+  }
   const std::string sub = args.empty() ? "list" : args[0];
   WifiNetworks networks = WifiNetworks::load(*hal_.storage);
   if (sub == "list") {
     if (args.size() > 1) return kUsage;
-    json::Value list = json::Value::array();
-    for (const auto& w : networks.all()) {
-      json::Value e = json::Value::object();
-      e.set("ssid", w.ssid).set("tested", w.tested).set("open", w.password.empty());
-      list.push(std::move(e));
-    }
     json::Value out = json::Value::object();
-    out.set("networks", list).set("max", static_cast<unsigned>(WifiNetworks::kMax));
-    if (current_wifi) {
-      const std::string current = current_wifi();
-      if (!current.empty()) out.set("current", current);
-    }
+    add_wifi_networks(out);
     return "@wifi " + out.dump();
   }
-  if (args.size() < 2 || args.size() > (sub == "add" ? 3u : 2u)) return kUsage;
+  if (args.size() < 2 || args.size() > (sub == "add" || sub == "move" ? 3u : 2u)) return kUsage;
   const std::string& ssid = args[1];
   if (sub == "add") {
     const std::string password = args.size() > 2 ? args[2] : std::string();
@@ -760,19 +861,36 @@ std::string App::wifi_command(std::string_view line) {
     if (!error.empty()) return "@error " + error;
     if (networks.add(ssid, password) == WifiNetworks::Added::Full)
       return "@error " + std::to_string(WifiNetworks::kMax) + " networks saved; forget one first";
+  } else if (sub == "jump") {
+    if (networks.find(ssid) == networks.size()) return "@error no saved network " + ssid;
+    if (!on_wifi_jump) return "@error this device can't";
+    if (!can_change_network(true) || !on_wifi_jump(ssid)) return "@error busy; try again in a moment";
+    return "@ok wifi jump";
   } else if (sub == "join" || sub == "forget") {
     if (networks.find(ssid) == networks.size()) return "@error no saved network " + ssid;
     if (sub == "join") networks.move_first(ssid);
     else networks.forget(ssid);
+  } else if (sub == "move") {
+    if (args.size() != 3) return kUsage;
+    if (networks.find(ssid) == networks.size()) return "@error no saved network " + ssid;
+    // 1 is the first network: the numbers people see.
+    const std::string& to = args[2];
+    if (to.size() != 1 || to[0] < '1' || !networks.move(ssid, static_cast<size_t>(to[0] - '1')))
+      return "@error position must be 1.." + std::to_string(networks.size());
   } else {
     return kUsage;
   }
   const bool saved = networks.save(*hal_.storage);
   // The list and SSID can already be gone when erasing the old password fails.
-  if ((saved || sub == "forget") && on_setting_changed) on_setting_changed("wifi_nets");
+  // `join` asks for this network now; the other edits leave a good connection alone.
+  if ((saved || sub == "forget") && on_setting_changed) on_setting_changed(sub == "join" ? "wifi_join" : "wifi_nets");
   if (!saved && sub == "forget" && networks.empty() && !hal_.storage->get("wifi_ssid") &&
       hal_.storage->get("wifi_pass")) return "@error network removed; run set wifi_pass to clear the old password";
   if (!saved) return "@error could not save the network list";
+  if (settings_open()) {
+    load_wifi_names();
+    update_model();
+  }
   return "@ok wifi " + sub;
 }
 

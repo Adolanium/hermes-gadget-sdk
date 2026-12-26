@@ -1041,6 +1041,40 @@ class DeviceSession:
         finally:
             self._pending.pop(diag_id, None)
 
+    async def _ask_wifi(self, type_: str, timeout: float, **fields) -> dict:
+        ask_id = uuid.uuid4().hex[:12]
+        fut = asyncio.get_running_loop().create_future()
+        self._pending[ask_id] = fut
+        try:
+            await self.send_json(protocol.message(type_, id=ask_id, **fields))
+            return await asyncio.wait_for(fut, timeout)
+        except asyncio.TimeoutError:
+            raise ActionError(f"{self.name} did not answer within {timeout:.0f}s") from None
+        finally:
+            self._pending.pop(ask_id, None)
+
+    async def wifi(self, op: str = "list", ssid: str = "", to: int | None = None, timeout: float = 8.0) -> dict:
+        """The device's saved Wi-Fi networks in order (``networks``, ``max``, ``current``), after moving
+        ``ssid`` to position ``to`` (1 is first) or forgetting it. Raises ActionError when it refuses."""
+        if not self.caps.get("wifi"):
+            raise ActionError(f"{self.name}'s firmware is too old for this; update it, or use hermes-gadget wifi over USB")
+        got = await self._ask_wifi("wifi", timeout)
+        if op != "list":
+            listed = got.get("networks")
+            names = [n.get("ssid") for n in (listed if isinstance(listed, list) else []) if isinstance(n, dict)]
+            if ssid not in names:
+                raise ActionError(f"no saved network {ssid}; saved: {', '.join(map(str, names)) or 'none'}")
+            key = self.hub.store.key_for(self.device_id)
+            nonce = got.get("nonce")
+            if not key or not nonce:
+                raise ActionError("this needs a direct Wi-Fi connection, not the phone's" if key
+                                  else f"{self.device_id} has no enrolled key")
+            fields = {"op": op, "ssid": ssid, "mac": protocol.wifi_mac(key, self.device_id, nonce, op, to, ssid)}
+            if to is not None:
+                fields["to"] = to
+            got = await self._ask_wifi("wifi.edit", timeout, **fields)
+        return {k: got[k] for k in ("networks", "max", "current") if k in got}
+
     async def update_firmware(self, image, progress=None) -> str:
         """Install a firmware image (the bytes of ``firmware.bin`` or an HGIMG1 image, or an ``ota.FirmwareImage``).
 
@@ -1543,6 +1577,15 @@ class DeviceHub:
         else:
             fut.set_exception(ActionError(str(msg.get("error") or "action failed")))
 
+    async def _h_wifi(self, session: DeviceSession, msg: dict) -> None:
+        fut = session._pending.get(str(msg.get("id") or ""))
+        if fut is None or fut.done():
+            return
+        if msg.get("ok"):
+            fut.set_result(msg)
+        else:
+            fut.set_exception(ActionError(str(msg.get("error") or "the device refused")[:200]))
+
     async def _h_diag(self, session: DeviceSession, msg: dict) -> None:
         fut = session._pending.get(str(msg.get("id") or ""))
         if fut is None or fut.done():
@@ -1599,6 +1642,7 @@ class DeviceHub:
         "choice.reply": _h_choice_reply,
         "action.result": _h_action_result,
         "diag": _h_diag,
+        "wifi": _h_wifi,
         "state": _h_state,
         "event": _h_event,
         "ping": _h_ping,

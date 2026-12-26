@@ -1785,6 +1785,8 @@ A device refused for a gateway route has `"unpaired_reason": "routed"` in `statu
 | `wifi` / `wifi list` | The [saved Wi-Fi networks](#saved-wi-fi-networks) as `@wifi` JSON, without passwords |
 | `wifi add <ssid> [password]` | Save a network without joining it; leave out the password for an open network |
 | `wifi join <ssid>` | Move a saved network first and join it now |
+| `wifi jump <ssid>` | Join a saved network now without changing the order |
+| `wifi move <ssid> <position>` | Change a saved network's place in the order; 1 is tried first |
 | `wifi forget <ssid>` | Remove a saved network |
 | `phone` / `phone pair` / `phone pair close` / `phone forget` | On boards with Bluetooth: phone app state, open or close pairing, or remove every paired phone ([protocol](protocol.md#phone-app-over-bluetooth)) |
 | `perf` / `perf on` / `perf off` / `perf bench` | Frame timing and the renderer bench ([measure frame timing](development.md#measure-frame-timing)) |
@@ -1800,7 +1802,7 @@ In the `diag` report, `i2c` lists the addresses that answered, such as `0x18`. A
 
 ### Saved Wi-Fi networks
 
-The device keeps up to five Wi-Fi networks and joins whichever is in range, so it can move between home, an office and a phone hotspot without new setup:
+The device keeps up to five Wi-Fi networks and joins the first one in your order that is in range, so it can move between home, an office and a phone hotspot without new setup:
 
 ```
 gadget> wifi add "Home Wi-Fi" "correct horse"
@@ -1808,14 +1810,42 @@ gadget> wifi add "Home Wi-Fi" "correct horse"
 gadget> wifi add Phone hotspot-pass
 @ok wifi add
 gadget> wifi
-@wifi {"networks":[{"ssid":"Home Wi-Fi","tested":true,"open":false},{"ssid":"Phone","tested":false,"open":false}],"max":5,"current":"Home Wi-Fi"}
+@wifi {"networks":[{"ssid":"Home Wi-Fi","tested":true,"open":false,"state":"connected","rssi":-52},{"ssid":"Phone","tested":false,"open":false,"state":"away"}],"max":5,"current":"Home Wi-Fi"}
 ```
 
+The `hermes-gadget wifi` command does the same from a computer, with the gadget plugged into it by USB:
+
+```bash
+hermes-gadget wifi add "Home" --port /dev/cu.usbmodem101
+```
+
+`--port` is the USB serial port the gadget is plugged into on that computer. It isn't a network port. To find it, plug the gadget in, then:
+
+| Computer | How to find it | Looks like |
+|---|---|---|
+| macOS | `ls /dev/cu.usb*` | `/dev/cu.usbmodem101` |
+| Linux | `ls /dev/ttyACM* /dev/ttyUSB*` | `/dev/ttyACM0` |
+| Windows | Device Manager, under **Ports (COM & LPT)** | `COM5` |
+
+If several are listed, unplug the gadget and look again: its port is the one that goes away.
+
+- `hermes-gadget wifi add` asks for the password without showing it (a paste works) and takes names the console can't. `list`, `move`, `forget`, `join` and `jump` take the same `--port`. An iPhone's hotspot name has a curly apostrophe (`’`), which is a different name from one with a straight `'`; copy it from the phone.
+- Without a cable, `hermes gadget wifi list | move | forget <device> ...` on the Hermes computer shows and changes the order of a paired gadget's networks. It can't add one or forget the one in use.
+- The console itself takes printable ASCII only. `wifi hex <command> <name in hex> ...` takes any name, as UTF-8 bytes in lower-case hex.
 - Put a name or password with spaces in double quotes. Inside quotes, `\"` is a quote and `\\` a backslash.
-- The list is in order: the network that last worked comes first and is tried first at startup.
+- `state` is `connected`, `joining`, `in_range`, `away` or `passed_over`, or `unknown` without a scan in the last five minutes; `rssi` is the signal in dBm. **Wi-Fi networks** in the [settings menu](using-gadget.md#device-settings-and-hardware-checks) shows the same on the screen.
+- `away` means the last scan didn't see a network with exactly that name; the device normally doesn't try to join it. When a try did fail, `error` says why and `error_s_ago` how long ago, until the network is joined or the device restarts. `scan_s_ago` is the age of the last scan. `diag` reports the same under `wifi_networks`, and [troubleshooting](troubleshooting.md#a-saved-wi-fi-network-is-not-joined) explains the reasons.
+- The list is in the order the device prefers them, and only you change it: `wifi move "Home Wi-Fi" 1` puts a network first. `wifi add` puts a new one last. Joining a network leaves the order alone. (Firmware 0.3.0 to 0.7.0 moved each network it joined to the front, so after an update the list starts in that order.)
 - `tested` turns true once the device has joined the network with its saved password. Saving a new password for a network clears it again. `wifi add` does not check the password, so a network saved out of range shows `false` until the device first joins it.
-- When the link drops, the device retries the same network once. If that fails too, it scans and joins the first network if the scan saw it, else the strongest saved network it saw. A network that failed twice is passed over while another saved one is in range. When the scan finds no saved network, for example because it is hidden, the device tries the next one in the list. With one saved network it never scans and retries as before.
-- `set wifi_ssid` and `set wifi_pass` work on the first network: setting a new name saves that network first and keeps the others. If five are saved, the last one is dropped. An empty `wifi_ssid` forgets the first network. [Phone setup](setup-board.md#set-up-wi-fi-with-your-phone) saves its network first the same way.
+- With two or more saved, the device scans at startup and whenever the link drops, then joins the first network in the list that the scan saw, even if one lower down is stronger. It doesn't try a network the scan did not see while another saved one is in range. With one saved network it never scans first.
+- **Going back:** on a network that isn't first in the list, the device looks for one higher up and moves to it when its signal is good (-75 dBm or better). It does this only while idle: every five minutes when plugged in, and on battery once after each use; in both cases not until a minute after you last used it. A device lying unused on battery doesn't scan, so it stays on the hotspot until you use it again or the hotspot goes. A board that can't tell whether it is plugged in counts as plugged in. The connection to Hermes drops for a moment during the move. To move at once, select **Wi-Fi networks** in the settings menu (a tap, or TALK): it looks, and goes to a network higher in the list by the same rules, without the wait. It doesn't during a turn, a reply, an alarm, an update or phone setup.
+- While the device joins, the screen names the network: `Joining Phone`.
+- **Jump:** `hermes-gadget wifi jump "Phone" --port <port>` joins a saved network now, also one that shows as `away` or is passed over, and prints whether it connected or why not. It tries once and leaves the order alone: if it fails, the device goes back to the order. If it works, *going back* still applies, so the device returns to a higher network later; `wifi join` puts the network first instead. On the console, `wifi jump` answers at once and `wifi list` has the result. It is refused during a turn, a reply, an alarm, an update or phone setup.
+- **Passed over:** a network that failed twice is skipped for an hour while another saved one is in range.
+- **No way to Hermes:** a network can accept the device and still not lead to Hermes, for example one with a login page. After 15 seconds the screen shows the network's name and a countdown. After two minutes the device passes that network over and joins another saved one in range, if there is one; otherwise it stays and looks again every 30 minutes, then also at networks it passed over. TALK, or a tap where touch talks, moves on at once. Once a network has led to Hermes, the device doesn't leave it when Hermes stops: then the network isn't at fault.
+- A hidden network doesn't show in a scan. The device tries it only when no saved network is visible: it then tries each in turn, with a scan in between.
+- `wifi add`, `wifi move` and `wifi forget` keep the current connection, unless they change or remove its network. A new order applies the next time the device looks for a network; `wifi join` switches now.
+- `set wifi_ssid` and `set wifi_pass` work on the first network: setting a new name saves that network first and keeps the others. If five are saved, the last one is dropped. An empty `wifi_ssid` forgets the first network. [Phone setup](setup-board.md#manage-saved-networks-on-your-phone) shows the whole list and adds a new network last.
 - `factory-reset` forgets every network, and the access point it last joined.
 
 Machine-readable lines start with `@`, so tools can drive a bench device. `hermes-gadget provision` is a thin wrapper over these commands.
@@ -1824,7 +1854,7 @@ Machine-readable lines start with `@`, so tools can drive a bench device. `herme
 
 A join that names no access point first scans every channel. To skip that, the device records the access point it joined after each good connection: its BSSID, its channel and the DHCP lease (key `wifi_fast`, written only when something changed).
 
-- **At boot and after the link drops,** the first attempt on the same network aims at that access point on that channel, with no scan.
+- **At boot and after the link drops,** the first attempt on the same network aims at that access point on that channel, with no scan. With several networks saved, the device scans first to follow [your order](#saved-wi-fi-networks), then aims at that access point if the scan saw it.
 - **If that attempt fails,** for example because the router moved to another channel or the device is somewhere else, the device joins normally at once: the usual scan and retries in [saved Wi-Fi networks](#saved-wi-fi-networks). The failed fast attempt doesn't count against the network or lengthen the battery backoff. The next good join replaces the record.
 - **DHCP** asks for the last address first (`CONFIG_LWIP_DHCP_RESTORE_LAST_IP`, on for every board), which skips the discovery round when the router still has the lease.
 - **Static address (opt-in):** with `CONFIG_HG_WIFI_REUSE_IP` (menuconfig, **Hermes Gadget**), a fast join reuses the last lease as a static address and skips DHCP. Turn it on only when the router reserves that address for the device. Nothing renews the lease, and an address the router gave to someone else in the meantime conflicts. Every other join uses DHCP.

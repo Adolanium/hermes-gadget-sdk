@@ -131,6 +131,7 @@ Script commands, one per line:
 | `status` | Print the device status |
 | `screenshot <file.png>` | Save the screen |
 | `power <JSON-object-or-null>` | Replace the simulated power reading; `null` makes it unavailable; wait at least five seconds for polling |
+| `wifi <JSON-object>` | Set the simulated Wi-Fi state; see below |
 | `facedown <on\|off>` | Lay the board face down, or turn it back over; boards with a motion sensor only |
 | `time <YYYY-MM-DDTHH:MM>` \| `time now` | Pin the simulated clock's time at that moment, or follow the computer's clock again |
 | `expect <text>` | Fail unless the last reply contains `<text>` |
@@ -149,6 +150,15 @@ screenshot /tmp/hg-battery-50.png
 power null
 sleep 5.2
 status
+```
+
+The simulator has no radio. `wifi` sets what **Wi-Fi networks** in settings and `console wifi list` report about the networks saved with `console wifi add`: `current` (the network it is on), `seen` (names in range with their signal in dBm), `joining` (a name), `passed_over` (names), `failed` (names with why the last join failed), `scan_s` (the last scan's age), `checking` (a scan runs), and `wait` (the countdown on the screen for a network that doesn't lead to Hermes; 0 when no other network is in range):
+
+```text
+console wifi add Home password1
+console wifi add Work password2
+wifi {"current":"Home","seen":{"Home":-52}}
+console settings
 ```
 
 `console face <expression> [seconds]` sets the face's expression in a script, and `status` reports it as `expression` while one is set. `examples/scripts/faces.txt` shows each one and saves a screenshot of it:

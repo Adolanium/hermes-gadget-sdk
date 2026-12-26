@@ -1,4 +1,5 @@
 #include "hg/app.hpp"
+#include "hg/console_args.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -209,6 +210,7 @@ const App::Route App::kRoutes[] = {
     {"face.start", &App::h_face_start},   {"face.end", &App::h_face_end},
     {"face.thumb", &App::h_face_thumb},   {"face.thumb.start", &App::h_face_thumb_start},
     {"face.thumb.end", &App::h_face_thumb_end}, {"diag", &App::h_diag},
+    {"wifi", &App::h_wifi},               {"wifi.edit", &App::h_wifi_edit},
 };
 
 App::App(Hal& hal, DeviceProfile profile) : hal_(hal), profile_(std::move(profile)) {}
@@ -616,6 +618,7 @@ void App::on_transport_open() {
     update_model();
     return;
   }
+  if (!hal_.transport->relayed()) ++server_answers_;
   phase_ = Phase::Handshake;
   phase_since_ = now();
   last_rx_ = now();
@@ -703,6 +706,7 @@ void App::send_hello() {
     }
   }
   caps.set("profiles", true);
+  if (wifi_view && hal_.storage) caps.set("wifi", 1);
   if (ui_) caps.set("interpret", 1);  // it draws the mode; a device without a screen has nothing to draw
   if (ui_ && profile_.faces) {
     json::Value colour = json::Value::object().set("v", 2).set("px", colour_px_);
@@ -1245,6 +1249,23 @@ void App::h_unpaired(const json::Value& m) {
 
 // --------------------------------------------------------------------------
 // Conversation
+
+bool App::awaiting_hermes() const {
+  return (phase_ == Phase::Connecting || phase_ == Phase::Handshake) && fatal_.empty() && hal_.transport &&
+         !hal_.transport->relayed() && can_change_network();
+}
+
+bool App::can_change_network(bool asked) const {
+  const bool reading = !reply_.empty() && static_cast<int32_t>(reply_until_ - now()) > 0;
+  return !screen_busy() && !link_busy() && (asked || !settings_open()) && !alarm_ && !reading;
+}
+
+void App::set_wifi_wait(const std::string& ssid, int seconds) {
+  if (seconds == wifi_wait_s_ && ssid == wifi_wait_ssid_) return;
+  wifi_wait_ssid_ = ssid;
+  wifi_wait_s_ = seconds;
+  if (phase_ == Phase::Connecting) update_model();
+}
 
 bool App::can_talk() const { return phase_ == Phase::Online && paired_ && ota_ != Ota::Receiving; }
 
@@ -1877,6 +1898,56 @@ void App::h_diag(const json::Value& m) {
   send(out);
 }
 
+// The saved Wi-Fi networks, with a nonce that authorizes one edit of them.
+void App::h_wifi(const json::Value& m) {
+  json::Value out = proto::message("wifi");
+  if (m["id"].is_string()) out.set("id", m["id"]);
+  wifi_nonce_.clear();
+  if (!paired_ || !hal_.storage) {
+    send(out.set("ok", false).set("error", paired_ ? "this device keeps no Wi-Fi networks" : "pair the device first"));
+    return;
+  }
+  add_wifi_networks(out);
+  if (!hal_.transport->relayed()) {  // through the phone the list is read-only, as its console is
+    uint8_t nonce[16];
+    hal_.system->random_bytes(nonce, sizeof(nonce));
+    wifi_nonce_ = crypto::base64_encode(nonce, sizeof(nonce));
+    wifi_nonce_at_ = now();
+    out.set("nonce", wifi_nonce_);
+  }
+  send(out.set("ok", true));
+}
+
+// Changes the order, or forgets a network the device isn't on. Networks are added over USB or
+// by phone setup only, so no password ever travels here.
+void App::h_wifi_edit(const json::Value& m) {
+  json::Value out = proto::message("wifi");
+  if (m["id"].is_string()) out.set("id", m["id"]);
+  const std::string op = m["op"].as_string(), ssid = m["ssid"].as_string();
+  const std::string to = m["to"].is_number() ? std::to_string(m["to"].as_int()) : std::string();
+  const std::string nonce = wifi_nonce_;
+  wifi_nonce_.clear();  // good for one try
+  std::string error;
+  if (!paired_ || hal_.transport->relayed() || nonce.empty() || elapsed(now(), wifi_nonce_at_) > kWifiNonceMs ||
+      !same_secret(proto::wifi_mac(key_.data(), key_.size(), device_id_, nonce, op, to, ssid), m["mac"].as_string()))
+    error = "the change isn't authorized with this device's key";
+  else if (ota_ != Ota::Idle) error = "a firmware update is running";
+  else if (op != "move" && op != "forget") error = "unknown change";
+  else if (op == "forget" && current_wifi && current_wifi() == ssid) error = "the device is on this network; it can't be forgotten from here";
+  else {
+    const std::string reply = wifi_command(op + " " + quote_arg(ssid) + (op == "move" ? " " + to : std::string()));
+    if (reply.rfind("@ok", 0) != 0) error = reply.substr(reply.find(' ') + 1);
+  }
+  if (error.empty()) {
+    add_wifi_networks(out);
+    log(LogLevel::Info, "Wi-Fi networks changed by Hermes: " + op);
+  } else {
+    log(LogLevel::Warn, "Wi-Fi change refused: " + error);
+    out.set("error", error);
+  }
+  send(out.set("ok", error.empty()));
+}
+
 void App::h_notice(const json::Value& m) {
   notice_ = m["text"].as_string();
   double ttl = m["ttl_s"].as_number(8);
@@ -2007,6 +2078,11 @@ void App::on_button(Button button, bool pressed, bool touch) {
         // Before the connection check: a recording held through a lost connection still ends.
         if (mode_ == Mode::Listening) {
           if (hands_free_) finish_listening();
+          return;
+        }
+        if (wifi_wait_showing() && on_wifi_next) {
+          set_hint_flash(tr(i18n::Msg::WifiTryingNext));
+          on_wifi_next();
           return;
         }
         if (!can_talk()) {
@@ -3162,6 +3238,15 @@ void App::update_model() {
     } else {
       m.hint = tr(Msg::Attempt, {std::to_string(attempts_)});
     }
+    if (wifi_wait_showing()) {
+      // On Wi-Fi, but not through to Hermes: say which network, and what happens next.
+      m.headline = tr(Msg::CantReachHermes);
+      m.detail = tr(Msg::WifiNamed, {i18n::fold_to_font(wifi_wait_ssid_)}) + "\n" +
+                 (wifi_wait_s_ ? tr(Msg::WifiNextIn, {std::to_string(wifi_wait_s_)}) : std::string(tr(Msg::WifiNoOther)));
+      if (!last_close_.empty()) m.detail += "\n" + tr(Msg::ConnectError, {last_close_});
+      if (on_wifi_next)
+        m.hint = profile_.touch_screen && touch_talk_ ? std::string(tr(Msg::WifiNextTouch)) : tr(Msg::WifiNextButton, {talk});
+    }
   } else if (!paired_ && !held) {
     m.screen = Screen::Pairing;
     m.hero = true;
@@ -3499,6 +3584,11 @@ json::Value App::diag_value() {
   r.set("app", status_value());
   if (frame_stats_) r.set("frames", frame_stats_->to_json());
   if (on_diag) on_diag(r);
+  if (wifi_view && hal_.storage) {
+    json::Value saved = json::Value::object();
+    add_wifi_networks(saved);
+    r.set("wifi_networks", saved);
+  }
   return r;
 }
 
@@ -3573,7 +3663,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
       for (const char* k : kTailnetKeys) keys += std::string(" ") + k;
     return "@help commands: status | diag [log] | log <tag | *> <level> | get <key> | set <key> <value> | say <text> | talk | release | "
            "cancel | new-session | camera [close] | settings [close] | wifi-setup [close] | wifi [list | add <ssid> [password] | join <ssid> | "
-           "forget <ssid>] | phone [pair [close] | forget] | perf [on | off | reset | budget <us> | bench [scroll | mascot | redraw | all]] | face [<expression> [seconds]] | yes | no | choose <n> | choose cancel | reconnect | forget-key | factory-reset [local]   keys:" + keys;
+           "jump <ssid> | move <ssid> <position> | forget <ssid>] | phone [pair [close] | forget] | perf [on | off | reset | budget <us> | bench [scroll | mascot | redraw | all]] | face [<expression> [seconds]] | yes | no | choose <n> | choose cancel | reconnect | forget-key | factory-reset [local]   keys:" + keys;
   }
   if (cmd == "status") return "@status " + status_json();
   if (cmd == "phone") {

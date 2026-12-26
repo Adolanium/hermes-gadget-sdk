@@ -53,6 +53,19 @@ std::string ota_mac(const uint8_t* key, size_t key_len, std::string_view device_
   return crypto::base64_encode(mac.data(), mac.size());
 }
 
+std::string wifi_mac(const uint8_t* key, size_t key_len, std::string_view device_id, std::string_view nonce,
+                     std::string_view op, std::string_view to, std::string_view ssid) {
+  std::string msg = kWifiContext;
+  for (std::string_view part : {device_id, nonce, op, to}) {
+    msg.append(part.data(), part.size());
+    msg.push_back('|');
+  }
+  msg.append(ssid.data(), ssid.size());
+  crypto::Digest mac =
+      crypto::hmac_sha256(key, key_len, reinterpret_cast<const uint8_t*>(msg.data()), msg.size());
+  return crypto::base64_encode(mac.data(), mac.size());
+}
+
 json::Value message(std::string_view type) {
   json::Value v = json::Value::object();
   v.set("type", type);

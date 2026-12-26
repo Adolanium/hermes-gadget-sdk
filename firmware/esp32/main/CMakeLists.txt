@@ -1,7 +1,6 @@
 if(NOT CMAKE_SCRIPT_MODE_FILE)
-    file(READ "${CMAKE_CURRENT_LIST_DIR}/wifi_setup.html" HG_WIFI_SETUP_HTML)
+    include("${CMAKE_CURRENT_LIST_DIR}/wifi_setup_page.cmake")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/wifi_setup.html")
-    configure_file(wifi_setup_page.hpp.in wifi_setup_page.hpp @ONLY)
 endif()
 
 set(HG_P4_SOURCES)

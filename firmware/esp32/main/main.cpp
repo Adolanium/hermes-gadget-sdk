@@ -474,9 +474,9 @@ void dispatch(hg::App& app, hgp::Event& ev) {
 #endif
       break;
     case EventType::WifiStarted: g_wifi.reconfigure(); break;
-    case EventType::WifiScanDone: g_wifi.scan_done(); break;
+    case EventType::WifiScanDone: g_wifi.scan_done(app); break;
     case EventType::WifiProvision:
-      if (ev.len == sizeof(hg::WifiCredentials)) g_wifi.provision(*reinterpret_cast<const hg::WifiCredentials*>(ev.data));
+      if (ev.len == sizeof(hg::WifiCredentials)) g_wifi.provision(app, *reinterpret_cast<const hg::WifiCredentials*>(ev.data));
       break;
     case EventType::WsOpen:
 #if !CONFIG_HG_BOARD_ESP32_CYD
@@ -910,7 +910,8 @@ extern "C" void app_main(void) {
 #endif
   app.on_setting_changed = [](std::string_view key) {
     if (key == "wifi_ssid" || key == "wifi_pass") app.close_wifi_setup();
-    if (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_nets") g_wifi.networks_changed();
+    if (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_join") g_wifi.networks_changed(true);
+    if (key == "wifi_nets") g_wifi.networks_changed(false);
     if (key == "touch_cancel") apply_touch_cancel();
     if (key == "clock") g_time.set_wanted(app.clock_enabled());
     if (key == "timezone") g_time.apply_timezone(g_storage);
@@ -972,6 +973,10 @@ extern "C" void app_main(void) {
   app.wifi_setup_closing = [] { return g_wifi.setup_closing(); };
   app.on_wifi_setup_ap = [] { return g_wifi.setup_ap(); };
   app.current_wifi = [] { return g_wifi.current(); };
+  app.on_wifi_next = [] { g_wifi.next_network(); };
+  app.wifi_view = [](const std::vector<std::string>& names) { return g_wifi.view(names); };
+  app.on_wifi_check = [] { g_wifi.check(); };
+  app.on_wifi_jump = [](const std::string& ssid) { return g_wifi.jump(ssid); };
   app.on_diag = [](hg::json::Value& report) {
     hgp::diag::report(report);
     report.set("ota", g_updater.describe());

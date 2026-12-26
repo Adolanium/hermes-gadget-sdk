@@ -90,6 +90,14 @@ def test_diag_summary_keeps_scan_notes_apart_from_addresses():
     assert "I2C: 0x18, timeout at 0x19, 0x34, bus stuck at 0x41" in cli._diag_summary(report)
 
 
+def test_diag_summary_survives_an_odd_list_of_wifi_networks():
+    for odd in (None, 7, {}, {"networks": 7}, {"networks": [None, 3]}):
+        assert not any("saved Wi-Fi" in line for line in cli._diag_summary(dict(REPORT, wifi_networks=odd)))
+    report = dict(REPORT, wifi_networks={"networks": [{"ssid": "\x1b[2JX", "state": {}, "error": "\x1b[31m"}]})
+    shown = "\n".join(cli._diag_summary(report))
+    assert "1. ?[2JX" in shown and "\x1b" not in shown
+
+
 def test_diag_explains_a_console_without_it(console, capsys):
     console({"diag": "@error unknown command (try: help)"})  # firmware older than diag
     assert cli.main(["diag", "--port", "COM9"]) == 1

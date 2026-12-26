@@ -20,6 +20,7 @@
 | Connecting screen stays on a *Tailnet:* message | The gadget is waiting for your tailnet before it contacts Hermes. Each message is explained in [what the screen shows](tailnet.md#what-the-screen-shows); `diag` has the details under `tailnet` |
 | The connection drops, often during a recording | Run `diag` on the USB console. `connection.closes` lists the last five losses, oldest first, each with its reason and what the gadget was doing (`recording`, `sending a recording`, `waiting for a reply`, `idle`...). A reason with `send in flight for 10000 ms` means the uplink stalled for 10 s and the send gave up. `transport errno 104` means the server or a proxy reset the connection. `close code` is the server's own close. A Wi-Fi loss reads `Wi-Fi lost (reason 200 beacon timeout, rssi -78)`. The `rssi` is the signal when it happened, and below about -75 it is weak. `recordings.last` gives the last recording's length and its frames not sent: those the link refused, and a part frame a lost connection cut off. On boards with the [recording buffer](architecture.md#the-recording-buffer), `recordings` also counts the recordings held through a lost connection, sent again and dropped, and `recordings.last.backlog_peak_ms` is the most audio that waited for the link at once. Each buffered recording logs one `recording:` line with those numbers. The serial log has a `connection closed:` or `network down:` line for each loss, and, while a turn runs, an `uplink:` line a second with what the device sent |
 | Board cannot join Wi-Fi | Check the password and use a 2.4 GHz network |
+| A saved Wi-Fi network shows *away* or *skipped*, or isn't joined | [See why](#a-saved-wi-fi-network-is-not-joined) |
 | Screen stays dark but the USB console answers | The display failed to start and the gadget runs without it. The boot log names the call that failed (`... failed: ESP_ERR_...`); check the wiring, the panel revision and the board profile |
 | "No pairing code yet" | An allowlist may reject unknown senders. Keep `platforms.gadget.extra.unauthorized_dm_behavior: pair`, or add the device ID to `GADGET_ALLOWED_USERS`. Check `hermes pairing list` |
 | "Refused by a route" | A `gateway.profile_routes` entry matches a device that switched profiles before, and such a device answers to the default profile only. Remove the route that names the device ID the screen shows, as its `user_id` or `chat_id`, and restart the gateway (`hermes gateway restart`) so it loads the change. Then, if the default profile still approves the device, it is let in within a few seconds; otherwise it goes back to pairing. See [Hermes integration](hermes-integration.md#profile-switching-and-profile-routes) |
@@ -42,6 +43,29 @@
 | Screen freezes while voice, Wi-Fi and touch keep working | [Save a board report](#save-a-board-report). `LCD transfer timed out` in its log means the panel's SPI transfer did not finish; the screen resumes by itself if it does. `LCD transfer failed` stops the screen until the board restarts. Restart the board and send the report with a bug report |
 | Touch stops responding | [Save a board report](#save-a-board-report) while touch is still dead. Its `touch` section tells the causes apart. A `task_ms_ago` above about 1000 means the touch task stopped running. A growing `error_streak` and an old `last_read_ms_ago` mean the touch controller stopped answering. `events_dropped`, or `events.dropped`, means the touches were read but the app's event queue was full. In `stacks`, a task's `cpu_pct` is its share of one core since the previous `diag`, so run `diag` once before you reproduce the problem and once after |
 
+## A saved Wi-Fi network is not joined
+
+`hermes-gadget wifi list --port COM5` and `hermes-gadget diag --port COM5` say where each saved network is and why the last try to join it failed:
+
+| It says | Meaning |
+|---|---|
+| `away` | The last scan didn't see a network with exactly this name, so the gadget normally doesn't try it. Check the name letter by letter, that the network is on, and that it uses 2.4 GHz. On an iPhone, turn on **Maximize Compatibility** and keep the **Personal Hotspot** screen open while the gadget looks for it |
+| `in range`, no failure | The scan saw it, and the gadget is on a network higher in the list or hasn't tried this one yet |
+| `last join failed`, with a reason | The gadget tried to join it and couldn't; see the reasons below |
+| `skipped for now`, with a reason | It failed twice, so another saved network goes first for an hour |
+| `skipped for now`, no reason | It didn't lead to Hermes, or you moved on to the next network |
+
+To try one now and see the result, run `hermes-gadget wifi jump "<name>" --port COM5`.
+
+| Reason | Usual cause |
+|---|---|
+| 201 `no AP found` | Nothing with this name answered: off, out of range, 5 GHz only, or another spelling |
+| 15 `4-way handshake timeout`, 204 `handshake timeout` | The password is wrong |
+| 202 `auth failed` | The access point refused the gadget. On WPA2 that comes before the password is checked, so it doesn't mean a wrong password; on WPA3 it can. It often comes once after a restart, while the access point still has the old connection, and the next try works |
+| `no IP address in 20 s` | It joined, but the network's DHCP server gave no address |
+
+After a restart with one saved network, or when the connection drops, the gadget first tries the access point it last used. When that fails, the log has `quick join of <name> failed, joining normally`, often after a `Wi-Fi lost` line. If `connected, ip` follows, nothing is wrong.
+
 ## Save a board report
 
 Save the report while the problem is happening, before you turn the board off. A restart keeps the log, but losing power clears it.
@@ -59,6 +83,7 @@ Replace `kitchen` with the gadget's name or id from `hermes gadget devices`. The
 The report includes:
 
 - The board's status, memory, Wi-Fi and the parts that started.
+- The names of the saved Wi-Fi networks, where each one is, and why the last try to join it failed. No passwords.
 - Each task's free stack, state and CPU share.
 - The touch counters and the event queue.
 - The last crash, if there was one.

@@ -104,6 +104,16 @@ namespace hg::i18n {
   X(YouCanUnplug,           "You can unplug") \
   X(WifiDeepSleep,          "Deep Wi-Fi sleep") \
   X(WifiDeepSleepOn,        "On\nOn battery with the screen dark, Wi-Fi sleeps deeper.") \
+  X(WifiNetworksItem,       "Wi-Fi networks") \
+  X(WifiNotConnected,       "Not connected") \
+  X(WifiNoneSaved,          "No saved networks.") \
+  X(WifiInRange,            "in range") \
+  X(WifiAway,               "away") \
+  X(WifiSkipped,            "skipped") \
+  X(WifiJoining,            "joining") \
+  X(WifiChecking,           "Checking...") \
+  X(WifiCheckTouch,         "Tap to check again.") \
+  X(WifiCheckButton,        "{0}: check again") \
   X(WifiDeepSleepOff,       "Off\nFor a router that drops the gadget while it sleeps.") \
   X(TouchWake,              "Touch wakes screen") \
   X(TouchWakeOn,            "On\nA touch lights the dark screen.") \
@@ -189,6 +199,13 @@ namespace hg::i18n {
   X(ConfigureWifiSerial,    "configure Wi-Fi via serial") \
   X(Authenticating,         "Authenticating") \
   X(ConnectingToHermes,     "Connecting to Hermes") \
+  X(CantReachHermes,        "Can't reach Hermes") \
+  X(WifiNamed,              "Wi-Fi: {0}") \
+  X(WifiNextIn,             "Next Wi-Fi in {0} s") \
+  X(WifiNoOther,            "No other usable Wi-Fi") \
+  X(WifiNextTouch,          "Tap: try next Wi-Fi") \
+  X(WifiNextButton,         "{0}: try next Wi-Fi") \
+  X(WifiTryingNext,         "Trying the next Wi-Fi") \
   X(ConnectError,           "Error: {0}") \
   X(RetryIn,                "retry in {0}s") \
   X(Attempt,                "attempt {0}") \

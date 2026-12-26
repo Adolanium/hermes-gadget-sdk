@@ -1584,6 +1584,18 @@ std::vector<std::string> Ui::settings_desc(const UiModel& m) const {
   return wrap_text(std::string(body), cols_for(info_.width - 22 * s, s));  // the text column, beside a scroll bar
 }
 
+std::string Ui::settings_pair(const std::string& left, const std::string& right) const {
+  const int cols = cols_for(info_.width - 22 * layout_.scale, layout_.scale);  // as settings_desc wraps
+  std::string line = fit(left, cols - static_cast<int>(font::length(right)) - 1);
+  const int gap = cols - static_cast<int>(font::length(line)) - static_cast<int>(font::length(right));
+  line.append(static_cast<size_t>(std::max(1, gap)), ' ');
+  line += right;
+  // Spaces that wrap_text neither breaks at nor drops.
+  std::string out;
+  for (char ch : line) out += ch == ' ' ? std::string("\xC2\xA0") : std::string(1, ch);
+  return out;
+}
+
 int Ui::settings_view_h() const { return info_.height - layout_.bottom_h - layout_.top_h - layout_.header_h; }
 
 int Ui::settings_row_h(const UiModel& m, int i) const {

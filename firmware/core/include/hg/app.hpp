@@ -127,6 +127,20 @@ struct WifiSetupAp {
   std::string password;
 };
 
+// Where a saved Wi-Fi network is, for the settings menu and `wifi list`.
+struct WifiPlace {
+  enum class State : uint8_t { Unknown, Connected, InRange, Away, PassedOver, Joining };
+  State state = State::Unknown;
+  int rssi = 0;  // dBm, when Connected or InRange
+  std::string error = {};  // why the last try to join failed; empty once it joins
+  uint32_t error_s = 0;    // how long ago that was
+};
+struct WifiView {
+  bool checking = false;  // a scan is running
+  std::vector<WifiPlace> places;  // one for each name asked about, in that order
+  int scan_s = -1;  // how long ago the last scan ended, -1 without one
+};
+
 class App {
  public:
   App(Hal& hal, DeviceProfile profile);
@@ -317,6 +331,7 @@ class App {
   bool start_wifi_setup();
   // After a tested join. Apply the settings together only once every write succeeds.
   bool save_wifi_setup(const WifiCredentials& credentials);
+  void add_wifi_networks(json::Value& out) const;  // the saved networks, without passwords
   void close_wifi_setup();
   bool wifi_setup_open() const { return !wifi_setup_text_.empty(); }
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
@@ -345,6 +360,21 @@ class App {
   // while held, the silence detector must not end the utterance on a pause, or the
   // recording reaches Hermes before the hold that cancels it can happen.
   void hold_end_of_speech(bool held) { vad_held_ = held; }
+  // How often a server took the WebSocket over Wi-Fi, not the phone relay. The port compares
+  // it with the count at the join: a login page or a network without internet never adds one.
+  uint32_t server_answers() const { return server_answers_; }
+  // Trying to reach Hermes over Wi-Fi with nothing else going on.
+  bool awaiting_hermes() const;
+  // Nothing runs or shows that a change of Wi-Fi network would interrupt.
+  // `asked`: the user wants it now, so open settings don't hold it back.
+  bool can_change_network(bool asked = false) const;
+  // When the device was last used: an input, or something that lit the screen.
+  uint32_t used_at() const { return activity_at_; }
+  // From the port: the device is on `ssid`, which hasn't led to Hermes, and looks for another
+  // saved network in `seconds`; 0: none was in range. -1 ends the message.
+  void set_wifi_wait(const std::string& ssid, int seconds);
+  // The user asks for the next saved network now, from that message.
+  std::function<void()> on_wifi_next;
   // The last time Hermes sent a frame other than its heartbeat ping (0: none yet). The
   // port lets Wi-Fi sleep deeper only after a quiet while (wifi_power.hpp).
   uint32_t traffic_at() const { return traffic_at_; }
@@ -392,10 +422,17 @@ class App {
   std::function<bool(uint32_t)> phone_authorized;
   std::string console(std::string_view line, bool usb = false, uint32_t phone_generation = 0);
   // Invoked after a setting changes through the console (e.g. Wi-Fi keys).
-  // The `wifi` command reports a changed network list as "wifi_nets".
+  // The `wifi` command reports a changed network list as "wifi_nets", and `wifi join`,
+  // which asks for that network now, as "wifi_join".
   std::function<void(std::string_view key)> on_setting_changed;
   // The name of the Wi-Fi network the device is on, or empty; for `wifi list`.
   std::function<std::string()> current_wifi;
+  // Where these saved networks are. Ports without it have no **Wi-Fi networks** menu item.
+  std::function<WifiView(const std::vector<std::string>& names)> wifi_view;
+  // Scan once, to bring wifi_view up to date, and move to a network higher in the order.
+  std::function<void()> on_wifi_check;
+  // `wifi jump`: join this saved network now, whatever the order. False when the port can't.
+  std::function<bool(const std::string& ssid)> on_wifi_jump;
   // Adds the port's facts to the console's `diag` report: memory, reset reason,
   // radio, which drivers came up.
   std::function<void(json::Value& report)> on_diag;
@@ -450,6 +487,8 @@ class App {
   void h_action(const json::Value& m);
   void h_ping(const json::Value& m);
   void h_diag(const json::Value& m);
+  void h_wifi(const json::Value& m);
+  void h_wifi_edit(const json::Value& m);
   void h_notice(const json::Value& m);
   void h_error(const json::Value& m);
   void h_prompt(const json::Value& m);
@@ -700,7 +739,7 @@ class App {
   std::optional<i18n::Lang> hermes_lang_;  // from the last `welcome` that named one this firmware has
   enum class Menu : uint8_t { Closed, Volume, Brightness, TalkMode, TouchTalk, Profile, ProfileGrid, Microphone, Speaker, Display, Inputs,
                               Camera, Info, Power, BatteryAlert, BatteryAlertSound, ChargingNotice, ChargingSound, ChargedNotice, ChargedSound,
-                              WifiDeepSleep, IdleTimer, TouchWake, FaceDownSleep, Clock, PowerOff, WifiSetup, Phone, Language, DoubleHome,
+                              WifiDeepSleep, IdleTimer, TouchWake, FaceDownSleep, Clock, PowerOff, WifiNetworks, WifiSetup, Phone, Language, DoubleHome,
                               WakeTalk, Animation, SdLog, Back };
   enum class HardwareCheck : uint8_t { None, Microphone, Speaker, Display, Inputs };
   Menu menu_ = Menu::Closed;
@@ -709,6 +748,10 @@ class App {
   int settings_scroll_ = 0, settings_target_ = 0;
   bool settings_follow_ = true;
   uint32_t settings_step_at_ = 0;
+  std::vector<std::string> wifi_names_;  // the saved networks while the menu is open: storage is slow to read
+  uint32_t wifi_shown_at_ = 0;
+  void load_wifi_names();
+  std::string wifi_networks_text() const;
   int press_y_ = 0, press_scroll_ = 0;
   bool sliding_ = false;  // the press landed on the selected row's slider
   int slide_level_ = -1;  // a slider being dragged: its level until the finger lifts
@@ -848,6 +891,13 @@ class App {
   int backoff_ = 0;
   int attempts_ = 0;
   std::string fatal_;   // unrecoverable until reconfigured
+  uint32_t server_answers_ = 0;
+  static constexpr uint32_t kWifiNonceMs = 30000;
+  std::string wifi_nonce_;  // authorizes one wifi.edit (docs/protocol.md#saved-wi-fi-networks); empty: none
+  uint32_t wifi_nonce_at_ = 0;
+  std::string wifi_wait_ssid_;  // set_wifi_wait
+  int wifi_wait_s_ = -1;
+  bool wifi_wait_showing() const { return wifi_wait_s_ >= 0 && phase_ == Phase::Connecting && !recording_held(); }
   std::string last_close_;
   // What `diag` says about lost connections and recordings: the last few closes, with what
   // the device was doing, and how the last recording's upload went.

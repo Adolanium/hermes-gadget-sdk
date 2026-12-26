@@ -299,6 +299,45 @@ def _cmd_diag(args) -> None:
     print(f"Saved the report to {path}. Attach it when you open an issue.")
 
 
+def _shown(text) -> str:
+    """Text from a gadget, without what a terminal would act on."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def _cmd_wifi(args) -> None:
+    """List, reorder or forget a connected gadget's saved Wi-Fi networks."""
+    from .desk import Desk
+
+    store = _store()
+    device_id = _match(store, args.device)
+    if device_id is None:
+        sys.exit(1)
+    desk = Desk(store.path.parent)
+    try:
+        req = desk.post(device_id, "wifi", op=args.wifi_command, ssid=getattr(args, "ssid", ""),
+                        to=getattr(args, "position", None))
+    except ValueError as exc:
+        sys.exit(f"Can't do that: {exc}")
+    outcome = desk.wait(req, DIAG_TIMEOUT_S)
+    if not outcome.get("ok"):
+        sys.exit(_shown(outcome.get("error") or "The gadget didn't answer."))
+    states = {"connected": "connected", "in_range": "in range", "away": "away",
+              "passed_over": "skipped for now", "joining": "joining"}
+    networks = outcome.get("networks")
+    networks = [n for n in networks if isinstance(n, dict)] if isinstance(networks, list) else []
+    for n, network in enumerate(networks, 1):
+        state = states.get(str(network.get("state")), "")
+        if type(network.get("rssi")) is int:
+            state += f", {network['rssi']} dBm"
+        if network.get("error"):
+            state += f", last join failed {_shown(network.get('error_s_ago', '?'))} s ago: {_shown(network['error'])}"
+        print(f"{n}. {_shown(network.get('ssid'))}" + (f"  ({state})" if state else ""))
+    if not networks:
+        print("No saved networks.")
+    if args.wifi_command == "list":
+        print("Add a network over USB (hermes-gadget wifi add) or with Wi-Fi setup in the gadget's settings.")
+
+
 def _cmd_interpret(args) -> None:
     """Turn a connected gadget into an interpreter between two languages, or back."""
     from .desk import Desk
@@ -524,6 +563,18 @@ def setup_argparse(parser) -> None:
     bot.add_argument("device", help="Device id or name")
     bot.add_argument("profile", nargs="?", default="default", help="The profile that leads (default: default)")
     bot.add_argument("--timeout", type=float, default=60, help="Seconds to wait for the result (default 60)")
+    wifi = subs.add_parser("wifi", help="A connected gadget's saved Wi-Fi networks: list, reorder, forget")
+    wifi_subs = wifi.add_subparsers(dest="wifi_command", required=True)
+    for name, text in (("list", "Show the saved networks in order"),
+                       ("move", "Change a network's place in the order"),
+                       ("forget", "Remove a network the gadget isn't on")):
+        w = wifi_subs.add_parser(name, help=text)
+        w.add_argument("device", help="Device id or name")
+        if name != "list":
+            w.add_argument("ssid", help="The network's exact name, as list shows it")
+        if name == "move":
+            w.add_argument("position", type=int, help="1 is tried first")
+
     diag = subs.add_parser("diag", help="Save a connected gadget's diagnostics report, without a USB cable")
     diag.add_argument("device", help="Device id or name")
     diag.add_argument("--out", help="Where to save it (default: hermes-gadget-diag-<device>-<time>.txt here)")
@@ -569,7 +620,7 @@ def setup_argparse(parser) -> None:
 
 
 _COMMANDS = {"devices": _cmd_devices, "ls": _cmd_devices, "forget": _cmd_forget, "info": _cmd_info,
-             "pair": _cmd_pair, "update": _cmd_update, "diag": _cmd_diag, "tile": _cmd_tile, "widget": _cmd_widget, "interpret": _cmd_interpret, "bot-chat": _cmd_bot_chat}
+             "pair": _cmd_pair, "update": _cmd_update, "diag": _cmd_diag, "wifi": _cmd_wifi, "tile": _cmd_tile, "widget": _cmd_widget, "interpret": _cmd_interpret, "bot-chat": _cmd_bot_chat}
 
 
 def handle(args) -> None:

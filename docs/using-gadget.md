@@ -260,6 +260,7 @@ Select **Back to Hermes** to leave.
 | Face-down sleep | Boards with a motion sensor: sleep and stay quiet while the gadget lies on its screen; off by default |
 | Clock face | Boards with a display: choose Off (the default), 30 seconds, 1, 2, or 5 minutes of rest before a resting clock shows |
 | Power off | Select twice to shut down a board with a power driver |
+| Wi-Fi networks | ESP32 boards with a display: the [saved networks](hardware.md#saved-wi-fi-networks) in your order, the one the gadget is on (`*`, with its signal), and which others are in range, away, or skipped for now. Select it to check again, and to move to a network higher in the list when one is in range with a good signal. It shows no passwords and doesn't change the order |
 | Wi-Fi setup | Start [phone-based setup](setup-board.md#set-up-wi-fi-with-your-phone) on ESP32 boards, with a QR code for the temporary network where the screen has room |
 | Phone app | On boards with Bluetooth: pair a phone app for two minutes; the screen shows the six-digit code to type on the phone. Shows whether a phone is paired and connected |
 | Language | Step through the languages of the device's own text: English, Spanish, German, and in a build with the [CJK font](cjk.md) Chinese and Japanese |

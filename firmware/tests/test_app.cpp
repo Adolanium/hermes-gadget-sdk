@@ -16,6 +16,7 @@
 #include "hg/qr.hpp"
 #include "hg/setup.hpp"
 #include "hg/touch.hpp"
+#include "hg/wifi_networks.hpp"
 #include "stopwatch.hpp"
 
 using hg::json::Value;
@@ -4893,67 +4894,171 @@ TEST("Wi-Fi setup: bounded credentials require the current session and never rep
   hg::WifiCredentials out;
   std::string error;
   const std::string body = R"({"nonce":"current","ssid":"Kitchen","password":"example pass","server":"ws://192.168.1.20:8765/gadget"})";
-  CHECK(hg::parse_wifi_setup(body, "current", out, error));
+  CHECK(hg::parse_wifi_setup(body, "current", {}, out, error));
   CHECK_EQ(std::string(out.ssid), std::string("Kitchen"));
   CHECK_EQ(std::string(out.password), std::string("example pass"));
   CHECK_EQ(std::string(out.server), std::string("ws://192.168.1.20:8765/gadget"));
-  CHECK(!hg::parse_wifi_setup(body, "expired", out, error));
-  CHECK(!hg::parse_wifi_setup(body, "", out, error));
+  CHECK(!hg::parse_wifi_setup(body, "expired", {}, out, error));
+  CHECK(!hg::parse_wifi_setup(body, "", {}, out, error));
   for (const std::string& url : {"http://example.com", "ws://", "ws://host:0", "ws://host:65536",
                                  "ws://user:pass@host", "ws://host/#secret", "ws://host\n/path"}) {
     Value form;
     CHECK(hg::json::parse(body, form));
     form.set("server", url);
-    CHECK(!hg::parse_wifi_setup(form.dump(), "current", out, error));
+    CHECK(!hg::parse_wifi_setup(form.dump(), "current", {}, out, error));
   }
   Value form;
   CHECK(hg::json::parse(body, form));
   form.set("ssid", std::string(33, 'x'));
-  CHECK(!hg::parse_wifi_setup(form.dump(), "current", out, error));
+  CHECK(!hg::parse_wifi_setup(form.dump(), "current", {}, out, error));
   form.set("ssid", std::string("x\0y", 3));
-  CHECK(!hg::parse_wifi_setup(form.dump(), "current", out, error));
+  CHECK(!hg::parse_wifi_setup(form.dump(), "current", {}, out, error));
   CHECK_EQ(std::string(out.ssid), std::string("Kitchen"));
   form.set("ssid", std::string(32, 'x')).set("password", "").set("server", "wss://[::1]:8765/gadget");
-  CHECK(hg::parse_wifi_setup(form.dump(), "current", out, error));
+  CHECK(hg::parse_wifi_setup(form.dump(), "current", {}, out, error));
   CHECK_EQ(std::string(out.password), std::string());
   form.set("password", "short");
-  CHECK(!hg::parse_wifi_setup(form.dump(), "current", out, error));
+  CHECK(!hg::parse_wifi_setup(form.dump(), "current", {}, out, error));
   form.set("password", std::string(64, 'a'));
-  CHECK(hg::parse_wifi_setup(form.dump(), "current", out, error));
+  CHECK(hg::parse_wifi_setup(form.dump(), "current", {}, out, error));
   form.set("password", std::string(64, 'z'));
-  CHECK(!hg::parse_wifi_setup(form.dump(), "current", out, error));
-  CHECK(!hg::parse_wifi_setup(std::string(1025, ' '), "current", out, error));
+  CHECK(!hg::parse_wifi_setup(form.dump(), "current", {}, out, error));
+  CHECK(!hg::parse_wifi_setup(std::string(2049, ' '), "current", {}, out, error));
+}
+
+TEST("Wi-Fi setup: a list keeps saved passwords, takes new ones and names what to join first") {
+  Rig r;
+  r.app.begin();
+  r.app.console("wifi add Home home-password");
+  r.app.console("wifi add Cafe");
+  const auto saved = hg::WifiNetworks::load(*r.hal.storage);
+  const std::string phone = "Shaun\xE2\x80\x99s \"<b>\\iPhone";
+  auto body = [&](const Value& list, const std::string& join) {
+    Value form = Value::object();
+    form.set("nonce", "n").set("server", "ws://new:8765/gadget").set("networks", list);
+    if (!join.empty()) form.set("ssid", join);
+    return form.dump();
+  };
+  auto entry = [](const std::string& ssid, const char* password = nullptr) {
+    Value e = Value::object();
+    e.set("ssid", ssid);
+    if (password) e.set("password", password);
+    return e;
+  };
+  Value list = Value::array();
+  list.push(entry("Cafe"));
+  list.push(entry(phone, "hotspot-pass"));
+  list.push(entry("Home"));
+  hg::WifiCredentials out;
+  std::string error;
+  CHECK(hg::parse_wifi_setup(body(list, ""), "n", saved, out, error));
+  CHECK_EQ(out.listed, size_t(3));
+  CHECK_EQ(std::string(out.ssid), std::string());  // nothing to join: save at once
+  CHECK_EQ(std::string(out.list[1].ssid), phone);
+  CHECK_EQ(std::string(out.list[1].password), std::string("hotspot-pass"));
+  CHECK_EQ(std::string(out.list[2].password), std::string("home-password"));
+  CHECK(hg::parse_wifi_setup(body(list, phone), "n", saved, out, error));
+  CHECK_EQ(std::string(out.ssid), phone);
+  CHECK_EQ(std::string(out.password), std::string("hotspot-pass"));
+
+  CHECK(!hg::parse_wifi_setup(body(list, "Elsewhere"), "n", saved, out, error));
+  CHECK(!hg::parse_wifi_setup(body(list, ""), "old", saved, out, error));
+  CHECK(!hg::parse_wifi_setup(body(Value::array(), ""), "n", saved, out, error));
+  CHECK_EQ(error, std::string("Keep or add at least one network"));
+  auto refused = [&](const Value& extra) {
+    Value more = list;
+    more.push(extra);
+    CHECK(!hg::parse_wifi_setup(body(more, ""), "n", saved, out, error));
+    return error;
+  };
+  CHECK_EQ(refused(entry("Gone")), std::string("The saved networks changed. Reload this page."));
+  CHECK(refused(entry("Work", "short")).rfind("Work: Use an 8..63", 0) == 0);
+  CHECK(refused(entry(std::string(33, 'x'), "long-enough")).find("1..32 bytes") != std::string::npos);
+  CHECK_EQ(refused(entry("Home", "other-password")), std::string("Invalid setup request"));  // twice
+  CHECK_EQ(refused(Value("Home")), std::string("The saved networks changed. Reload this page."));
+  for (const char* name : {"A", "B", "C"}) list.push(entry(name, ""));
+  CHECK(!hg::parse_wifi_setup(body(list, ""), "n", saved, out, error));  // six
+  CHECK_EQ(out.listed, size_t(3));  // untouched on failure
+
+  // The old settings have no length limit, so a saved network can be too long for the request.
+  for (const char* key : {"wifi_pass", "wifi_ssid"}) {
+    Rig old;
+    old.fake.kv = {{"wifi_ssid", "Old"}, {"wifi_pass", "previous"}};
+    old.fake.kv[key] = std::string(200, 'x');
+    old.app.begin();
+    const auto kept = hg::WifiNetworks::load(*old.hal.storage);
+    Value only = Value::array();
+    only.push(entry(old.fake.kv["wifi_ssid"]));
+    CHECK(!hg::parse_wifi_setup(body(only, ""), "n", kept, out, error));
+    CHECK(error.find("forget this network and add it again") != std::string::npos);
+  }
+
+  // Five new networks with every character escaped fit the limit.
+  list = Value::array();
+  for (char c = 'a'; c < 'f'; ++c) list.push(entry(std::string(31, '"') + c, std::string(63, '\\').c_str()));
+  CHECK(hg::parse_wifi_setup(body(list, ""), "n", saved, out, error));
+}
+
+TEST("Wi-Fi setup: a list is saved whole or not at all") {
+  Rig r;
+  r.app.begin();
+  for (const char* line : {"wifi add Home home-password", "wifi add Work work-password", "wifi add Old old-password", "set server ws://old:8765/gadget"})
+    r.app.console(line);
+  const auto before = r.fake.kv;
+  hg::WifiCredentials c;
+  std::string error;
+  const std::string body = R"({"nonce":"n","server":"ws://new:8765/gadget","networks":[{"ssid":"Work"},{"ssid":"Home"},{"ssid":"Phone","password":"hotspot-pass"}]})";
+  CHECK(hg::parse_wifi_setup(body, "n", hg::WifiNetworks::load(*r.hal.storage), c, error));
+  for (const char* key : {"wifi_undo", "wifi_nets", "wifi_ssid", "wifi_pass", "server"}) {
+    r.fake.fail_key = key;
+    CHECK(!r.app.save_wifi_setup(c));
+    CHECK(r.fake.kv == before);
+  }
+  r.fake.fail_key.clear();
+  CHECK(r.app.save_wifi_setup(c));
+  CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("Work"));
+  CHECK_EQ(r.fake.kv["wifi_pass"], std::string("work-password"));
+  CHECK_EQ(r.fake.kv["server"], std::string("ws://new:8765/gadget"));
+  const auto now = hg::WifiNetworks::load(*r.hal.storage);
+  CHECK_EQ(now.size(), size_t(3));  // Old is forgotten
+  CHECK_EQ(now.all()[1].password, std::string("home-password"));
+  CHECK_EQ(now.all()[2].ssid, std::string("Phone"));
+  CHECK(!now.all()[2].tested);  // saved without a join
+  std::memcpy(c.ssid, "Phone", 5);  // as after a join
+  CHECK(r.app.save_wifi_setup(c));
+  CHECK(hg::WifiNetworks::load(*r.hal.storage).all()[2].tested);
+  CHECK(!hg::WifiNetworks::load(*r.hal.storage).all()[0].tested);
 }
 
 TEST("Wi-Fi setup: the tailnet fields are optional and the auth key is checked") {
   hg::WifiCredentials out;
   std::string error;
   const std::string body = R"({"nonce":"n","ssid":"Phone","password":"example pass","server":"ws://100.71.189.23:8765/gadget"})";
-  CHECK(hg::parse_wifi_setup(body, "n", out, error));
+  CHECK(hg::parse_wifi_setup(body, "n", {}, out, error));
   CHECK(!out.tailnet_given);  // a page without the tailnet section changes nothing
   CHECK_EQ(std::string(out.ts_key), std::string());
 
   Value form;
   CHECK(hg::json::parse(body, form));
   form.set("tailnet", true).set("ts_key", "tskey-auth-kTEST123-abcdefghijklmnop");
-  CHECK(hg::parse_wifi_setup(form.dump(), "n", out, error));
+  CHECK(hg::parse_wifi_setup(form.dump(), "n", {}, out, error));
   CHECK(out.tailnet_given && out.tailnet_on);
   CHECK_EQ(std::string(out.ts_key), std::string("tskey-auth-kTEST123-abcdefghijklmnop"));
 
   form.set("tailnet", false).set("ts_key", "");  // off, keeping whatever key is saved
-  CHECK(hg::parse_wifi_setup(form.dump(), "n", out, error));
+  CHECK(hg::parse_wifi_setup(form.dump(), "n", {}, out, error));
   CHECK(out.tailnet_given && !out.tailnet_on);
   CHECK_EQ(std::string(out.ts_key), std::string());
 
   hg::WifiCredentials kept;
-  CHECK(hg::parse_wifi_setup(body, "n", kept, error));
+  CHECK(hg::parse_wifi_setup(body, "n", {}, kept, error));
   for (const std::string& bad : {std::string("hunter2"), std::string("tskey-auth-x y"), std::string("tskey-") + std::string(120, 'a')}) {
     form.set("ts_key", bad);
-    CHECK(!hg::parse_wifi_setup(form.dump(), "n", kept, error));
+    CHECK(!hg::parse_wifi_setup(form.dump(), "n", {}, kept, error));
     CHECK_EQ(error, std::string("Enter a Tailscale auth key (tskey-...), or leave it empty"));
   }
   form.set("ts_key", "").set("tailnet", "yes");
-  CHECK(!hg::parse_wifi_setup(form.dump(), "n", kept, error));
+  CHECK(!hg::parse_wifi_setup(form.dump(), "n", {}, kept, error));
   CHECK_EQ(std::string(kept.server), std::string("ws://100.71.189.23:8765/gadget"));  // untouched on failure
 }
 
@@ -5391,10 +5496,457 @@ TEST("app: wifi saves, lists, joins and forgets networks without showing passwor
   CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("Phone"));
   CHECK(!r.fake.kv.count("wifi_pass"));
   CHECK_EQ(r.app.console(R"(wifi forget "My Home")"), std::string("@ok wifi forget"));
-  CHECK_EQ(changed, std::vector<std::string>({"wifi_nets", "wifi_nets", "wifi_nets", "wifi_nets"}));
+  CHECK_EQ(changed, std::vector<std::string>({"wifi_nets", "wifi_nets", "wifi_join", "wifi_nets"}));
   CHECK_EQ(r.app.console("wifi forget Elsewhere"), std::string("@error no saved network Elsewhere"));
   CHECK_EQ(r.app.console("wifi join Elsewhere"), std::string("@error no saved network Elsewhere"));
   CHECK_EQ(changed.size(), size_t(4));
+}
+
+TEST("app: wifi move puts a network at a position, over USB only") {
+  Rig r;
+  std::vector<std::string> changed;
+  for (const char* ssid : {"Home", "Work", "Phone"}) r.app.console(std::string("wifi add ") + ssid + " password1");
+  r.app.on_setting_changed = [&](std::string_view key) { changed.emplace_back(key); };
+  auto order = [&] {
+    Value v;
+    CHECK(hg::json::parse(r.app.console("wifi list").substr(6), v));
+    std::string out;
+    for (size_t i = 0; i < v["networks"].size(); ++i) out += v["networks"][i]["ssid"].as_string() + " ";
+    return out;
+  };
+  CHECK_EQ(r.app.console("wifi move Phone 1"), std::string("@ok wifi move"));
+  CHECK_EQ(order(), std::string("Phone Home Work "));
+  CHECK_EQ(r.app.console("wifi move Phone 3"), std::string("@ok wifi move"));
+  CHECK_EQ(order(), std::string("Home Work Phone "));
+  CHECK_EQ(changed, std::vector<std::string>({"wifi_nets", "wifi_nets"}));
+  for (const char* bad : {"0", "4", "-1", "x", "1x", "11"})
+    CHECK_EQ(r.app.console(std::string("wifi move Home ") + bad), std::string("@error position must be 1..3"));
+  CHECK_EQ(r.app.console("wifi move Elsewhere 1"), std::string("@error no saved network Elsewhere"));
+  CHECK(r.app.console("wifi move Home").rfind("@error usage", 0) == 0);
+  r.app.phone_authorized = [](uint32_t) { return true; };
+  CHECK_EQ(r.app.console("wifi move Phone 1", false, 1), std::string("@error Wi-Fi configuration requires USB"));
+  CHECK_EQ(order(), std::string("Home Work Phone "));
+  CHECK_EQ(changed.size(), size_t(2));
+}
+
+TEST("app: a Wi-Fi network that doesn't lead to Hermes is named, and TALK asks for the next") {
+  Rig r;
+  int asked = 0;
+  r.app.on_wifi_next = [&] { ++asked; };
+  r.app.begin();
+  r.app.on_network(true, "10.0.0.2");
+  r.advance(1500);
+  CHECK(r.app.awaiting_hermes());
+  CHECK(r.app.screen() == hg::Screen::Connecting);
+  r.app.on_button(hg::Button::Talk, true);  // nothing to say yet: TALK only says it isn't connected
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(asked, 0);
+  r.advance(1000);  // not the second half of a double press
+  r.app.set_wifi_wait("Cafe", 90);
+  CHECK_EQ(r.app.model().headline, std::string("Can't reach Hermes"));
+  CHECK(r.app.model().detail.rfind("Wi-Fi: Cafe\nNext Wi-Fi in 90 s", 0) == 0);
+  r.app.set_wifi_wait("Cafe", 0);
+  CHECK(r.app.model().detail.rfind("Wi-Fi: Cafe\nNo other usable Wi-Fi", 0) == 0);
+  r.app.on_button(hg::Button::Talk, true);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(asked, 1);
+  // Hermes answers: the message goes, and TALK talks again.
+  CHECK_EQ(r.app.server_answers(), 0u);
+  r.app.on_transport_open();
+  CHECK_EQ(r.app.server_answers(), 1u);
+  r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true})");
+  CHECK(!r.app.awaiting_hermes());
+  CHECK(r.app.screen() == hg::Screen::Ready);
+  r.advance(1000);
+  r.app.on_button(hg::Button::Talk, true);
+  CHECK(r.app.screen() == hg::Screen::Listening);
+  CHECK_EQ(asked, 1);
+}
+
+TEST("app: a tap asks for the next Wi-Fi network where touch talks") {
+  Rig r(Rig::touch_profile());
+  int asked = 0;
+  r.app.on_wifi_next = [&] { ++asked; };
+  r.app.begin();
+  r.app.on_network(true, "10.0.0.2");
+  r.advance(1500);
+  r.app.set_wifi_wait("Cafe", 90);
+  CHECK_EQ(r.app.model().hint, std::string("Tap: try next Wi-Fi"));
+  hg::TouchGestures touch(r.app);
+  touch.update(true, 100, 120, r.fake.clock);
+  touch.update(false, 100, 120, r.fake.clock + 50);
+  CHECK_EQ(asked, 1);
+}
+
+TEST("app: a change of Wi-Fi network waits for a recording, a question and the menu") {
+  Rig r;
+  r.bring_online(true);
+  r.advance(100);
+  CHECK(r.app.can_change_network());
+  r.app.console("settings");
+  CHECK(!r.app.can_change_network());
+  r.app.console("settings close");
+  CHECK(r.app.can_change_network());
+  r.server(R"({"type":"prompt","id":"p1","title":"Run it?","text":"ls"})");
+  CHECK(!r.app.can_change_network());
+  r.server(R"({"type":"prompt.close","id":"p1"})");
+  CHECK(r.app.can_change_network());
+  // A spoken reply: not while it plays, nor while it can be read.
+  r.server(R"({"type":"turn.start","turn":"a1"})");
+  r.server(R"({"type":"audio.start","stream":3,"rate":16000,"format":"pcm16"})");
+  r.server(R"({"type":"reply","turn":"a1","text":"It is sunny."})");
+  r.server(R"({"type":"turn.end","turn":"a1","outcome":"success"})");
+  CHECK(!r.app.can_change_network());
+  r.server(R"({"type":"audio.end","stream":3})");
+  r.advance(200);
+  CHECK(!r.app.can_change_network());
+  r.advance(120000);
+  CHECK(r.app.can_change_network());
+  r.app.wake_display();
+  r.app.on_button(hg::Button::Talk, true);
+  CHECK(!r.app.can_change_network());
+}
+
+TEST("app: a network change the user asked for goes ahead with settings open, but not when the device is busy") {
+  Rig r;
+  r.bring_online(true);
+  r.advance(100);
+  r.app.console("settings");
+  CHECK(r.app.can_change_network(true));
+  CHECK(!r.app.can_change_network());  // the automatic looks still wait for settings to close
+  r.server(R"({"type":"prompt","id":"p1","title":"Run it?","text":"ls"})");
+  CHECK(!r.app.can_change_network(true));
+  r.server(R"({"type":"prompt.close","id":"p1"})");
+  CHECK(r.app.can_change_network(true));
+  r.app.console("settings close");
+  r.server(R"({"type":"turn.start","turn":"a1"})");
+  CHECK(!r.app.can_change_network(true));
+  r.server(R"({"type":"reply","turn":"a1","text":"It is sunny."})");
+  r.server(R"({"type":"turn.end","turn":"a1","outcome":"success"})");
+  CHECK(!r.app.can_change_network(true));  // still on screen to be read
+  r.advance(120000);
+  CHECK(r.app.can_change_network(true));
+  r.app.on_wifi_setup = [] { return "Temporary setup network"; };
+  CHECK(r.app.start_wifi_setup());
+  CHECK(!r.app.can_change_network(true));
+}
+
+namespace {
+// Moves to the Wi-Fi networks item with a button, as a user does.
+bool to_wifi_networks(Rig& r, hg::Button step = hg::Button::Cancel) {
+  for (int i = 0; i < 60; ++i) {
+    const auto& m = r.app.model();
+    if (m.settings_sel >= 0 && m.settings[static_cast<size_t>(m.settings_sel)].label == "Wi-Fi networks") return true;
+    r.app.on_button(step, true);
+    r.app.on_button(step, false);
+  }
+  return false;
+}
+// The selected row's lines, with ordinary spaces.
+std::vector<std::string> lines_of(const std::string& body) {
+  std::vector<std::string> out(1);
+  for (size_t i = 0; i < body.size(); ++i) {
+    if (body[i] == '\n') out.emplace_back();
+    else if (body.compare(i, 2, "\xC2\xA0") == 0) out.back() += ' ', ++i;
+    else out.back() += body[i];
+  }
+  return out;
+}
+}  // namespace
+
+TEST("settings: Wi-Fi networks lists them in order, says where each is, and never shows a password") {
+  using State = hg::WifiPlace::State;
+  Rig r;
+  r.app.current_wifi = [] { return std::string("Home"); };
+  std::vector<hg::WifiPlace> places = {{State::Connected, -52}, {State::PassedOver, 0}, {State::InRange, -70}, {State::Away, 0}};
+  bool checking = false;
+  int checks = 0;
+  r.app.wifi_view = [&](const std::vector<std::string>& names) {
+    CHECK_EQ(names[0], std::string("Home"));
+    return hg::WifiView{checking, places};
+  };
+  r.app.on_wifi_check = [&] { ++checks; checking = true; };
+  for (const char* ssid : {"Home", "Work", "Shaun\xE2\x80\x99s iPhone", "Shed"})
+    CHECK_EQ(r.app.console(std::string("wifi add \"") + ssid + "\" secret-pass"), std::string("@ok wifi add"));
+  r.bring_online(true);
+  r.app.console("settings");
+  CHECK(to_wifi_networks(r));
+  CHECK_EQ(checks, 0);  // stepping to it scans nothing
+  const auto& m = r.app.model();
+  CHECK_EQ(m.settings[static_cast<size_t>(m.settings_sel)].value, std::string("Home"));
+  auto lines = lines_of(m.body);
+  CHECK_EQ(lines.size(), size_t(6));
+  CHECK(lines[1].rfind("1* Home ", 0) == 0 && lines[1].find(" -52 dBm") != std::string::npos);
+  CHECK(lines[2].rfind("2 Work ", 0) == 0 && lines[2].find(" skipped") != std::string::npos);
+  CHECK(lines[3].rfind("3 Shaun's", 0) == 0 && lines[3].find(" in range") != std::string::npos);
+  CHECK(lines[4].rfind("4 Shed ", 0) == 0 && lines[4].find(" away") != std::string::npos);
+  CHECK_EQ(lines[5], std::string("TALK: check again"));
+  r.app.on_button(hg::Button::Talk, true);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(checks, 1);
+  CHECK_EQ(lines_of(r.app.model().body)[5], std::string("Checking..."));
+  // The scan found a network higher in the order: the list stays open while it joins.
+  checking = false;
+  places[2].state = State::Joining;
+  r.app.on_network(false, "Joining Wi-Fi");
+  r.advance(1100);
+  CHECK(r.app.settings_open());
+  CHECK(lines_of(r.app.model().body)[3].find(" joining") != std::string::npos);
+  CHECK(r.app.console("wifi list").find(R"("state":"joining")") != std::string::npos);
+  places[2].state = State::InRange;
+  // The signal changes: the open item follows without a press.
+  places[0].rssi = -61;
+  r.advance(1100);
+  CHECK(lines_of(r.app.model().body)[1].find("-61 dBm") != std::string::npos);
+  CHECK(r.app.model().body.find("secret") == std::string::npos);
+  CHECK(r.app.console("wifi list").find("secret") == std::string::npos);
+  CHECK(r.app.console("wifi list").find(R"("state":"in_range","rssi":-70)") != std::string::npos);
+  // An edit over USB shows at once.
+  r.app.console("wifi forget Shed");
+  r.app.wifi_view = [&](const std::vector<std::string>&) { return hg::WifiView{}; };
+  r.advance(1100);
+  CHECK_EQ(lines_of(r.app.model().body).size(), size_t(5));
+}
+
+TEST("diag: says for each saved Wi-Fi network where it is and why it wasn't joined, without passwords") {
+  using State = hg::WifiPlace::State;
+  Rig r;
+  Value v;
+  CHECK(hg::json::parse(r.app.console("diag").substr(6), v));
+  CHECK(v["wifi_networks"].is_null());  // a board that can't tell
+  hg::WifiView view;
+  view.places = {{State::Connected, -52}, {State::InRange, -60, "reason 202 auth failed", 35}, {State::Away}, {State::PassedOver}};
+  r.app.wifi_view = [&](const std::vector<std::string>&) { return view; };
+  for (const char* ssid : {"Home", "Work", "Shauns iPhone", "Cafe"})
+    CHECK_EQ(r.app.console(std::string("wifi add \"") + ssid + "\" secret-pass"), std::string("@ok wifi add"));
+  std::string out = r.app.console("diag");
+  CHECK(out.find("secret") == std::string::npos);
+  CHECK(hg::json::parse(out.substr(6), v));
+  const Value& w = v["wifi_networks"];
+  CHECK_EQ(w["networks"].elements().size(), size_t(4));
+  CHECK(!w["scan_s_ago"].is_number());  // no scan yet
+  const Value& failed = w["networks"].elements()[1];
+  CHECK_EQ(failed["ssid"].as_string(), std::string("Work"));
+  CHECK_EQ(failed["state"].as_string(), std::string("in_range"));
+  CHECK_EQ(failed["error"].as_string(), std::string("reason 202 auth failed"));
+  CHECK_EQ(failed["error_s_ago"].as_int(), 35);
+  const Value& away = w["networks"].elements()[2];
+  CHECK_EQ(away["state"].as_string(), std::string("away"));
+  CHECK(away["error"].is_null() && away["error_s_ago"].is_null());
+  view.scan_s = 0;
+  CHECK(r.app.console("wifi list").find(R"("scan_s_ago":0)") != std::string::npos);
+}
+
+TEST("app: wifi jump asks for a saved network now and leaves the order alone") {
+  Rig r;
+  r.bring_online(true);
+  r.advance(100);
+  std::vector<std::string> asked;
+  int changed = 0;
+  for (const char* ssid : {"Home", "Shauns iPhone"})
+    CHECK_EQ(r.app.console(std::string("wifi add \"") + ssid + "\" secret-pass"), std::string("@ok wifi add"));
+  CHECK(r.app.console("wifi jump Home").rfind("@error", 0) == 0);  // a board without it
+  bool free = true;
+  r.app.on_wifi_jump = [&](const std::string& ssid) { asked.push_back(ssid); return free; };
+  r.app.on_setting_changed = [&](std::string_view) { ++changed; };
+  const std::string before = *r.fake.get("wifi_nets");
+  r.app.console("settings");  // open settings don't stop it
+  CHECK_EQ(r.app.console("wifi jump \"Shauns iPhone\""), std::string("@ok wifi jump"));
+  CHECK_EQ(r.app.console("wifi hex jump 486f6d65"), std::string("@ok wifi jump"));
+  CHECK(asked == std::vector<std::string>({"Shauns iPhone", "Home"}));
+  CHECK_EQ(r.app.console("wifi jump Office"), std::string("@error no saved network Office"));
+  CHECK(r.app.console("wifi jump").rfind("@error usage", 0) == 0);
+  CHECK(r.app.console("wifi jump Home 1").rfind("@error usage", 0) == 0);
+  r.app.console("settings close");
+  r.server(R"({"type":"prompt","id":"p1","title":"Run it?","text":"ls"})");
+  CHECK_EQ(r.app.console("wifi jump Home"), std::string("@error busy; try again in a moment"));
+  r.server(R"({"type":"prompt.close","id":"p1"})");
+  CHECK_EQ(asked.size(), size_t(2));
+  free = false;  // the port is busy: phone setup
+  CHECK_EQ(r.app.console("wifi jump Home"), std::string("@error busy; try again in a moment"));
+  CHECK_EQ(*r.fake.get("wifi_nets"), before);
+  CHECK_EQ(changed, 0);
+}
+
+TEST("app: the screen names the network being joined, also over the loss before it, and the longest name draws") {
+  for (const auto& size : {std::pair<int, int>{240, 135}, {240, 240}, {320, 240}}) {
+    Rig r;
+    r.fake.make_panel(size.first, size.second, false);
+    r.bring_online(true);
+    r.app.on_network(false, "Wi-Fi lost (reason 8 assoc leave, rssi -50)");
+    r.app.on_network(false, "Joining Shauns iPhone");
+    CHECK_EQ(r.app.model().detail, std::string("Joining Shauns iPhone"));
+    r.app.on_network(false, "Joining " + std::string(32, 'W'));
+    r.advance(100);
+    CHECK_EQ(r.app.model().detail, "Joining " + std::string(32, 'W'));
+  }
+}
+
+TEST("settings: Wi-Fi networks with none saved, off Wi-Fi, and on a board that can't tell") {
+  Rig r;
+  r.app.console("settings");
+  CHECK(!to_wifi_networks(r));  // no wifi_view: no such item
+  r.app.console("settings close");
+  r.app.wifi_view = [](const std::vector<std::string>&) { return hg::WifiView{}; };
+  r.app.console("settings");
+  CHECK(to_wifi_networks(r, hg::Button::Up));
+  CHECK_EQ(r.app.model().body, std::string("Not connected\nNo saved networks."));
+}
+
+TEST("settings: five long Wi-Fi names keep one line each on every panel") {
+  struct Size { int w, h; bool round; };
+  for (const Size size : {Size{240, 135, false}, Size{240, 240, false}, Size{240, 240, true}, Size{320, 240, false},
+                          Size{360, 360, true}, Size{466, 466, true}, Size{800, 480, false}}) {
+    Rig r;
+    r.fake.make_panel(size.w, size.h, size.round);
+    r.app.wifi_view = [](const std::vector<std::string>& names) {
+      return hg::WifiView{false, std::vector<hg::WifiPlace>(names.size(), {hg::WifiPlace::State::InRange, -70})};
+    };
+    for (int i = 0; i < 5; ++i)
+      r.app.console("wifi add \"" + std::to_string(i) + " A network name with 32 bytes!\" password1");
+    r.app.begin();
+    r.app.console("settings");
+    CHECK(to_wifi_networks(r));
+    const auto lines = lines_of(r.app.model().body);
+    CHECK_EQ(lines.size(), size_t(7));
+    for (size_t i = 1; i < 6; ++i) CHECK(lines[i].size() == lines[1].size() && lines[i].find("in range") != std::string::npos);
+  }
+}
+
+TEST("app: wifi hex takes a network name the USB console can't") {
+  Rig r;
+  const std::string name = "Shaun\xE2\x80\x99s iPhone", phone_hex = "536861756ee2809973206950686f6e65";
+  CHECK_EQ(r.app.console("wifi add Home password1"), std::string("@ok wifi add"));
+  CHECK_EQ(r.app.console("wifi hex add " + phone_hex + " \"two words\""), std::string("@ok wifi add"));
+  CHECK(r.app.console("wifi list").find(name) != std::string::npos);
+  CHECK_EQ(r.app.console("wifi hex move " + phone_hex + " 1"), std::string("@ok wifi move"));
+  CHECK_EQ(r.fake.kv["wifi_ssid"], name);
+  CHECK_EQ(r.fake.kv["wifi_pass"], std::string("two words"));
+  CHECK_EQ(r.app.console("wifi hex forget " + phone_hex), std::string("@ok wifi forget"));
+  CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("Home"));
+  for (const char* bad : {"wifi hex add 5", "wifi hex add 5g", "wifi hex add 5A"})
+    CHECK_EQ(r.app.console(bad), std::string("@error the name must be lower-case hex"));
+  for (const char* bad : {"ff", "e280", "c080", "eda080", "f4908080", "4180"})
+    CHECK_EQ(r.app.console(std::string("wifi hex add ") + bad), std::string("@error the name must be UTF-8"));
+  CHECK_EQ(r.app.console("wifi hex add f09f8fa0"), std::string("@ok wifi add"));  // an emoji
+  CHECK(r.app.console("wifi hex add").rfind("@error usage", 0) == 0);
+  CHECK(r.app.console("wifi hex").rfind("@error usage", 0) == 0);
+  r.app.phone_authorized = [](uint32_t) { return true; };
+  CHECK_EQ(r.app.console("wifi hex forget 486f6d65", false, 1), std::string("@error Wi-Fi configuration requires USB"));
+}
+
+namespace {
+// A paired device with three networks, on Home; `ask` sends a message and returns the answer.
+struct WifiRig : Rig {
+  WifiRig() {
+    app.wifi_view = [](const std::vector<std::string>& names) { return hg::WifiView{false, std::vector<hg::WifiPlace>(names.size())}; };
+    app.current_wifi = [] { return std::string("Home"); };
+    for (const char* ssid : {"Home", "Work", "a|b"}) app.console(std::string("wifi add ") + ssid + " secret-pass");
+  }
+  Value ask(const std::string& json) {
+    fake.sent.clear();
+    server(json);
+    const Value* got = fake.last("wifi");
+    CHECK(got != nullptr);
+    return got ? *got : Value();
+  }
+  std::string nonce() { return ask(R"({"type":"wifi","id":"n"})")["nonce"].as_string(); }
+  std::string edit(const std::string& nonce, const std::string& op, const std::string& ssid, const std::string& to,
+                   const std::string& signed_to) {
+    const std::string stored = fake.kv["device_key"];
+    std::vector<uint8_t> key;
+    CHECK(hg::crypto::base64_decode(stored, key));
+    return R"({"type":"wifi.edit","id":"e","op":")" + op + R"(","ssid":")" + ssid + "\"" + (to.empty() ? "" : ",\"to\":" + to) +
+           R"(,"mac":")" + hg::proto::wifi_mac(key.data(), key.size(), app.device_id(), nonce, op, signed_to, ssid) + "\"}";
+  }
+  std::string order() {
+    std::string out;
+    const Value v = ask(R"({"type":"wifi"})");
+    for (const auto& n : v["networks"].elements()) out += n["ssid"].as_string() + " ";
+    return out;
+  }
+};
+}  // namespace
+
+TEST("wifi.edit: Hermes lists, reorders and forgets networks, and never sees a password") {
+  WifiRig r;
+  r.bring_online(true);
+  CHECK_EQ(r.fake.last("hello") ? (*r.fake.last("hello"))["caps"]["wifi"].as_int() : 0, int64_t(1));
+  Value got = r.ask(R"({"type":"wifi","id":"w1"})");
+  CHECK(got["ok"].as_bool());
+  CHECK_EQ(got["id"].as_string(), std::string("w1"));
+  CHECK_EQ(got["current"].as_string(), std::string("Home"));
+  CHECK(got.dump().find("secret") == std::string::npos);
+  int changes = 0;
+  r.app.on_setting_changed = [&](std::string_view key) { CHECK_EQ(std::string(key), std::string("wifi_nets")); ++changes; };
+  got = r.ask(r.edit(got["nonce"].as_string(), "move", "a|b", "1", "1"));
+  CHECK(got["ok"].as_bool());
+  CHECK_EQ(got["networks"][0]["ssid"].as_string(), std::string("a|b"));
+  CHECK(got.dump().find("secret") == std::string::npos);
+  got = r.ask(r.edit(r.nonce(), "forget", "Work", "", ""));
+  CHECK(got["ok"].as_bool());
+  CHECK_EQ(r.order(), std::string("a|b Home "));
+  CHECK_EQ(changes, 2);
+}
+
+TEST("wifi.edit: refused without fresh proof of the device key, for exactly this change") {
+  WifiRig r;
+  r.bring_online(true);
+  const std::string denied = "the change isn't authorized with this device's key";
+  auto refused = [&](const std::string& json) {
+    const Value got = r.ask(json);
+    CHECK(!got["ok"].as_bool());
+    return got["error"].as_string();
+  };
+  CHECK_EQ(refused(R"({"type":"wifi.edit","op":"forget","ssid":"Work","mac":""})"), denied);  // never asked
+  CHECK_EQ(refused(r.edit(r.nonce(), "move", "Work", "1", "2")), denied);                       // another position
+  const std::string nonce = r.nonce();
+  const std::string good = r.edit(nonce, "move", "Work", "1", "1");
+  CHECK(r.ask(good)["ok"].as_bool());
+  CHECK_EQ(refused(good), denied);  // sent again
+  const std::string late = r.edit(r.nonce(), "move", "Work", "3", "3");
+  r.advance(31000);
+  r.server(R"({"type":"ping"})");
+  CHECK_EQ(refused(late), denied);
+  // A wrong try uses the nonce up.
+  const std::string once = r.nonce();
+  CHECK_EQ(refused(R"({"type":"wifi.edit","op":"forget","ssid":"Work","mac":"AAAA"})"), denied);
+  CHECK_EQ(refused(r.edit(once, "forget", "Work", "", "")), denied);
+  // Authorized, but not a change the device makes.
+  CHECK(refused(r.edit(r.nonce(), "forget", "Home", "", "")).find("is on this network") != std::string::npos);
+  CHECK_EQ(refused(r.edit(r.nonce(), "add", "New", "", "")), std::string("unknown change"));
+  CHECK_EQ(refused(r.edit(r.nonce(), "join", "Work", "", "")), std::string("unknown change"));
+  CHECK_EQ(refused(r.edit(r.nonce(), "move", "Work", "9", "9")), std::string("position must be 1..3"));
+  CHECK_EQ(refused(r.edit(r.nonce(), "forget", "Elsewhere", "", "")), std::string("no saved network Elsewhere"));
+  CHECK_EQ(r.order(), std::string("Work Home a|b "));
+}
+
+TEST("wifi.edit: refused while a firmware update runs") {
+  FakeUpdater upd;
+  WifiRig r;
+  r.hal.updater = &upd;
+  r.bring_online(true);
+  const std::string nonce = r.nonce();
+  OtaServer update(r, 40000);
+  CHECK(!update.offer().empty());
+  const Value got = r.ask(r.edit(nonce, "forget", "Work", "", ""));
+  CHECK_EQ(got["error"].as_string(), std::string("a firmware update is running"));
+}
+
+TEST("wifi.edit: nothing for a device that isn't paired, and read-only through the phone") {
+  WifiRig r;
+  r.bring_online(false);
+  const Value got = r.ask(R"({"type":"wifi","id":"w1"})");
+  CHECK(!got["ok"].as_bool());
+  CHECK(got["networks"].is_null());
+  WifiRig p;
+  p.bring_online(true);
+  const std::string nonce = p.nonce();
+  p.fake.via_phone = true;
+  CHECK(!p.ask(p.edit(nonce, "forget", "Work", "", ""))["ok"].as_bool());  // with a nonce that was still good
+  CHECK(p.ask(R"({"type":"wifi"})")["nonce"].is_null());
+  CHECK_EQ(p.order(), std::string("Home Work a|b "));
 }
 
 TEST("app: wifi refuses bad networks, a sixth network and malformed commands") {

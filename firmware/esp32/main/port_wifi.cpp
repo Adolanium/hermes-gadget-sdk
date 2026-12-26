@@ -1,7 +1,8 @@
 // Station changes run on the app task. IDF callbacks only post link events.
 #include "port.hpp"
+#include "hg/i18n.hpp"
 
-#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -19,6 +20,7 @@ namespace hgp {
 namespace {
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 esp_netif_t* station() { return esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"); }
+std::atomic<int> g_lost_reason{0};  // of the last disconnect event
 }
 
 void Wifi::begin(NvsStorage& storage, bool radio_powered) {
@@ -47,7 +49,7 @@ void Wifi::begin(NvsStorage& storage, bool radio_powered) {
 }
 
 void Wifi::hold_while_attempting() {
-  const bool want = retry_.attempting();
+  const bool want = retry_.attempting() || look_ != Look::None;
   if (!attempt_lock_ || want == attempt_held_) return;
   attempt_held_ = want;
   // Tell the touch task first, so it is back on its INT edge before the chip stays awake.
@@ -65,7 +67,9 @@ void Wifi::retry_now() {
   retry_.retry_now(now_ms());
 }
 
-bool Wifi::configure(const std::string& ssid, const std::string& password, const hg::WifiFastAp* aim) {
+bool Wifi::configure(const std::string& ssid, const std::string& password, const hg::WifiFastAp* aim,
+                     uint8_t channel) {
+  if (ssid.empty() || ssid.size() > 32 || password.size() > 64) return false;
   wifi_config_t cfg = {};
   std::memcpy(cfg.sta.ssid, ssid.data(), ssid.size());
   std::memcpy(cfg.sta.password, password.data(), password.size());
@@ -78,6 +82,8 @@ bool Wifi::configure(const std::string& ssid, const std::string& password, const
     cfg.sta.bssid_set = true;
     std::memcpy(cfg.sta.bssid, aim->bssid, sizeof(cfg.sta.bssid));
     cfg.sta.channel = aim->channel;
+  } else {
+    cfg.sta.channel = channel;  // where the driver's own scan starts; 0: no hint
   }
   if (esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK) return false;
   ssid_ = ssid;
@@ -139,37 +145,74 @@ void Wifi::forget_unsaved_ap() {
   if (fast_.forget()) storage_->erase(hg::WifiFastJoin::kStorageKey);
 }
 
-void Wifi::join(const std::string& ssid, const std::string& password) {
+void Wifi::leave() {
+  // Either posts a disconnect event, which isn't the next attempt's failure.
+  const bool busy = link_up_ || (retry_.attempting() && !scanning_);
+  fast_.failed();  // nor is the next attempt the quick one
   configured_ = false;
-  if (scanning_) esp_wifi_scan_stop();
+  if (scanning_ || look_ != Look::None) esp_wifi_scan_stop();
   scanning_ = false;
-  retry_.connected();  // nothing pending until this join is under way
+  look_ = Look::None;
+  scan_misses_ = 0;
+  retry_.connected();  // nothing pending until the next join is under way
   hold_while_attempting();
+  wifi_ap_record_t ap = {};
+  leaving_ = busy || esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
   esp_wifi_disconnect();
   link_up_ = false;
   ssid_.clear();
   password_.clear();
+}
+
+void Wifi::search() {
+  const bool stopped = scanning_ || look_ != Look::None;
+  leave();
+  configured_ = true;
+  events::post(EventType::NetDown, "Joining Wi-Fi", 13);
+  const uint32_t now = now_ms();
+  retry_.started(now);
+  // A stopped scan still reports, with nothing in it: let that pass before the next one.
+  if (stopped) retry_.start_failed(now);
+  else attempt(now);
+  hold_while_attempting();
+}
+
+void Wifi::join(const std::string& ssid, const std::string& password) {
+  leave();
   if (ssid.empty() || ssid.size() > 32 || password.size() > 64) {
     events::post(EventType::NetDown, "Wi-Fi not configured", 20);
     return;
   }
   if (!configure(ssid, password, fast_.aim(ssid))) return;
+  ESP_LOGI("hg.wifi", "joining %s", ssid.c_str());
   configured_ = true;
   events::post(EventType::NetDown, "Joining Wi-Fi", 13);
+  say_joining();
   retry_.started(now_ms());
   if (esp_wifi_connect() != ESP_OK) retry_.start_failed(now_ms());
   hold_while_attempting();
 }
 
-void Wifi::reconfigure() {
+void Wifi::reconfigure(bool first) {
   if (!radio_) return;
   save_failed_ = false;  // this join uses saved settings, not the rejected trial
+  list_saved_ = false;
+  if (joining_ && http_) {  // the page's join ends here, also when the list changed over USB meanwhile
+    std::lock_guard<std::mutex> lock(setup_mutex_);
+    setup_state_ = "failed";
+    accepting_setup_ = true;
+  }
   joining_ = false;
   candidate_ = {};
   networks_ = hg::WifiNetworks::load(*storage_);
   if (networks_.dirty()) networks_.save(*storage_);
   forget_unsaved_ap();
-  pick_.reset(networks_.size());
+  if (networks_.size() > 1 && !first) {
+    pick_.reset(networks_.size());
+    search();
+    return;
+  }
+  pick_.reset(networks_.size(), 0);
   // With nothing saved, the network built into the firmware (if any).
   const std::string ssid = networks_.empty() ? CONFIG_HG_DEFAULT_WIFI_SSID : networks_.all()[0].ssid;
   const std::string pass = networks_.empty() ? CONFIG_HG_DEFAULT_WIFI_PASSWORD : networks_.all()[0].password;
@@ -177,29 +220,55 @@ void Wifi::reconfigure() {
   join(ssid, pass);
 }
 
-void Wifi::networks_changed() {
+void Wifi::networks_changed(bool first) {
   if (!radio_) return;
+  if (http_) outdate_setup_page();
   networks_ = hg::WifiNetworks::load(*storage_);
   if (networks_.dirty()) networks_.save(*storage_);
   forget_unsaved_ap();
-  // On the device's network, the device has moved it first (connected()).
-  const bool on_first = !save_failed_ && link_up_ && !networks_.empty() && networks_.all()[0].ssid == ssid_ &&
-                        networks_.all()[0].password == password_;
-  if (on_first) pick_.reset(networks_.size());
-  else reconfigure();
+  const size_t at = networks_.find(ssid_);
+  // The network built into the firmware isn't in the list; saving another one leaves it alone.
+  const bool still_saved = at < networks_.size() ? networks_.all()[at].password == password_
+                                                 : ssid_ == CONFIG_HG_DEFAULT_WIFI_SSID;
+  if (!save_failed_ && link_up_ && still_saved && (!first || at == 0)) pick_.reset(networks_.size(), at);
+  else reconfigure(first);
+}
+
+void Wifi::say_joining() {
+  const std::string text = "Joining " + hg::i18n::fold_to_font(ssid_);
+  events::post(EventType::NetDown, text.data(), text.size());
+}
+
+// Kept for `diag` and `wifi list`. The line that the link was lost doesn't name the network.
+void Wifi::join_failed(const std::string& why) {
+  ESP_LOGW("hg.wifi", "joining %s failed: %s", ssid_.c_str(), why.c_str());
+  fails_.failed(ssid_, why, now_ms());
 }
 
 void Wifi::disconnected() {
   wait_disconnect_ = false;
+  const bool lost = link_up_;
   link_up_ = false;
-  if (configured_) {
+  if (look_ != Look::None) {
+    look_ = Look::None;
+    esp_wifi_scan_stop();
+  }
+  // Our own leave(), or a link that went while a scan already looks for the next: no attempt failed.
+  if (leaving_ || scanning_) {
+    leaving_ = false;
+    if (retry_.attempting() && !scanning_) say_joining();  // over this event's "Wi-Fi lost"
+  } else if (configured_) {
     if (fast_.failed()) {
       // The fast join didn't work: join normally at once, without counting it against
       // the network or lengthening the battery backoff.
+      ESP_LOGI("hg.wifi", "quick join of %s failed, joining normally", ssid_.c_str());
       retry_.lost(now_ms(), false);
       retry_.retry_now(now_ms());
     } else {
-      pick_.failed();
+      if (!lost) {
+        pick_.failed(now_ms());
+        if (!joining_) join_failed(hg::WifiFails::reason(g_lost_reason));  // not phone setup's new password
+      }
       retry_.lost(now_ms(), on_battery && on_battery());
     }
   }
@@ -214,13 +283,18 @@ bool Wifi::connected(hg::App& app) {
       std::strncmp(reinterpret_cast<const char*>(ap.ssid), ssid_.c_str(), sizeof(ap.ssid)) != 0) return false;
   retry_.connected();
   pick_.connected();
+  fails_.joined(ssid_);
   hold_while_attempting();
-  link_up_ = true;
-  remember_ap();
-  if (!joining_ && networks_.joined(ssid_)) {
-    networks_.save(*storage_);
-    pick_.reset(networks_.size());
+  if (!link_up_) {  // not a renewed lease
+    return_.looked(now_ms());
+    reach_.joined(now_ms());
+    answers_at_join_ = app.server_answers();
   }
+  link_up_ = true;
+  leaving_ = false;
+  scan_misses_ = 0;
+  remember_ap();
+  if (!joining_ && networks_.joined(ssid_)) networks_.save(*storage_);
   if (!joining_) return true;
   const bool saved = app.save_wifi_setup(candidate_);
   candidate_ = {};
@@ -238,7 +312,7 @@ bool Wifi::connected(hg::App& app) {
     return false;
   }
   networks_ = hg::WifiNetworks::load(*storage_);
-  pick_.reset(networks_.size());
+  pick_.reset(networks_.size(), networks_.find(ssid_));
   setup_status("connected");
   close_at_ = now_ms() + 10000;
   esp_netif_ip_info_t station{};
@@ -249,9 +323,31 @@ bool Wifi::connected(hg::App& app) {
   return true;
 }
 
-void Wifi::provision(const hg::WifiCredentials& credentials) {
+void Wifi::list_networks(const hg::App& app) {
+  auto list = hg::json::Value::object();
+  app.add_wifi_networks(list);
+  std::lock_guard<std::mutex> lock(setup_mutex_);
+  setup_list_ = list["networks"];
+}
+
+void Wifi::provision(hg::App& app, const hg::WifiCredentials& credentials) {
   if (!radio_) return;
   if (!http_ || joining_) return;
+  if (!credentials.ssid[0]) {  // a new list and nothing to try: this connection stays until setup closes
+    const bool saved = app.save_wifi_setup(credentials);
+    if (saved) {
+      networks_ = hg::WifiNetworks::load(*storage_);
+      pick_.reset(networks_.size(), networks_.find(ssid_));
+      list_saved_ = true;
+      list_networks(app);
+      outdate_setup_page(true);  // setup stays open for another save
+      return;
+    }
+    std::lock_guard<std::mutex> lock(setup_mutex_);
+    setup_state_ = "save_failed";
+    accepting_setup_ = true;
+    return;
+  }
   save_failed_ = false;
   candidate_ = credentials;
   wifi_ap_record_t ap = {};
@@ -275,26 +371,170 @@ void Wifi::tick(hg::App& app, uint32_t now) {
   }
   if (joining_ && now - trial_at_ >= 30000) {
     reconfigure();
-    setup_status("failed");
-    std::lock_guard<std::mutex> lock(setup_mutex_);
-    accepting_setup_ = true;
   }
   if (http_ && (static_cast<int32_t>(now - setup_until_) >= 0 ||
                 (close_at_ && static_cast<int32_t>(now - close_at_) >= 0))) app.close_wifi_setup();
-  if (configured_ && retry_.due(now)) attempt(now);
+  if (http_ && now - setup_listed_at_ >= 1000) {
+    setup_listed_at_ = now;
+    list_networks(app);
+  }
+  const bool running = retry_.attempting();
+  if (configured_ && (joining_ || !list_saved_) && retry_.due(now)) {
+    if (running) {  // due with one still running: it gave no answer
+      if (scanning_) {
+        ++scan_misses_;
+        scanning_ = false;
+        esp_wifi_scan_stop();
+        retry_.start_failed(now);  // as in search()
+      } else {
+        if (!fast_.failed()) {
+          pick_.failed(now);
+          wifi_ap_record_t ap = {};
+          if (!joining_) join_failed(esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? "no IP address in 20 s" : "no answer in 20 s");
+        }
+        leaving_ = false;
+        // A scan can't start while the station is still trying.
+        if (!joining_ && pick_.should_scan()) esp_wifi_disconnect();
+      }
+    }
+    if (retry_.attempting()) attempt(now);
+  }
+  look_around(app, now);
   hold_while_attempting();
   apply_power_save(now, app);
+}
+
+void Wifi::look_around(hg::App& app, uint32_t now) {
+  if (look_ != Look::None && now - look_at_ >= hg::WifiRetry::kAttemptTimeoutMs) {
+    esp_wifi_scan_stop();  // never finished
+    end_look(now);
+  }
+  if (!link_up_ || joining_ || networks_.size() < 2) {
+    app.set_wifi_wait("", hg::WifiReach::kQuiet);
+    return;
+  }
+  reach_.tick(now, app.server_answers() != answers_at_join_, http_ || !app.awaiting_hermes());
+  app.set_wifi_wait(ssid_, reach_.says(now));
+  if (look_ != Look::None || http_ || !app.can_change_network()) return;
+  const size_t at = pick_.current();
+  if (reach_.due(now)) look_ = Look::Other;
+  else if (at != hg::WifiPick::kNone && at > 0 && return_.due(now, on_battery && on_battery(), app.used_at()))
+    look_ = Look::Better;
+  else return;
+  look_at_ = now;
+  wifi_scan_config_t scan = {};
+  if (esp_wifi_scan_start(&scan, false) != ESP_OK) end_look(now);
+}
+
+// Stays on this network. A look for any other one that didn't get to choose comes again soon.
+void Wifi::end_look(uint32_t now) {
+  if (look_ == Look::Other) reach_.later(now);
+  if (look_ != Look::Check) return_.looked(now);
+  look_ = Look::None;
+}
+
+void Wifi::check() {
+  if (look_ == Look::Better) look_ = Look::Check;  // the scan that runs will do
+  if (!radio_ || joining_ || http_ || scanning_ || look_ != Look::None) return;
+  if (!link_up_) {  // the next attempt scans
+    retry_now();
+    return;
+  }
+  wifi_scan_config_t scan = {};
+  if (esp_wifi_scan_start(&scan, false) != ESP_OK) return;
+  look_ = Look::Check;
+  look_at_ = now_ms();
+  hold_while_attempting();
+}
+
+hg::WifiView Wifi::view(const std::vector<std::string>& names) const {
+  using State = hg::WifiPlace::State;
+  constexpr uint32_t kFreshMs = 5 * 60 * 1000;  // an older scan says nothing about now
+  const uint32_t now = now_ms();
+  const bool fresh = scanned_ && now - seen_at_ < kFreshMs;
+  hg::WifiView out;
+  out.checking = scanning_ || look_ != Look::None;
+  if (scanned_) out.scan_s = static_cast<int>((now - seen_at_) / 1000);
+  for (const auto& name : names) {
+    hg::WifiPlace place;
+    wifi_ap_record_t ap = {};
+    if (link_up_ && name == ssid_) {
+      place.state = State::Connected;
+      if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) place.rssi = ap.rssi;
+    } else if (name == ssid_ && retry_.attempting() && !scanning_) {
+      place.state = State::Joining;
+    } else if (pick_.passed_over(networks_.find(name), now)) {
+      place.state = State::PassedOver;
+    } else if (fresh) {
+      place.state = State::Away;
+      for (const auto& s : seen_)
+        if (s.first == name) place = {State::InRange, s.second};
+    }
+    if (const auto* fail = fails_.of(name)) {
+      place.error = fail->why;
+      place.error_s = (now - fail->at) / 1000;
+    }
+    out.places.push_back(place);
+  }
+  return out;
+}
+
+void Wifi::next_network() {
+  if (!link_up_ || joining_ || networks_.size() < 2) return;
+  ESP_LOGI("hg.wifi", "leaving %s: the next network was asked for", ssid_.c_str());
+  pick_.pass_over(now_ms());
+  search();
+}
+
+void Wifi::move_to(size_t index, uint8_t channel, bool fast) {
+  leave();
+  pick_.take(index);
+  configured_ = true;
+  events::post(EventType::NetDown, "Joining Wi-Fi", 13);
+  retry_.started(now_ms());
+  try_network(index, channel, fast);
+  hold_while_attempting();
+}
+
+bool Wifi::jump(const std::string& ssid) {
+  const size_t at = networks_.find(ssid);
+  if (!radio_ || joining_ || http_ || at == networks_.size()) return false;
+  if (link_up_ && ssid == ssid_) return true;
+  ESP_LOGI("hg.wifi", "joining %s: asked for by name", ssid.c_str());
+  fails_.joined(ssid);  // what is said next is about this try
+  pick_.ask(at);
+  move_to(at, 0, false);
+  if (!retry_.attempting()) fails_.failed(ssid, "could not start", now_ms());
+  return true;
+}
+
+std::vector<std::string> Wifi::saved_names() const {
+  std::vector<std::string> names;
+  for (const auto& w : networks_.all()) names.push_back(w.ssid);
+  return names;
 }
 
 void Wifi::attempt(uint32_t now) {
   scanning_ = false;
   // Not while a phone setup tries its network.
   if (!joining_ && pick_.should_scan()) {
-    wifi_scan_config_t scan = {};
-    if (esp_wifi_scan_start(&scan, false) == ESP_OK) {
-      scanning_ = true;  // scan_done() makes the attempt
+    if (scan_misses_ < 2) {
+      wifi_scan_config_t scan = {};
+      scanning_ = esp_wifi_scan_start(&scan, false) == ESP_OK;  // scan_done() makes the attempt
+      if (scanning_) return;
+      ++scan_misses_;
+      retry_.start_failed(now);
       return;
     }
+    scan_misses_ = 0;
+    try_network(pick_.choose(saved_names(), {}, now), 0, false);  // no scan to go by: the next in turn
+    return;
+  }
+  // Leaving the network built into the firmware for the only saved one.
+  if (!joining_ && networks_.size() == 1 && ssid_ != networks_.all()[0].ssid) {
+    pick_.reset(1, 0);
+    try_network(0, 0, false);
+    return;
   }
   // Fast while the last access point hasn't failed since the last join; otherwise drop the aim.
   const hg::WifiFastAp* aim = joining_ ? nullptr : fast_.aim(ssid_);
@@ -302,32 +542,89 @@ void Wifi::attempt(uint32_t now) {
     retry_.start_failed(now);
     return;
   }
+  say_joining();
   if (esp_wifi_connect() != ESP_OK) retry_.start_failed(now);
 }
 
-void Wifi::scan_done() {
+void Wifi::scan_done(const hg::App& app) {
   uint16_t found = 0;
   esp_wifi_scan_get_ap_num(&found);
-  std::vector<wifi_ap_record_t> records(std::min<uint16_t>(found, 20));
-  uint16_t count = static_cast<uint16_t>(records.size());
-  if (count) esp_wifi_scan_get_ap_records(&count, records.data());  // frees the scan's list
-  else esp_wifi_clear_ap_list();
-  if (!scanning_ || !configured_ || joining_ || networks_.empty()) return;
-  scanning_ = false;
-  std::vector<std::string> saved;
-  for (const auto& w : networks_.all()) saved.push_back(w.ssid);
-  std::vector<hg::WifiPick::Seen> seen;
-  for (uint16_t i = 0; i < count; ++i) {
-    const char* name = reinterpret_cast<const char*>(records[i].ssid);
-    seen.push_back({std::string_view(name, strnlen(name, sizeof(records[i].ssid))), records[i].rssi});
-  }
-  const hg::WifiNetwork& next = networks_.all()[pick_.choose(saved, seen)];
-  ESP_LOGI("hg.wifi", "scan saw %u networks, trying %s", static_cast<unsigned>(found), next.ssid.c_str());
-  if ((next.ssid != ssid_ || next.password != password_ || aimed_) && !configure(next.ssid, next.password)) {
-    retry_.start_failed(now_ms());
+  const Look look = look_;
+  if ((!scanning_ && look == Look::None) || !configured_ || joining_ || list_saved_ || networks_.empty()) {
+    look_ = Look::None;
+    esp_wifi_clear_ap_list();
     return;
   }
-  if (esp_wifi_connect() != ESP_OK) retry_.start_failed(now_ms());
+  scanning_ = false;
+  scan_misses_ = 0;
+  // Every access point, one record at a time: a weak saved network can be far down a long list.
+  const std::vector<std::string> saved = saved_names();
+  struct Best {
+    int8_t rssi = -128;
+    uint8_t channel = 0;
+    bool cached = false;  // it is the access point last joined
+  };
+  std::vector<Best> best(saved.size());
+  const auto& cached = fast_.cached();
+  wifi_ap_record_t ap;
+  while (esp_wifi_scan_get_ap_record(&ap) == ESP_OK) {
+    const char* name = reinterpret_cast<const char*>(ap.ssid);
+    const size_t at = networks_.find(std::string_view(name, strnlen(name, sizeof(ap.ssid))));
+    if (at == networks_.size()) continue;
+    if (best[at].channel && ap.rssi <= best[at].rssi) continue;
+    best[at].rssi = ap.rssi;
+    best[at].channel = ap.primary;
+    best[at].cached = cached && cached->ssid == saved[at] && !std::memcmp(cached->bssid, ap.bssid, sizeof(ap.bssid));
+  }
+  esp_wifi_clear_ap_list();
+  std::vector<hg::WifiPick::Seen> seen;
+  for (size_t i = 0; i < saved.size(); ++i)
+    if (best[i].channel) seen.push_back({saved[i], best[i].rssi});
+  const uint32_t now = now_ms();
+  seen_.clear();
+  for (const auto& s : seen) seen_.emplace_back(std::string(s.ssid), s.rssi);
+  seen_at_ = now;
+  scanned_ = true;
+  size_t next = hg::WifiPick::kNone;
+  if (look != Look::None) {
+    std::string where;
+    for (size_t i = 0; i < saved.size(); ++i)
+      where += (i ? ", " : "") + saved[i] + (best[i].channel ? " " + std::to_string(best[i].rssi) + " dBm" : " not seen");
+    ESP_LOGI("hg.wifi", "scan saw %u networks: %s", static_cast<unsigned>(found), where.c_str());
+    end_look(now);
+    // Something may have started meanwhile: then the next look decides.
+    if (!link_up_ || http_ || !app.can_change_network(look == Look::Check)) return;
+    next = look == Look::Other ? pick_.other(saved, seen, now, reach_.again()) : pick_.better(saved, seen, now);
+    if (next == hg::WifiPick::kNone) {
+      if (look == Look::Other) reach_.alone(now);
+      return;
+    }
+    ESP_LOGI("hg.wifi", "leaving %s for %s: %s", ssid_.c_str(), saved[next].c_str(),
+             look == Look::Other ? "no way to Hermes here" : "it comes first");
+    if (look == Look::Other) pick_.pass_over(now);
+    move_to(next, best[next].channel, best[next].cached);
+    return;
+  }
+  next = pick_.choose(saved, seen, now);
+  if (next < saved.size())
+    ESP_LOGI("hg.wifi", "scan saw %u networks, trying %s (%s)", static_cast<unsigned>(found), saved[next].c_str(),
+             best[next].channel ? "in range" : "not seen");
+  try_network(next, next < saved.size() ? best[next].channel : 0, next < saved.size() && best[next].cached);
+}
+
+void Wifi::try_network(size_t index, uint8_t channel, bool fast) {
+  const uint32_t now = now_ms();
+  if (index >= networks_.size()) {
+    retry_.start_failed(now);
+    return;
+  }
+  const hg::WifiNetwork& next = networks_.all()[index];
+  if (!configure(next.ssid, next.password, fast ? fast_.aim(next.ssid) : nullptr, channel)) {
+    retry_.start_failed(now);
+    return;
+  }
+  say_joining();
+  if (esp_wifi_connect() != ESP_OK) retry_.start_failed(now);
 }
 
 void Wifi::apply_power_save(uint32_t now, const hg::App& app) {
@@ -352,6 +649,7 @@ void Wifi::on_event(void*, const char* base, int32_t id, void* data) {
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
     ++association;  // independent of the best-effort queue post below
     auto* info = static_cast<wifi_event_sta_disconnected_t*>(data);
+    g_lost_reason = info ? info->reason : 0;
     // "Wi-Fi lost (reason 200 beacon timeout, rssi -78)": the reason and the signal when it went.
     const std::string detail = hg::link::wifi_lost(info ? info->reason : 0, info ? info->rssi : 0);
     ESP_LOGW("hg.wifi", "%s", detail.c_str());
