@@ -49,7 +49,7 @@
 
 | It says | Meaning |
 |---|---|
-| `away` | The last scan didn't see a network with exactly this name, so the gadget didn't try it. Check the name letter by letter, that the network is on, and that it uses 2.4 GHz. On an iPhone, turn on **Maximize Compatibility** and keep the **Personal Hotspot** screen open while the gadget looks for it |
+| `away` | The last scan didn't see a network with exactly this name, so the gadget normally doesn't try it. Check the name letter by letter, that the network is on, and that it uses 2.4 GHz. On an iPhone, turn on **Maximize Compatibility** and keep the **Personal Hotspot** screen open while the gadget looks for it |
 | `in range`, no failure | The scan saw it, and the gadget is on a network higher in the list or hasn't tried this one yet |
 | `last join failed`, with a reason | The gadget tried to join it and couldn't; see the reasons below |
 | `skipped for now`, with a reason | It failed twice, so another saved network goes first for an hour |
@@ -64,7 +64,7 @@ To try one now and see the result, run `hermes-gadget wifi jump "<name>" --port 
 | 202 `auth failed` | The access point refused the gadget. On WPA2 that comes before the password is checked, so it doesn't mean a wrong password; on WPA3 it can. It often comes once after a restart, while the access point still has the old connection, and the next try works |
 | `no IP address in 20 s` | It joined, but the network's DHCP server gave no address |
 
-After a restart the gadget first tries the access point it last used. When that fails, the log has `quick join of <name> failed, joining normally`, often after a `Wi-Fi lost` line. If `connected, ip` follows, nothing is wrong.
+After a restart with one saved network, or when the connection drops, the gadget first tries the access point it last used. When that fails, the log has `quick join of <name> failed, joining normally`, often after a `Wi-Fi lost` line. If `connected, ip` follows, nothing is wrong.
 
 ## Save a board report
 

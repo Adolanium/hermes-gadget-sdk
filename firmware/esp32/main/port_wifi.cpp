@@ -145,6 +145,9 @@ void Wifi::forget_unsaved_ap() {
 }
 
 void Wifi::leave() {
+  // Either posts a disconnect event, which isn't the next attempt's failure.
+  const bool busy = link_up_ || (retry_.attempting() && !scanning_);
+  fast_.failed();  // nor is the next attempt the quick one
   configured_ = false;
   if (scanning_ || look_ != Look::None) esp_wifi_scan_stop();
   scanning_ = false;
@@ -153,7 +156,7 @@ void Wifi::leave() {
   retry_.connected();  // nothing pending until the next join is under way
   hold_while_attempting();
   wifi_ap_record_t ap = {};
-  leaving_ = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+  leaving_ = busy || esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
   esp_wifi_disconnect();
   link_up_ = false;
   ssid_.clear();
@@ -249,7 +252,7 @@ void Wifi::disconnected() {
     } else {
       if (!lost) {
         pick_.failed(now_ms());
-        join_failed(hg::WifiFails::reason(g_lost_reason));
+        if (!joining_) join_failed(hg::WifiFails::reason(g_lost_reason));  // not phone setup's new password
       }
       retry_.lost(now_ms(), on_battery && on_battery());
     }
@@ -349,7 +352,7 @@ void Wifi::tick(hg::App& app, uint32_t now) {
         if (!fast_.failed()) {
           pick_.failed(now);
           wifi_ap_record_t ap = {};
-          join_failed(esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? "no IP address in 20 s" : "no answer in 20 s");
+          if (!joining_) join_failed(esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? "no IP address in 20 s" : "no answer in 20 s");
         }
         leaving_ = false;
         // A scan can't start while the station is still trying.
@@ -393,6 +396,7 @@ void Wifi::end_look(uint32_t now) {
 }
 
 void Wifi::check() {
+  if (look_ == Look::Better) look_ = Look::Check;  // the scan that runs will do
   if (!radio_ || joining_ || http_ || scanning_ || look_ != Look::None) return;
   if (!link_up_) {  // the next attempt scans
     retry_now();
@@ -459,12 +463,10 @@ bool Wifi::jump(const std::string& ssid) {
   if (!radio_ || joining_ || http_ || at == networks_.size()) return false;
   if (link_up_ && ssid == ssid_) return true;
   ESP_LOGI("hg.wifi", "joining %s: asked for by name", ssid.c_str());
-  const bool trying = retry_.attempting() && !scanning_;
   fails_.joined(ssid);  // what is said next is about this try
   pick_.ask(at);
   move_to(at, 0, false);
-  // Cutting an attempt short posts a disconnect event too, which isn't this one's failure.
-  if (trying) leaving_ = true;
+  if (!retry_.attempting()) fails_.failed(ssid, "could not start", now_ms());
   return true;
 }
 
