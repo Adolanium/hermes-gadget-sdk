@@ -1785,6 +1785,7 @@ A device refused for a gateway route has `"unpaired_reason": "routed"` in `statu
 | `wifi` / `wifi list` | The [saved Wi-Fi networks](#saved-wi-fi-networks) as `@wifi` JSON, without passwords |
 | `wifi add <ssid> [password]` | Save a network without joining it; leave out the password for an open network |
 | `wifi join <ssid>` | Move a saved network first and join it now |
+| `wifi jump <ssid>` | Join a saved network now without changing the order |
 | `wifi move <ssid> <position>` | Change a saved network's place in the order; 1 is tried first |
 | `wifi forget <ssid>` | Remove a saved network |
 | `phone` / `phone pair` / `phone pair close` / `phone forget` | On boards with Bluetooth: phone app state, open or close pairing, or remove every paired phone ([protocol](protocol.md#phone-app-over-bluetooth)) |
@@ -1828,7 +1829,7 @@ hermes-gadget wifi add "Home" --port /dev/cu.usbmodem101
 
 If several are listed, unplug the gadget and look again: its port is the one that goes away.
 
-- `hermes-gadget wifi add` asks for the password without showing it (a paste works) and takes names the console can't. `list`, `move`, `forget` and `join` take the same `--port`. An iPhone's hotspot name has a curly apostrophe (`’`), which is a different name from one with a straight `'`; copy it from the phone.
+- `hermes-gadget wifi add` asks for the password without showing it (a paste works) and takes names the console can't. `list`, `move`, `forget`, `join` and `jump` take the same `--port`. An iPhone's hotspot name has a curly apostrophe (`’`), which is a different name from one with a straight `'`; copy it from the phone.
 - Without a cable, `hermes gadget wifi list | move | forget <device> ...` on the Hermes computer shows and changes the order of a paired gadget's networks. It can't add one or forget the one in use.
 - The console itself takes printable ASCII only. `wifi hex <command> <name in hex> ...` takes any name, as UTF-8 bytes in lower-case hex.
 - Put a name or password with spaces in double quotes. Inside quotes, `\"` is a quote and `\\` a backslash.
@@ -1838,6 +1839,7 @@ If several are listed, unplug the gadget and look again: its port is the one tha
 - `tested` turns true once the device has joined the network with its saved password. Saving a new password for a network clears it again. `wifi add` does not check the password, so a network saved out of range shows `false` until the device first joins it.
 - With two or more saved, the device scans at startup and whenever the link drops, then joins the first network in the list that the scan saw, even if one lower down is stronger. It doesn't try a network the scan did not see while another saved one is in range. With one saved network it never scans first.
 - **Going back:** on a network that isn't first in the list, the device looks for one higher up and moves to it when its signal is good (-75 dBm or better). It does this only while idle: every five minutes when plugged in, and on battery once after each use; in both cases not until a minute after you last used it. A device lying unused on battery doesn't scan, so it stays on the hotspot until you use it again or the hotspot goes. A board that can't tell whether it is plugged in counts as plugged in. The connection to Hermes drops for a moment during the move. To move at once, select **Wi-Fi networks** in the settings menu (a tap, or TALK): it looks, and goes to a network higher in the list by the same rules, without the wait. It doesn't during a turn, a reply, an alarm, an update or phone setup.
+- **Jump:** `hermes-gadget wifi jump "Phone" --port <port>` joins a saved network now, also one that shows as `away` or is passed over, and prints whether it connected or why not. It tries once and leaves the order alone: if it fails, the device goes back to the order. If it works, *going back* still applies, so the device returns to a higher network later; `wifi join` puts the network first instead. On the console, `wifi jump` answers at once and `wifi list` has the result. It is refused during a turn, a reply, an alarm, an update or phone setup.
 - **Passed over:** a network that failed twice is skipped for an hour while another saved one is in range.
 - **No way to Hermes:** a network can accept the device and still not lead to Hermes, for example one with a login page. After 15 seconds the screen shows the network's name and a countdown. After two minutes the device passes that network over and joins another saved one in range, if there is one; otherwise it stays and looks again every 30 minutes, then also at networks it passed over. TALK, or a tap where touch talks, moves on at once. Once a network has led to Hermes, the device doesn't leave it when Hermes stops: then the network isn't at fault.
 - A hidden network doesn't show in a scan. The device tries it only when no saved network is visible: it then tries each in turn, with a scan in between.

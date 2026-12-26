@@ -154,6 +154,20 @@ TEST("wifi pick: it goes back only to an earlier network with a signal that will
   CHECK_EQ(p.better(kSaved, {{"Home", -40}}, kNow), hg::WifiPick::kNone);
 }
 
+TEST("wifi pick: a network asked for by name starts afresh, and after it fails the order decides again") {
+  hg::WifiPick p;
+  p.reset(kSaved.size(), 2);
+  p.pass_over(kNow);
+  CHECK(p.passed_over(2, kNow));
+  p.ask(2);
+  CHECK(!p.passed_over(2, kNow));
+  CHECK_EQ(p.current(), size_t(2));
+  p.failed(kNow);
+  CHECK_EQ(p.choose(kSaved, {{"Home", -80}, {"Phone", -40}}, kNow), size_t(0));
+  p.ask(7);  // not in the list
+  CHECK_EQ(p.current(), hg::WifiPick::kNone);
+}
+
 TEST("wifi pick: leaving a network that leads nowhere needs another usable one in range") {
   hg::WifiPick p;
   p.reset(kSaved.size(), 0);

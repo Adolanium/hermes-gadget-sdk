@@ -98,6 +98,11 @@ class WifiPick {
         if (i != current_ && best[i] != kUnseen && (pass || !passed_over(i, now))) return i;
     return kNone;
   }
+  // The user asks for this network: it becomes current and is no longer passed over.
+  void ask(size_t index) {
+    take(index);
+    if (current_ < states_.size()) states_[current_] = State{};
+  }
   void take(size_t index) { current_ = index < states_.size() ? index : kNone; }
 
  private:

@@ -167,6 +167,35 @@ def test_diag_and_wifi_list_say_why_a_network_is_not_joined(make_sim, monkeypatc
     assert "hunter2" not in saved.read_text(encoding="utf-8") + out
 
 
+@pytest.mark.parametrize("last, code, said", [
+    ({"current": "Shauns iPhone", "seen": {}}, 0, "connected to Shauns iPhone (0 dBm)"),
+    ({"seen": {}, "failed": {"Shauns iPhone": "reason 201 no AP found"}}, 1, "Shauns iPhone wasn't seen: reason 201 no AP found"),
+    ({"seen": {}, "failed": {"Shauns iPhone": "reason 202 auth failed"}}, 1, "joining Shauns iPhone failed: reason 202 auth failed"),
+    ({"seen": {}}, 1, "no result yet"),
+])
+def test_wifi_jump_waits_for_the_outcome(make_sim, monkeypatch, capsys, last, code, said):
+    board = _Board(make_sim("ws://127.0.0.1:9/gadget"))
+    for name in ("Home", "Shauns iPhone"):
+        assert _wifi(monkeypatch, board, "add", name, password="password1") == 0
+    board.sim.set_wifi({"joining": "Shauns iPhone", "seen": {}})
+    console, lists = board.sim.console, []
+
+    def answer(line):
+        if line == 'wifi "list"':
+            lists.append(line)
+            if len(lists) == 3:
+                board.sim.set_wifi(last)
+        return console(line)
+
+    monkeypatch.setattr(board.sim, "console", answer)
+    capsys.readouterr()
+    assert _wifi(monkeypatch, board, "jump", "Shauns iPhone") == code
+    shown = capsys.readouterr()
+    assert said in shown.out + shown.err and len(lists) >= 3
+    assert "password1" not in shown.out + shown.err
+    assert [n["ssid"] for n in json.loads(console("wifi list").removeprefix("@wifi "))["networks"]] == ["Home", "Shauns iPhone"]
+
+
 def test_wifi_command_says_when_a_name_is_wrong(make_sim, monkeypatch, capsys):
     board = _Board(make_sim("ws://127.0.0.1:9/gadget"))
     assert _wifi(monkeypatch, board, "add", "Shaun's iPhone", password="password1") == 0

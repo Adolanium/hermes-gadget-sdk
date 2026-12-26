@@ -444,6 +444,30 @@ void Wifi::next_network() {
   search();
 }
 
+void Wifi::move_to(size_t index, uint8_t channel, bool fast) {
+  leave();
+  pick_.take(index);
+  configured_ = true;
+  events::post(EventType::NetDown, "Joining Wi-Fi", 13);
+  retry_.started(now_ms());
+  try_network(index, channel, fast);
+  hold_while_attempting();
+}
+
+bool Wifi::jump(const std::string& ssid) {
+  const size_t at = networks_.find(ssid);
+  if (!radio_ || joining_ || http_ || at == networks_.size()) return false;
+  if (link_up_ && ssid == ssid_) return true;
+  ESP_LOGI("hg.wifi", "joining %s: asked for by name", ssid.c_str());
+  const bool trying = retry_.attempting() && !scanning_;
+  fails_.joined(ssid);  // what is said next is about this try
+  pick_.ask(at);
+  move_to(at, 0, false);
+  // Cutting an attempt short posts a disconnect event too, which isn't this one's failure.
+  if (trying) leaving_ = true;
+  return true;
+}
+
 std::vector<std::string> Wifi::saved_names() const {
   std::vector<std::string> names;
   for (const auto& w : networks_.all()) names.push_back(w.ssid);
@@ -537,13 +561,7 @@ void Wifi::scan_done(const hg::App& app) {
     ESP_LOGI("hg.wifi", "leaving %s for %s: %s", ssid_.c_str(), saved[next].c_str(),
              look == Look::Other ? "no way to Hermes here" : "it comes first");
     if (look == Look::Other) pick_.pass_over(now);
-    leave();
-    pick_.take(next);
-    configured_ = true;
-    events::post(EventType::NetDown, "Joining Wi-Fi", 13);
-    retry_.started(now);
-    try_network(next, best[next].channel, best[next].cached);
-    hold_while_attempting();
+    move_to(next, best[next].channel, best[next].cached);
     return;
   }
   next = pick_.choose(saved, seen, now);

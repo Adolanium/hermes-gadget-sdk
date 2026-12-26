@@ -976,6 +976,7 @@ extern "C" void app_main(void) {
   app.on_wifi_next = [] { g_wifi.next_network(); };
   app.wifi_view = [](const std::vector<std::string>& names) { return g_wifi.view(names); };
   app.on_wifi_check = [] { g_wifi.check(); };
+  app.on_wifi_jump = [](const std::string& ssid) { return g_wifi.jump(ssid); };
   app.on_diag = [](hg::json::Value& report) {
     hgp::diag::report(report);
     report.set("ota", g_updater.describe());

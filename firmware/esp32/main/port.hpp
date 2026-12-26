@@ -1019,6 +1019,9 @@ class Wifi {
   void scan_done(const hg::App& app);
   // Pass over the current network and join another saved one, now.
   void next_network();
+  // Join this saved network now, whatever the order; false during phone setup. One try: if it
+  // fails, the order decides again.
+  bool jump(const std::string& ssid);
   hg::WifiView view(const std::vector<std::string>& names) const;
   void check();  // the user asks: scan once for view(), and go to a network higher in the order
   // The network the device is on, or empty.
@@ -1045,6 +1048,7 @@ class Wifi {
   void join_failed(const std::string& why);
   void join(const std::string& ssid, const std::string& password);
   void search();  // scan, then join the first saved network in range
+  void move_to(size_t index, uint8_t channel, bool fast);  // leave this network for that one
   void look_around(hg::App& app, uint32_t now);
   void end_look(uint32_t now);
   // With `aim`, the station joins that access point on its channel without scanning. With

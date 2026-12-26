@@ -430,6 +430,8 @@ class App {
   std::function<WifiView(const std::vector<std::string>& names)> wifi_view;
   // Scan once, to bring wifi_view up to date, and move to a network higher in the order.
   std::function<void()> on_wifi_check;
+  // `wifi jump`: join this saved network now, whatever the order. False when the port can't.
+  std::function<bool(const std::string& ssid)> on_wifi_jump;
   // Adds the port's facts to the console's `diag` report: memory, reset reason,
   // radio, which drivers came up.
   std::function<void(json::Value& report)> on_diag;

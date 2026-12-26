@@ -310,6 +310,29 @@ def _wifi_state(network: dict) -> str:
     return ", ".join(s for s in said if s)
 
 
+def _wifi_jump_result(ser, ssid: str) -> int:
+    """Waits for the join `wifi jump` started and says how it ended."""
+    import json
+
+    for _ in range(45):  # a try takes up to 20 s
+        time.sleep(1)
+        reply = _serial_command(ser, "wifi list")
+        if not reply.startswith("@wifi "):
+            continue
+        network = next((n for n in json.loads(reply[len("@wifi "):])["networks"] if n["ssid"] == ssid), {})
+        if network.get("state") == "connected":
+            print(f"connected to {_shown(ssid)} ({_shown(network.get('rssi', '?'))} dBm)")
+            return 0
+        if network.get("error"):
+            why = _shown(network["error"])
+            print(f"{_shown(ssid)} wasn't seen: {why}" if why.startswith("reason 201 ") else
+                  f"joining {_shown(ssid)} failed: {why}", file=sys.stderr)
+            print("The gadget goes back to its networks in order.", file=sys.stderr)
+            return 1
+    print("no result yet; look again with: hermes-gadget wifi list", file=sys.stderr)
+    return 1
+
+
 def cmd_wifi(args) -> int:
     import json
 
@@ -335,6 +358,8 @@ def cmd_wifi(args) -> int:
                     reply = "this needs newer firmware on the gadget"
                 print(f"{command} failed: {_shown(reply.removeprefix('@error ')) or 'no answer'}", file=sys.stderr)
                 return 1
+            if command == "jump":
+                return _wifi_jump_result(ser, ssid)
         reply = _serial_command(ser, "wifi list")
     if not reply.startswith("@wifi "):
         print(f"no network list: {_shown(reply) or 'no answer'}", file=sys.stderr)
@@ -618,7 +643,8 @@ def build_parser() -> argparse.ArgumentParser:
                        ("add", "Save a network last in the order; asks for its password without showing it"),
                        ("move", "Change a network's place in the order"),
                        ("forget", "Remove a network"),
-                       ("join", "Put a network first and join it now")):
+                       ("join", "Put a network first and join it now"),
+                       ("jump", "Join a network now without changing the order, and say how it went")):
         wp = ws.add_parser(name, help=text)
         if name != "list":
             wp.add_argument("ssid", help="The network's exact name")

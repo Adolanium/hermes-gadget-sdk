@@ -368,6 +368,7 @@ int hgsim_set_wifi(hgsim* sim, const char* json) {
     return view;
   };
   sim->app->on_wifi_next = [] {};
+  sim->app->on_wifi_jump = [](const std::string&) { return true; };
   sim->app->set_wifi_wait(w["current"].as_string(), static_cast<int>(w["wait"].as_int(-1)));
   return 1;
 }

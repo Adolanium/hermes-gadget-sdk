@@ -822,11 +822,11 @@ void App::add_wifi_networks(json::Value& out) const {
   }
 }
 
-// `wifi [list | add <ssid> [password] | join <ssid> | move <ssid> <position> | forget <ssid>]`. Arguments
+// `wifi [list | add <ssid> [password] | join <ssid> | jump <ssid> | move <ssid> <position> | forget <ssid>]`. Arguments
 // with spaces or quotes go in double quotes (hg/console_args.hpp). `wifi hex <command>
 // <name in hex> ...` takes a name the USB console can't: it drops what isn't ASCII.
 std::string App::wifi_command(std::string_view line) {
-  static const char* const kUsage = "@error usage: wifi [list | add <ssid> [password] | join <ssid> | move <ssid> <position> | forget <ssid>]";
+  static const char* const kUsage = "@error usage: wifi [list | add <ssid> [password] | join <ssid> | jump <ssid> | move <ssid> <position> | forget <ssid>]";
   if (!hal_.storage) return "@error no storage";
   std::vector<std::string> args = split_args(line);
   if (!args.empty() && args[0] == "hex") {
@@ -860,6 +860,11 @@ std::string App::wifi_command(std::string_view line) {
     if (!error.empty()) return "@error " + error;
     if (networks.add(ssid, password) == WifiNetworks::Added::Full)
       return "@error " + std::to_string(WifiNetworks::kMax) + " networks saved; forget one first";
+  } else if (sub == "jump") {
+    if (networks.find(ssid) == networks.size()) return "@error no saved network " + ssid;
+    if (!on_wifi_jump) return "@error this device can't";
+    if (!can_change_network(true) || !on_wifi_jump(ssid)) return "@error busy; try again in a moment";
+    return "@ok wifi jump";
   } else if (sub == "join" || sub == "forget") {
     if (networks.find(ssid) == networks.size()) return "@error no saved network " + ssid;
     if (sub == "join") networks.move_first(ssid);

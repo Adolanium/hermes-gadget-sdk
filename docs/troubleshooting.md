@@ -55,6 +55,8 @@
 | `skipped for now`, with a reason | It failed twice, so another saved network goes first for an hour |
 | `skipped for now`, no reason | It didn't lead to Hermes, or you moved on to the next network |
 
+To try one now and see the result, run `hermes-gadget wifi jump "<name>" --port COM5`.
+
 | Reason | Usual cause |
 |---|---|
 | 201 `no AP found` | Nothing with this name answered: off, out of range, 5 GHz only, or another spelling |

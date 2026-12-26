@@ -5633,6 +5633,37 @@ TEST("diag: says for each saved Wi-Fi network where it is and why it wasn't join
   CHECK(r.app.console("wifi list").find(R"("scan_s_ago":0)") != std::string::npos);
 }
 
+TEST("app: wifi jump asks for a saved network now and leaves the order alone") {
+  Rig r;
+  r.bring_online(true);
+  r.advance(100);
+  std::vector<std::string> asked;
+  int changed = 0;
+  for (const char* ssid : {"Home", "Shauns iPhone"})
+    CHECK_EQ(r.app.console(std::string("wifi add \"") + ssid + "\" secret-pass"), std::string("@ok wifi add"));
+  CHECK(r.app.console("wifi jump Home").rfind("@error", 0) == 0);  // a board without it
+  bool free = true;
+  r.app.on_wifi_jump = [&](const std::string& ssid) { asked.push_back(ssid); return free; };
+  r.app.on_setting_changed = [&](std::string_view) { ++changed; };
+  const std::string before = *r.fake.get("wifi_nets");
+  r.app.console("settings");  // open settings don't stop it
+  CHECK_EQ(r.app.console("wifi jump \"Shauns iPhone\""), std::string("@ok wifi jump"));
+  CHECK_EQ(r.app.console("wifi hex jump 486f6d65"), std::string("@ok wifi jump"));
+  CHECK(asked == std::vector<std::string>({"Shauns iPhone", "Home"}));
+  CHECK_EQ(r.app.console("wifi jump Office"), std::string("@error no saved network Office"));
+  CHECK(r.app.console("wifi jump").rfind("@error usage", 0) == 0);
+  CHECK(r.app.console("wifi jump Home 1").rfind("@error usage", 0) == 0);
+  r.app.console("settings close");
+  r.server(R"({"type":"prompt","id":"p1","title":"Run it?","text":"ls"})");
+  CHECK_EQ(r.app.console("wifi jump Home"), std::string("@error busy; try again in a moment"));
+  r.server(R"({"type":"prompt.close","id":"p1"})");
+  CHECK_EQ(asked.size(), size_t(2));
+  free = false;  // the port is busy: phone setup
+  CHECK_EQ(r.app.console("wifi jump Home"), std::string("@error busy; try again in a moment"));
+  CHECK_EQ(*r.fake.get("wifi_nets"), before);
+  CHECK_EQ(changed, 0);
+}
+
 TEST("settings: Wi-Fi networks with none saved, off Wi-Fi, and on a board that can't tell") {
   Rig r;
   r.app.console("settings");
