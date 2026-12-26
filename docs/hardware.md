@@ -1812,6 +1812,8 @@ gadget> wifi
 @wifi {"networks":[{"ssid":"Home Wi-Fi","tested":true,"open":false,"state":"connected","rssi":-52},{"ssid":"Phone","tested":false,"open":false,"state":"away"}],"max":5,"current":"Home Wi-Fi"}
 ```
 
+- From a computer, `hermes-gadget wifi add "Shaun’s iPhone" --port <port>` does the same: it asks for the password without showing it (a paste works) and takes names the console can't. `list`, `move`, `forget` and `join` work the same way. An iPhone's hotspot name has a curly apostrophe (`’`), which is a different name from one with a straight `'`; copy it from the phone.
+- The console itself takes printable ASCII only. `wifi hex <command> <name in hex> ...` takes any name, as UTF-8 bytes in lower-case hex.
 - Put a name or password with spaces in double quotes. Inside quotes, `\"` is a quote and `\\` a backslash.
 - `state` is `connected`, `in_range`, `away` or `passed_over`, or `unknown` without a scan in the last five minutes; `rssi` is the signal in dBm. **Wi-Fi networks** in the [settings menu](using-gadget.md#device-settings-and-hardware-checks) shows the same on the screen.
 - The list is in the order the device prefers them, and only you change it: `wifi move "Home Wi-Fi" 1` puts a network first. `wifi add` puts a new one last. Joining a network leaves the order alone. (Firmware 0.3.0 to 0.7.0 moved each network it joined to the front, so after an update the list starts in that order.)

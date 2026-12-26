@@ -12,6 +12,7 @@ import pytest
 
 from conftest import REPO, requires_sim
 from fakes.esp_console import respond
+from hermes_gadget import cli
 
 pytestmark = [requires_sim, pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")]
 
@@ -68,3 +69,94 @@ def test_installer_settings_reach_the_core_intact(make_sim, tmp_path):
     assert (diagnostics["report"]["device_id"], diagnostics["report"]["app"]["server"]) == (
         report["before"]["device_id"], SETTINGS["server"])
     assert diagnostics["log"] == ["@error this device keeps no log"]
+
+
+class _Board:
+    """A serial port with the real core behind a model of ESP-IDF's console."""
+
+    def __init__(self, sim):
+        self.sim, self.out, self.lines = sim, b"", []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        pass
+
+    def reset_input_buffer(self):
+        self.out = b""
+
+    def write(self, data: bytes):
+        for line in data.decode("ascii").splitlines():  # the console takes nothing else
+            assert len(line) < 256  # port_console.cpp max_cmdline_length
+            self.lines.append(line)
+            # The board echoes the line, password and all, before it answers.
+            self.out += respond(line, self.sim.console).encode()
+
+    def read(self, _size: int) -> bytes:
+        data, self.out = self.out, b""
+        return data
+
+
+def _wifi(monkeypatch, board, *argv, password=None):
+    monkeypatch.setattr(cli, "_serial", lambda port, baud: board)
+    monkeypatch.setattr(cli.time, "sleep", lambda s: None)
+    monkeypatch.setattr("sys.stdin.isatty", lambda: password is not None, raising=False)
+    monkeypatch.setattr("getpass.getpass", lambda prompt: password)
+    return cli.main(["wifi", *argv, "--port", "COM5"])
+
+
+def test_wifi_command_saves_any_name_and_password_exactly(make_sim, monkeypatch, capsys):
+    sim = make_sim("ws://127.0.0.1:9/gadget")
+    board = _Board(sim)
+    secret = 'pa ss"wo\\rd \'$x'
+    phone = "Shaun\u2019s iPhone"
+    assert _wifi(monkeypatch, board, "add", "Home", password="password1") == 0
+    assert _wifi(monkeypatch, board, "add", phone, password=secret + "\r\n") == 0
+    assert _wifi(monkeypatch, board, "add", 'A "quoted" name', "--open") == 0
+    assert _wifi(monkeypatch, board, "add", "\u2615" * 10, password='"' * 63) == 0  # the longest line
+    saved = json.loads(sim.storage.get("wifi_nets"))
+    assert [(n["ssid"], n["pass"]) for n in saved] == [
+        ("Home", "password1"), (phone, secret), ('A "quoted" name', ""), ("\u2615" * 10, '"' * 63)]
+    assert _wifi(monkeypatch, board, "move", phone, "1") == 0
+    assert sim.storage.get("wifi_ssid") == phone and sim.storage.get("wifi_pass") == secret
+    assert _wifi(monkeypatch, board, "forget", "Home") == 0
+    capsys.readouterr()
+    assert _wifi(monkeypatch, board, "list") == 0
+    assert capsys.readouterr().out.splitlines()[:2] == [f"1. {phone}", '2. A "quoted" name']
+
+
+def test_wifi_command_keeps_the_password_off_the_screen(make_sim, monkeypatch, capsys):
+    board = _Board(make_sim("ws://127.0.0.1:9/gadget"))
+    assert _wifi(monkeypatch, board, "add", "Home", password="hunter2-hunter2") == 0
+    assert _wifi(monkeypatch, board, "add", "Home2", password="shorty7") == 1  # refused by the board
+    shown = capsys.readouterr()
+    assert "hunter2" not in shown.out + shown.err and "shorty7" not in shown.out + shown.err
+    assert "8..63" in shown.err
+    # Without a terminal the prompt would show it: nothing is asked and nothing sent.
+    sent = len(board.lines)
+    with pytest.raises(SystemExit, match="terminal"):
+        _wifi(monkeypatch, board, "add", "Cafe")
+    with pytest.raises(SystemExit, match="--open"):
+        _wifi(monkeypatch, board, "add", "Cafe", password="")
+    with pytest.raises(SystemExit, match="ASCII"):
+        _wifi(monkeypatch, board, "add", "Cafe", password="p\u00e4ssword")
+    assert len(board.lines) == sent
+
+
+def test_wifi_command_says_when_a_name_is_wrong(make_sim, monkeypatch, capsys):
+    board = _Board(make_sim("ws://127.0.0.1:9/gadget"))
+    assert _wifi(monkeypatch, board, "add", "Shaun's iPhone", password="password1") == 0
+    assert "curly apostrophe" in capsys.readouterr().out
+    assert _wifi(monkeypatch, board, "move", "Shaun\u2019s iPhone", "1") == 1
+    assert "no saved network" in capsys.readouterr().err
+    assert _wifi(monkeypatch, board, "move", "Shaun's iPhone", "9") == 1
+    assert "position must be 1..1" in capsys.readouterr().err
+    # A name with "usage" in it isn't old firmware.
+    assert _wifi(monkeypatch, board, "forget", "Sausage") == 1
+    assert "no saved network Sausage" in capsys.readouterr().err
+    # A neighbour chose this name; the terminal must not act on it.
+    assert board.sim.console("wifi hex add 1b5b324a") == "@ok wifi add"
+    assert _wifi(monkeypatch, board, "list") == 0
+    out = capsys.readouterr().out
+    assert "?[2J" in out and "\x1b" not in out

@@ -5603,6 +5603,28 @@ TEST("settings: five long Wi-Fi names keep one line each on every panel") {
   }
 }
 
+TEST("app: wifi hex takes a network name the USB console can't") {
+  Rig r;
+  const std::string name = "Shaun\xE2\x80\x99s iPhone", phone_hex = "536861756ee2809973206950686f6e65";
+  CHECK_EQ(r.app.console("wifi add Home password1"), std::string("@ok wifi add"));
+  CHECK_EQ(r.app.console("wifi hex add " + phone_hex + " \"two words\""), std::string("@ok wifi add"));
+  CHECK(r.app.console("wifi list").find(name) != std::string::npos);
+  CHECK_EQ(r.app.console("wifi hex move " + phone_hex + " 1"), std::string("@ok wifi move"));
+  CHECK_EQ(r.fake.kv["wifi_ssid"], name);
+  CHECK_EQ(r.fake.kv["wifi_pass"], std::string("two words"));
+  CHECK_EQ(r.app.console("wifi hex forget " + phone_hex), std::string("@ok wifi forget"));
+  CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("Home"));
+  for (const char* bad : {"wifi hex add 5", "wifi hex add 5g", "wifi hex add 5A"})
+    CHECK_EQ(r.app.console(bad), std::string("@error the name must be lower-case hex"));
+  for (const char* bad : {"ff", "e280", "c080", "eda080", "f4908080", "4180"})
+    CHECK_EQ(r.app.console(std::string("wifi hex add ") + bad), std::string("@error the name must be UTF-8"));
+  CHECK_EQ(r.app.console("wifi hex add f09f8fa0"), std::string("@ok wifi add"));  // an emoji
+  CHECK(r.app.console("wifi hex add").rfind("@error usage", 0) == 0);
+  CHECK(r.app.console("wifi hex").rfind("@error usage", 0) == 0);
+  r.app.phone_authorized = [](uint32_t) { return true; };
+  CHECK_EQ(r.app.console("wifi hex forget 486f6d65", false, 1), std::string("@error Wi-Fi configuration requires USB"));
+}
+
 TEST("app: wifi refuses bad networks, a sixth network and malformed commands") {
   Rig r;
   CHECK(r.app.console("wifi add Home short").rfind("@error Use an 8..63", 0) == 0);

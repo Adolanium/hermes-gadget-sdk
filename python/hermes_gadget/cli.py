@@ -269,6 +269,76 @@ def cmd_provision(args) -> int:
     return 0
 
 
+def wifi_line(command: str, ssid: str, *rest: str) -> str:
+    """A `wifi` console line. The console drops anything but ASCII, so another name goes as hex."""
+    if ssid.isascii() and ssid.isprintable():
+        words = ["wifi", command, console_arg(ssid)]
+    else:
+        words = ["wifi", "hex", command, ssid.encode().hex()]
+    return " ".join([*words, *rest])
+
+
+def _wifi_password(ssid: str) -> str:
+    """The password from a hidden prompt; typing and pasting both work."""
+    import getpass
+
+    # Without a terminal getpass falls back to an ordinary prompt that shows what is typed.
+    if not sys.stdin.isatty():
+        raise SystemExit("run this in a terminal: the password is asked for there and not shown")
+    password = getpass.getpass(f"Password for {ssid}: ").strip("\r\n")
+    if not password:
+        raise SystemExit("no password given; use --open for a network without one")
+    if not (password.isascii() and password.isprintable()):
+        raise SystemExit("the password has a character that isn't printable ASCII; Wi-Fi passwords can't")
+    return password
+
+
+def _shown(text) -> str:
+    """Text from the board, without what a terminal would act on."""
+    return "".join(c if c.isprintable() else "?" for c in str(text))
+
+
+def cmd_wifi(args) -> int:
+    import json
+
+    command = args.wifi_command
+    ssid = getattr(args, "ssid", "")
+    rest = []
+    if command == "add":
+        if "'" in ssid:
+            print("Note: an iPhone's hotspot name has a curly apostrophe (\u2019), which is a different name. "
+                  "Copy it from the phone if the gadget doesn't find this one.")
+        if not args.open:
+            rest = [console_arg(_wifi_password(ssid))]
+    elif command == "move":
+        rest = [str(args.position)]
+    ser = _serial(args.port, args.baud)
+    with ser:
+        time.sleep(0.5)
+        ser.reset_input_buffer()
+        if command != "list":
+            reply = _serial_command(ser, wifi_line(command, ssid, *rest))
+            if not reply.startswith("@ok"):
+                if reply.startswith("@error usage"):
+                    reply = "this needs newer firmware on the gadget"
+                print(f"{command} failed: {_shown(reply.removeprefix('@error ')) or 'no answer'}", file=sys.stderr)
+                return 1
+        reply = _serial_command(ser, "wifi list")
+    if not reply.startswith("@wifi "):
+        print(f"no network list: {_shown(reply) or 'no answer'}", file=sys.stderr)
+        return 1
+    networks = json.loads(reply[len("@wifi "):])["networks"]
+    states = {"connected": "connected", "in_range": "in range", "away": "away", "passed_over": "skipped for now"}
+    for n, network in enumerate(networks, 1):
+        state = states.get(network.get("state"), "")
+        if "rssi" in network:
+            state += f", {network['rssi']} dBm"
+        print(f"{n}. {_shown(network['ssid'])}" + (f"  ({state})" if state else ""))
+    if not networks:
+        print("no saved networks")
+    return 0
+
+
 def _diag_summary(report: dict) -> list[str]:
     """A few lines from a ``diag`` report, for the terminal."""
     out = []
@@ -513,6 +583,24 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--token")
     pr.add_argument("--name")
     pr.set_defaults(func=cmd_provision)
+
+    w = sub.add_parser("wifi", help="The Wi-Fi networks a board has saved, over its serial console")
+    ws = w.add_subparsers(dest="wifi_command", required=True)
+    for name, text in (("list", "Show the saved networks in order"),
+                       ("add", "Save a network last in the order; asks for its password without showing it"),
+                       ("move", "Change a network's place in the order"),
+                       ("forget", "Remove a network"),
+                       ("join", "Put a network first and join it now")):
+        wp = ws.add_parser(name, help=text)
+        if name != "list":
+            wp.add_argument("ssid", help="The network's exact name")
+        if name == "move":
+            wp.add_argument("position", type=int, help="1 is tried first")
+        if name == "add":
+            wp.add_argument("--open", action="store_true", help="The network has no password")
+        wp.add_argument("--port", required=True, help="Serial port, e.g. COM5 or /dev/ttyUSB0")
+        wp.add_argument("--baud", type=int, default=115200)
+        wp.set_defaults(func=cmd_wifi)
 
     c = sub.add_parser("console", help="Interactive serial console for a board")
     c.add_argument("--port", required=True)

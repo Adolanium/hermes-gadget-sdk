@@ -3,7 +3,8 @@
 What a typed line goes through on a real board:
   1. linenoise (dumb mode) keeps printable ASCII only, and echoes it after the prompt;
   2. esp_console_split_argv splits it at spaces, honouring double quotes and backslash escapes;
-  3. port_console.cpp joins the arguments with single spaces and hands the line to App::console.
+  3. port_console.cpp joins the arguments with single spaces and hands the line to App::console;
+     those of `wifi` it quotes again first.
 """
 
 from __future__ import annotations
@@ -50,7 +51,10 @@ def split_argv(line: str) -> list[str]:
 def console_line(raw: str) -> str:
     """The line App::console receives when `raw` is typed into the board's console."""
     printable = "".join(ch for ch in raw if " " <= ch <= "~")
-    return " ".join(split_argv(printable))
+    args = split_argv(printable)
+    if args[:1] == ["wifi"]:
+        args[1:] = ['"' + a.replace("\\", "\\\\").replace('"', '\\"') + '"' for a in args[1:]]
+    return " ".join(args)
 
 
 def respond(raw: str, app) -> str:

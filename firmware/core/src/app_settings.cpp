@@ -775,12 +775,46 @@ void App::close_wifi_setup() {
   update_model();
 }
 
+// Names go to Hermes and to the screen as text.
+static bool is_utf8(std::string_view s) {
+  for (size_t i = 0; i < s.size();) {
+    const auto c = static_cast<unsigned char>(s[i]);
+    const size_t len = c < 0x80 ? 1 : c >= 0xC2 && c < 0xE0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : c >= 0xF0 && c < 0xF5 ? 4 : 0;
+    if (!len || i + len > s.size()) return false;
+    uint32_t cp = len == 1 ? c : c & (0x7Fu >> len);
+    for (size_t k = 1; k < len; ++k) {
+      const auto next = static_cast<unsigned char>(s[i + k]);
+      if ((next & 0xC0) != 0x80) return false;
+      cp = cp << 6 | (next & 0x3Fu);
+    }
+    if ((len == 3 && cp < 0x800) || (len == 4 && (cp < 0x10000 || cp > 0x10FFFF)) || (cp >= 0xD800 && cp < 0xE000)) return false;
+    i += len;
+  }
+  return true;
+}
+
 // `wifi [list | add <ssid> [password] | join <ssid> | move <ssid> <position> | forget <ssid>]`. Arguments
-// with spaces or quotes go in double quotes (hg/console_args.hpp).
+// with spaces or quotes go in double quotes (hg/console_args.hpp). `wifi hex <command>
+// <name in hex> ...` takes a name the USB console can't: it drops what isn't ASCII.
 std::string App::wifi_command(std::string_view line) {
   static const char* const kUsage = "@error usage: wifi [list | add <ssid> [password] | join <ssid> | move <ssid> <position> | forget <ssid>]";
   if (!hal_.storage) return "@error no storage";
-  const std::vector<std::string> args = split_args(line);
+  std::vector<std::string> args = split_args(line);
+  if (!args.empty() && args[0] == "hex") {
+    if (args.size() < 3) return kUsage;
+    const std::string hex = args[2];
+    std::string name;
+    auto nibble = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) {
+      const int hi = nibble(hex[i]), lo = nibble(hex[i + 1]);
+      if (hi < 0 || lo < 0) return "@error the name must be lower-case hex";
+      name.push_back(static_cast<char>(hi << 4 | lo));
+    }
+    if (hex.size() % 2) return "@error the name must be lower-case hex";
+    if (!is_utf8(name)) return "@error the name must be UTF-8";
+    args.erase(args.begin());
+    args[1] = name;
+  }
   const std::string sub = args.empty() ? "list" : args[0];
   WifiNetworks networks = WifiNetworks::load(*hal_.storage);
   if (sub == "list") {
