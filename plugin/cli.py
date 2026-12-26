@@ -321,7 +321,8 @@ def _cmd_wifi(args) -> None:
     outcome = desk.wait(req, DIAG_TIMEOUT_S)
     if not outcome.get("ok"):
         sys.exit(_shown(outcome.get("error") or "The gadget didn't answer."))
-    states = {"connected": "connected", "in_range": "in range", "away": "away", "passed_over": "skipped for now"}
+    states = {"connected": "connected", "in_range": "in range", "away": "away",
+              "passed_over": "skipped for now", "joining": "joining"}
     networks = outcome.get("networks")
     networks = [n for n in networks if isinstance(n, dict)] if isinstance(networks, list) else []
     for n, network in enumerate(networks, 1):

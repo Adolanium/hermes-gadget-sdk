@@ -110,6 +110,7 @@ namespace hg::i18n {
   X(WifiInRange,            "in range") \
   X(WifiAway,               "away") \
   X(WifiSkipped,            "skipped") \
+  X(WifiJoining,            "joining") \
   X(WifiChecking,           "Checking...") \
   X(WifiCheckTouch,         "Tap to check again.") \
   X(WifiCheckButton,        "{0}: check again") \

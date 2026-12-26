@@ -1020,7 +1020,7 @@ class Wifi {
   // Pass over the current network and join another saved one, now.
   void next_network();
   hg::WifiView view(const std::vector<std::string>& names) const;
-  void check();  // scan once to bring view() up to date
+  void check();  // the user asks: scan once for view(), and go to a network higher in the order
   // The network the device is on, or empty.
   std::string current() const { return link_up_ ? ssid_ : std::string(); }
   void disconnected();
@@ -1068,7 +1068,7 @@ class Wifi {
   bool leaving_ = false;
   unsigned scan_misses_ = 0;  // scans in a row that didn't start or never finished
   // A scan while connected: for a network higher in the order, or for any other one
-  // because this one doesn't lead to Hermes (wifi_return.hpp), or only for view().
+  // because this one doesn't lead to Hermes (wifi_return.hpp), or since the user asked (check()).
   enum class Look : uint8_t { None, Better, Other, Check };
   Look look_ = Look::None;
   uint32_t look_at_ = 0;

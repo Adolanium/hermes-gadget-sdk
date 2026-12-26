@@ -129,7 +129,7 @@ struct WifiSetupAp {
 
 // Where a saved Wi-Fi network is, for the settings menu and `wifi list`.
 struct WifiPlace {
-  enum class State : uint8_t { Unknown, Connected, InRange, Away, PassedOver };
+  enum class State : uint8_t { Unknown, Connected, InRange, Away, PassedOver, Joining };
   State state = State::Unknown;
   int rssi = 0;  // dBm, when Connected or InRange
   std::string error = {};  // why the last try to join failed; empty once it joins
@@ -365,7 +365,8 @@ class App {
   // Trying to reach Hermes over Wi-Fi with nothing else going on.
   bool awaiting_hermes() const;
   // Nothing runs or shows that a change of Wi-Fi network would interrupt.
-  bool can_change_network() const;
+  // `asked`: the user wants it now, so open settings don't hold it back.
+  bool can_change_network(bool asked = false) const;
   // When the device was last used: an input, or something that lit the screen.
   uint32_t used_at() const { return activity_at_; }
   // From the port: the device is on `ssid`, which hasn't led to Hermes, and looks for another
@@ -427,7 +428,7 @@ class App {
   std::function<std::string()> current_wifi;
   // Where these saved networks are. Ports without it have no **Wi-Fi networks** menu item.
   std::function<WifiView(const std::vector<std::string>& names)> wifi_view;
-  // Scan once, to bring wifi_view up to date; the device stays on its network.
+  // Scan once, to bring wifi_view up to date, and move to a network higher in the order.
   std::function<void()> on_wifi_check;
   // Adds the port's facts to the console's `diag` report: memory, reset reason,
   // radio, which drivers came up.

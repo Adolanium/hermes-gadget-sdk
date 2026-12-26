@@ -102,6 +102,7 @@ const Entry kChinese[] = {
     {Msg::WifiInRange, "可用"},
     {Msg::WifiAway, "不在"},
     {Msg::WifiSkipped, "已跳过"},
+    {Msg::WifiJoining, "连接中"},
     {Msg::WifiChecking, "正在检查..."},
     {Msg::WifiCheckTouch, "轻点重新检查。"},
     {Msg::WifiCheckButton, "{0}: 重新检查"},

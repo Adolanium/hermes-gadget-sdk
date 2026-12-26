@@ -97,6 +97,7 @@ const Entry kSpanish[] = {
     {Msg::WifiInRange, "cerca"},
     {Msg::WifiAway, "lejos"},
     {Msg::WifiSkipped, "omitida"},
+    {Msg::WifiJoining, "uniendo"},
     {Msg::WifiChecking, "Buscando..."},
     {Msg::WifiCheckTouch, "Toca para comprobar."},
     {Msg::WifiCheckButton, "{0}: comprobar"},

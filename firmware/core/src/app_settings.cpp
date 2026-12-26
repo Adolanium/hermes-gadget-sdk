@@ -326,6 +326,7 @@ std::string App::wifi_networks_text() const {
     else if (place.state == State::InRange) state = tr(Msg::WifiInRange);
     else if (place.state == State::Away) state = tr(Msg::WifiAway);
     else if (place.state == State::PassedOver) state = tr(Msg::WifiSkipped);
+    else if (place.state == State::Joining) state = tr(Msg::WifiJoining);
     const std::string name = std::to_string(i + 1) + (on ? "* " : " ") + i18n::fold_to_font(wifi_names_[i]);
     out += "\n" + (ui_ ? ui_->settings_pair(name, state) : name + " " + state);
   }
@@ -805,7 +806,7 @@ void App::add_wifi_networks(json::Value& out) const {
     e.set("ssid", w.ssid).set("tested", w.tested).set("open", w.password.empty());
     if (i < view.places.size()) {
       using State = WifiPlace::State;
-      static constexpr const char* kStates[] = {"unknown", "connected", "in_range", "away", "passed_over"};
+      static constexpr const char* kStates[] = {"unknown", "connected", "in_range", "away", "passed_over", "joining"};
       const WifiPlace& place = view.places[i];
       e.set("state", kStates[static_cast<int>(place.state)]);
       if (place.state == State::Connected || place.state == State::InRange) e.set("rssi", place.rssi);

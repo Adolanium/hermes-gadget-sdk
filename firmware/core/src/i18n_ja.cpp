@@ -102,6 +102,7 @@ const Entry kJapanese[] = {
     {Msg::WifiInRange, "圏内"},
     {Msg::WifiAway, "圏外"},
     {Msg::WifiSkipped, "スキップ"},
+    {Msg::WifiJoining, "接続中"},
     {Msg::WifiChecking, "確認中..."},
     {Msg::WifiCheckTouch, "タップで再確認。"},
     {Msg::WifiCheckButton, "{0}: 再確認"},

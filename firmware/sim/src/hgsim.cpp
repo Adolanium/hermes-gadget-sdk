@@ -360,6 +360,7 @@ int hgsim_set_wifi(hgsim* sim, const char* json) {
       else if (w["seen"].is_object()) place.state = State::Away;
       for (const auto& p : w["passed_over"].elements())
         if (p.as_string() == name) place.state = State::PassedOver;
+      if (name == w["joining"].as_string()) place.state = State::Joining;
       if (name == w["current"].as_string()) place.state = State::Connected;
       place.error = w["failed"][name].as_string();
       view.places.push_back(place);

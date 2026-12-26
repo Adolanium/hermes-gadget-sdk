@@ -300,7 +300,8 @@ def _shown(text) -> str:
 
 def _wifi_state(network: dict) -> str:
     """Where a saved network is and why the last try to join it failed, as far as the board says."""
-    states = {"connected": "connected", "in_range": "in range", "away": "away", "passed_over": "skipped for now"}
+    states = {"connected": "connected", "in_range": "in range", "away": "away",
+              "passed_over": "skipped for now", "joining": "joining"}
     said = [states.get(str(network.get("state")), "")]
     if "rssi" in network:
         said.append(f"{_shown(network['rssi'])} dBm")

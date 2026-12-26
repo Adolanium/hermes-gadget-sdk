@@ -148,6 +148,8 @@ TEST("wifi pick: it goes back only to an earlier network with a signal that will
   CHECK_EQ(p.better(kSaved, {{"Phone", -30}, {"Office", -80}}, kNow), hg::WifiPick::kNone);
   CHECK_EQ(p.better(kSaved, {{"Home", -76}, {"Office", -80}}, kNow), hg::WifiPick::kNone);
   CHECK_EQ(p.better(kSaved, {{"Home", -76}, {"Home", -75}}, kNow), size_t(0));  // two access points
+  p.reset(kSaved.size(), 0);  // already on the first
+  CHECK_EQ(p.better(kSaved, {{"Home", -80}, {"Office", -30}}, kNow), hg::WifiPick::kNone);
   p.reset(kSaved.size());  // on a network that isn't in the list
   CHECK_EQ(p.better(kSaved, {{"Home", -40}}, kNow), hg::WifiPick::kNone);
 }

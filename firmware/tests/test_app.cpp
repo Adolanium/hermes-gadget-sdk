@@ -5503,6 +5503,30 @@ TEST("app: a change of Wi-Fi network waits for a recording, a question and the m
   CHECK(!r.app.can_change_network());
 }
 
+TEST("app: a network change the user asked for goes ahead with settings open, but not when the device is busy") {
+  Rig r;
+  r.bring_online(true);
+  r.advance(100);
+  r.app.console("settings");
+  CHECK(r.app.can_change_network(true));
+  CHECK(!r.app.can_change_network());  // the automatic looks still wait for settings to close
+  r.server(R"({"type":"prompt","id":"p1","title":"Run it?","text":"ls"})");
+  CHECK(!r.app.can_change_network(true));
+  r.server(R"({"type":"prompt.close","id":"p1"})");
+  CHECK(r.app.can_change_network(true));
+  r.app.console("settings close");
+  r.server(R"({"type":"turn.start","turn":"a1"})");
+  CHECK(!r.app.can_change_network(true));
+  r.server(R"({"type":"reply","turn":"a1","text":"It is sunny."})");
+  r.server(R"({"type":"turn.end","turn":"a1","outcome":"success"})");
+  CHECK(!r.app.can_change_network(true));  // still on screen to be read
+  r.advance(120000);
+  CHECK(r.app.can_change_network(true));
+  r.app.on_wifi_setup = [] { return "Temporary setup network"; };
+  CHECK(r.app.start_wifi_setup());
+  CHECK(!r.app.can_change_network(true));
+}
+
 namespace {
 // Moves to the Wi-Fi networks item with a button, as a user does.
 bool to_wifi_networks(Rig& r, hg::Button step = hg::Button::Cancel) {
@@ -5557,8 +5581,16 @@ TEST("settings: Wi-Fi networks lists them in order, says where each is, and neve
   r.app.on_button(hg::Button::Talk, false);
   CHECK_EQ(checks, 1);
   CHECK_EQ(lines_of(r.app.model().body)[5], std::string("Checking..."));
-  // The scan ends and the signal changes: the open item follows without a press.
+  // The scan found a network higher in the order: the list stays open while it joins.
   checking = false;
+  places[2].state = State::Joining;
+  r.app.on_network(false, "Joining Wi-Fi");
+  r.advance(1100);
+  CHECK(r.app.settings_open());
+  CHECK(lines_of(r.app.model().body)[3].find(" joining") != std::string::npos);
+  CHECK(r.app.console("wifi list").find(R"("state":"joining")") != std::string::npos);
+  places[2].state = State::InRange;
+  // The signal changes: the open item follows without a press.
   places[0].rssi = -61;
   r.advance(1100);
   CHECK(lines_of(r.app.model().body)[1].find("-61 dBm") != std::string::npos);

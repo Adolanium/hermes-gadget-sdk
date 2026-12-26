@@ -1255,9 +1255,9 @@ bool App::awaiting_hermes() const {
          !hal_.transport->relayed() && can_change_network();
 }
 
-bool App::can_change_network() const {
+bool App::can_change_network(bool asked) const {
   const bool reading = !reply_.empty() && static_cast<int32_t>(reply_until_ - now()) > 0;
-  return !screen_busy() && !link_busy() && !settings_open() && !alarm_ && !reading;
+  return !screen_busy() && !link_busy() && (asked || !settings_open()) && !alarm_ && !reading;
 }
 
 void App::set_wifi_wait(const std::string& ssid, int seconds) {

@@ -419,6 +419,8 @@ hg::WifiView Wifi::view(const std::vector<std::string>& names) const {
     if (link_up_ && name == ssid_) {
       place.state = State::Connected;
       if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) place.rssi = ap.rssi;
+    } else if (name == ssid_ && retry_.attempting() && !scanning_) {
+      place.state = State::Joining;
     } else if (pick_.passed_over(networks_.find(name), now)) {
       place.state = State::PassedOver;
     } else if (fresh) {
@@ -525,16 +527,15 @@ void Wifi::scan_done(const hg::App& app) {
       where += (i ? ", " : "") + saved[i] + (best[i].channel ? " " + std::to_string(best[i].rssi) + " dBm" : " not seen");
     ESP_LOGI("hg.wifi", "scan saw %u networks: %s", static_cast<unsigned>(found), where.c_str());
     end_look(now);
-    if (look == Look::Check) return;
     // Something may have started meanwhile: then the next look decides.
-    if (!link_up_ || !app.can_change_network()) return;
-    next = look == Look::Better ? pick_.better(saved, seen, now) : pick_.other(saved, seen, now, reach_.again());
+    if (!link_up_ || http_ || !app.can_change_network(look == Look::Check)) return;
+    next = look == Look::Other ? pick_.other(saved, seen, now, reach_.again()) : pick_.better(saved, seen, now);
     if (next == hg::WifiPick::kNone) {
       if (look == Look::Other) reach_.alone(now);
       return;
     }
     ESP_LOGI("hg.wifi", "leaving %s for %s: %s", ssid_.c_str(), saved[next].c_str(),
-             look == Look::Better ? "it comes first" : "no way to Hermes here");
+             look == Look::Other ? "no way to Hermes here" : "it comes first");
     if (look == Look::Other) pick_.pass_over(now);
     leave();
     pick_.take(next);

@@ -98,6 +98,7 @@ const Entry kGerman[] = {
     {Msg::WifiInRange, "in Reichw."},
     {Msg::WifiAway, "nicht da"},
     {Msg::WifiSkipped, "übergangen"},
+    {Msg::WifiJoining, "verbindet"},
     {Msg::WifiChecking, "Suche..."},
     {Msg::WifiCheckTouch, "Tippen: neu prüfen."},
     {Msg::WifiCheckButton, "{0}: neu prüfen"},
