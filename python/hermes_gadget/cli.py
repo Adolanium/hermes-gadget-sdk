@@ -298,6 +298,17 @@ def _shown(text) -> str:
     return "".join(c if c.isprintable() else "?" for c in str(text))
 
 
+def _wifi_state(network: dict) -> str:
+    """Where a saved network is and why the last try to join it failed, as far as the board says."""
+    states = {"connected": "connected", "in_range": "in range", "away": "away", "passed_over": "skipped for now"}
+    said = [states.get(str(network.get("state")), "")]
+    if "rssi" in network:
+        said.append(f"{_shown(network['rssi'])} dBm")
+    if network.get("error"):
+        said.append(f"last join failed {_shown(network.get('error_s_ago', '?'))} s ago: {_shown(network['error'])}")
+    return ", ".join(s for s in said if s)
+
+
 def cmd_wifi(args) -> int:
     import json
 
@@ -328,15 +339,30 @@ def cmd_wifi(args) -> int:
         print(f"no network list: {_shown(reply) or 'no answer'}", file=sys.stderr)
         return 1
     networks = json.loads(reply[len("@wifi "):])["networks"]
-    states = {"connected": "connected", "in_range": "in range", "away": "away", "passed_over": "skipped for now"}
     for n, network in enumerate(networks, 1):
-        state = states.get(network.get("state"), "")
-        if "rssi" in network:
-            state += f", {network['rssi']} dBm"
+        state = _wifi_state(network)
         print(f"{n}. {_shown(network['ssid'])}" + (f"  ({state})" if state else ""))
     if not networks:
         print("no saved networks")
     return 0
+
+
+def _wifi_summary(saved) -> list[str]:
+    """The saved networks in a ``diag`` report, one line each."""
+    networks = saved.get("networks") if isinstance(saved, dict) else None
+    networks = [n for n in networks if isinstance(n, dict)] if isinstance(networks, list) else []
+    if not networks:
+        return []
+    ago = saved.get("scan_s_ago")
+    out = ["saved Wi-Fi networks, " + ("no scan yet:" if ago is None else f"last scan {_shown(ago)} s ago:")]
+    for n, network in enumerate(networks, 1):
+        state = _wifi_state(network) or "not known"
+        if network.get("state") == "away":
+            state = state.replace("away", "away: that scan didn't see this name", 1)
+        if network.get("tested") is False and not network.get("error") and network.get("state") != "connected":
+            state += ", not joined yet"
+        out.append(f"  {n}. {_shown(network.get('ssid'))}  ({state})")
+    return out
 
 
 def _diag_summary(report: dict) -> list[str]:
@@ -361,6 +387,7 @@ def _diag_summary(report: dict) -> list[str]:
     if isinstance(wifi, dict):
         out.append(f"Wi-Fi: joined {wifi.get('ssid')} ({wifi.get('rssi')} dBm), {wifi.get('ip', 'no address')}"
                    if wifi.get("joined") else "Wi-Fi: not joined")
+    out += _wifi_summary(report.get("wifi_networks"))
     touch = report.get("touch")
     if isinstance(touch, dict) and "reads" in touch:
         out.append(f"touch: {touch.get('controller')} read on {touch.get('read_on')}, {touch.get('reads')} reads, "

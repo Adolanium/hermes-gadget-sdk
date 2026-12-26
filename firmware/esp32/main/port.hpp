@@ -36,6 +36,7 @@
 #include "tag_scanner.hpp"
 #include "tailnet_watch.hpp"
 #include "wifi_fast.hpp"
+#include "wifi_fails.hpp"
 #include "wifi_pick.hpp"
 #include "wifi_power.hpp"
 #include "wifi_retry.hpp"
@@ -1041,6 +1042,7 @@ class Wifi {
   static void on_event(void* arg, const char* base, int32_t id, void* data);
   static esp_err_t setup_http(httpd_req_t* request);
   void leave();  // stop whatever is under way and drop the link
+  void join_failed(const std::string& why);
   void join(const std::string& ssid, const std::string& password);
   void search();  // scan, then join the first saved network in range
   void look_around(hg::App& app, uint32_t now);
@@ -1073,6 +1075,7 @@ class Wifi {
   std::vector<std::pair<std::string, int8_t>> seen_;  // the saved networks the last scan saw
   uint32_t seen_at_ = 0;
   bool scanned_ = false;
+  hg::WifiFails fails_;
   hg::WifiReturn return_;
   hg::WifiReach reach_;
   uint32_t answers_at_join_ = 0;

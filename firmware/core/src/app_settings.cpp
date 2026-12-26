@@ -809,10 +809,12 @@ void App::add_wifi_networks(json::Value& out) const {
       const WifiPlace& place = view.places[i];
       e.set("state", kStates[static_cast<int>(place.state)]);
       if (place.state == State::Connected || place.state == State::InRange) e.set("rssi", place.rssi);
+      if (!place.error.empty()) e.set("error", place.error).set("error_s_ago", place.error_s);
     }
     list.push(std::move(e));
   }
   out.set("networks", list).set("max", static_cast<unsigned>(WifiNetworks::kMax));
+  if (view.scan_s >= 0) out.set("scan_s_ago", view.scan_s);
   if (current_wifi) {
     const std::string current = current_wifi();
     if (!current.empty()) out.set("current", current);

@@ -132,10 +132,13 @@ struct WifiPlace {
   enum class State : uint8_t { Unknown, Connected, InRange, Away, PassedOver };
   State state = State::Unknown;
   int rssi = 0;  // dBm, when Connected or InRange
+  std::string error = {};  // why the last try to join failed; empty once it joins
+  uint32_t error_s = 0;    // how long ago that was
 };
 struct WifiView {
   bool checking = false;  // a scan is running
   std::vector<WifiPlace> places;  // one for each name asked about, in that order
+  int scan_s = -1;  // how long ago the last scan ended, -1 without one
 };
 
 class App {

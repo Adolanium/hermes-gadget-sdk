@@ -5572,6 +5572,35 @@ TEST("settings: Wi-Fi networks lists them in order, says where each is, and neve
   CHECK_EQ(lines_of(r.app.model().body).size(), size_t(5));
 }
 
+TEST("diag: says for each saved Wi-Fi network where it is and why it wasn't joined, without passwords") {
+  using State = hg::WifiPlace::State;
+  Rig r;
+  Value v;
+  CHECK(hg::json::parse(r.app.console("diag").substr(6), v));
+  CHECK(v["wifi_networks"].is_null());  // a board that can't tell
+  hg::WifiView view;
+  view.places = {{State::Connected, -52}, {State::InRange, -60, "reason 202 auth failed", 35}, {State::Away}, {State::PassedOver}};
+  r.app.wifi_view = [&](const std::vector<std::string>&) { return view; };
+  for (const char* ssid : {"Home", "Work", "Shauns iPhone", "Cafe"})
+    CHECK_EQ(r.app.console(std::string("wifi add \"") + ssid + "\" secret-pass"), std::string("@ok wifi add"));
+  std::string out = r.app.console("diag");
+  CHECK(out.find("secret") == std::string::npos);
+  CHECK(hg::json::parse(out.substr(6), v));
+  const Value& w = v["wifi_networks"];
+  CHECK_EQ(w["networks"].elements().size(), size_t(4));
+  CHECK(!w["scan_s_ago"].is_number());  // no scan yet
+  const Value& failed = w["networks"].elements()[1];
+  CHECK_EQ(failed["ssid"].as_string(), std::string("Work"));
+  CHECK_EQ(failed["state"].as_string(), std::string("in_range"));
+  CHECK_EQ(failed["error"].as_string(), std::string("reason 202 auth failed"));
+  CHECK_EQ(failed["error_s_ago"].as_int(), 35);
+  const Value& away = w["networks"].elements()[2];
+  CHECK_EQ(away["state"].as_string(), std::string("away"));
+  CHECK(away["error"].is_null() && away["error_s_ago"].is_null());
+  view.scan_s = 0;
+  CHECK(r.app.console("wifi list").find(R"("scan_s_ago":0)") != std::string::npos);
+}
+
 TEST("settings: Wi-Fi networks with none saved, off Wi-Fi, and on a board that can't tell") {
   Rig r;
   r.app.console("settings");

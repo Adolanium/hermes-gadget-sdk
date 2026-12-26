@@ -328,6 +328,8 @@ def _cmd_wifi(args) -> None:
         state = states.get(str(network.get("state")), "")
         if type(network.get("rssi")) is int:
             state += f", {network['rssi']} dBm"
+        if network.get("error"):
+            state += f", last join failed {_shown(network.get('error_s_ago', '?'))} s ago: {_shown(network['error'])}"
         print(f"{n}. {_shown(network.get('ssid'))}" + (f"  ({state})" if state else ""))
     if not networks:
         print("No saved networks.")

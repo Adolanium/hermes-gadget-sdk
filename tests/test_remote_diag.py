@@ -136,13 +136,14 @@ def test_hermes_gadget_wifi_goes_through_the_gateway(tmp_path, monkeypatch, caps
 
     def reply(req):
         asked.append((req["op"], req["ssid"], req["to"]))
-        return {"ok": True, "networks": [{"ssid": "Work", "state": "connected", "rssi": -60}, {"ssid": "Home", "state": "away"}]}
+        return {"ok": True, "networks": [{"ssid": "Work", "state": "connected", "rssi": -60}, {"ssid": "Home", "state": "away",
+                                                       "error": "reason 201 no AP found", "error_s_ago": 40}]}
 
     thread = _gateway_answers(tmp_path, reply)
     plugin_cli.handle(argparse.Namespace(gadget_command="wifi", wifi_command="move", device="kitchen", ssid="Work", position=1))
     thread.join()
     assert asked == [("move", "Work", 1)]
-    assert capsys.readouterr().out == "1. Work  (connected, -60 dBm)\n2. Home  (away)\n"
+    assert capsys.readouterr().out == "1. Work  (connected, -60 dBm)\n2. Home  (away, last join failed 40 s ago: reason 201 no AP found)\n"
 
     thread = _gateway_answers(tmp_path, lambda req: {"ok": False, "error": "no saved network X"})
     with pytest.raises(SystemExit, match="no saved network X"):

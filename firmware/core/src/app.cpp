@@ -3584,6 +3584,11 @@ json::Value App::diag_value() {
   r.set("app", status_value());
   if (frame_stats_) r.set("frames", frame_stats_->to_json());
   if (on_diag) on_diag(r);
+  if (wifi_view && hal_.storage) {
+    json::Value saved = json::Value::object();
+    add_wifi_networks(saved);
+    r.set("wifi_networks", saved);
+  }
   return r;
 }
 

@@ -352,6 +352,7 @@ int hgsim_set_wifi(hgsim* sim, const char* json) {
     using State = hg::WifiPlace::State;
     hg::WifiView view;
     view.checking = w["checking"].as_bool();
+    view.scan_s = static_cast<int>(w["scan_s"].as_int(-1));
     for (const auto& name : names) {
       hg::WifiPlace place;
       const hg::json::Value& seen = w["seen"][name];
@@ -360,6 +361,7 @@ int hgsim_set_wifi(hgsim* sim, const char* json) {
       for (const auto& p : w["passed_over"].elements())
         if (p.as_string() == name) place.state = State::PassedOver;
       if (name == w["current"].as_string()) place.state = State::Connected;
+      place.error = w["failed"][name].as_string();
       view.places.push_back(place);
     }
     return view;

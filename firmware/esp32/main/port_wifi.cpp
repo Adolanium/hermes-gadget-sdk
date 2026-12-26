@@ -1,6 +1,7 @@
 // Station changes run on the app task. IDF callbacks only post link events.
 #include "port.hpp"
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -18,6 +19,7 @@ namespace hgp {
 namespace {
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 esp_netif_t* station() { return esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"); }
+std::atomic<int> g_lost_reason{0};  // of the last disconnect event
 }
 
 void Wifi::begin(NvsStorage& storage, bool radio_powered) {
@@ -178,6 +180,7 @@ void Wifi::join(const std::string& ssid, const std::string& password) {
     return;
   }
   if (!configure(ssid, password, fast_.aim(ssid))) return;
+  ESP_LOGI("hg.wifi", "joining %s", ssid.c_str());
   configured_ = true;
   events::post(EventType::NetDown, "Joining Wi-Fi", 13);
   retry_.started(now_ms());
@@ -219,6 +222,12 @@ void Wifi::networks_changed(bool first) {
   else reconfigure(first);
 }
 
+// Kept for `diag` and `wifi list`. The line that the link was lost doesn't name the network.
+void Wifi::join_failed(const std::string& why) {
+  ESP_LOGW("hg.wifi", "joining %s failed: %s", ssid_.c_str(), why.c_str());
+  fails_.failed(ssid_, why, now_ms());
+}
+
 void Wifi::disconnected() {
   wait_disconnect_ = false;
   const bool lost = link_up_;
@@ -234,10 +243,14 @@ void Wifi::disconnected() {
     if (fast_.failed()) {
       // The fast join didn't work: join normally at once, without counting it against
       // the network or lengthening the battery backoff.
+      ESP_LOGI("hg.wifi", "quick join of %s failed, joining normally", ssid_.c_str());
       retry_.lost(now_ms(), false);
       retry_.retry_now(now_ms());
     } else {
-      if (!lost) pick_.failed(now_ms());
+      if (!lost) {
+        pick_.failed(now_ms());
+        join_failed(hg::WifiFails::reason(g_lost_reason));
+      }
       retry_.lost(now_ms(), on_battery && on_battery());
     }
   }
@@ -252,6 +265,7 @@ bool Wifi::connected(hg::App& app) {
       std::strncmp(reinterpret_cast<const char*>(ap.ssid), ssid_.c_str(), sizeof(ap.ssid)) != 0) return false;
   retry_.connected();
   pick_.connected();
+  fails_.joined(ssid_);
   hold_while_attempting();
   if (!link_up_) {  // not a renewed lease
     return_.looked(now_ms());
@@ -332,7 +346,11 @@ void Wifi::tick(hg::App& app, uint32_t now) {
         esp_wifi_scan_stop();
         retry_.start_failed(now);  // as in search()
       } else {
-        if (!fast_.failed()) pick_.failed(now);
+        if (!fast_.failed()) {
+          pick_.failed(now);
+          wifi_ap_record_t ap = {};
+          join_failed(esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? "no IP address in 20 s" : "no answer in 20 s");
+        }
         leaving_ = false;
         // A scan can't start while the station is still trying.
         if (!joining_ && pick_.should_scan()) esp_wifi_disconnect();
@@ -394,6 +412,7 @@ hg::WifiView Wifi::view(const std::vector<std::string>& names) const {
   const bool fresh = scanned_ && now - seen_at_ < kFreshMs;
   hg::WifiView out;
   out.checking = scanning_ || look_ != Look::None;
+  if (scanned_) out.scan_s = static_cast<int>((now - seen_at_) / 1000);
   for (const auto& name : names) {
     hg::WifiPlace place;
     wifi_ap_record_t ap = {};
@@ -406,6 +425,10 @@ hg::WifiView Wifi::view(const std::vector<std::string>& names) const {
       place.state = State::Away;
       for (const auto& s : seen_)
         if (s.first == name) place = {State::InRange, s.second};
+    }
+    if (const auto* fail = fails_.of(name)) {
+      place.error = fail->why;
+      place.error_s = (now - fail->at) / 1000;
     }
     out.places.push_back(place);
   }
@@ -497,6 +520,10 @@ void Wifi::scan_done(const hg::App& app) {
   scanned_ = true;
   size_t next = hg::WifiPick::kNone;
   if (look != Look::None) {
+    std::string where;
+    for (size_t i = 0; i < saved.size(); ++i)
+      where += (i ? ", " : "") + saved[i] + (best[i].channel ? " " + std::to_string(best[i].rssi) + " dBm" : " not seen");
+    ESP_LOGI("hg.wifi", "scan saw %u networks: %s", static_cast<unsigned>(found), where.c_str());
     end_look(now);
     if (look == Look::Check) return;
     // Something may have started meanwhile: then the next look decides.
@@ -558,6 +585,7 @@ void Wifi::on_event(void*, const char* base, int32_t id, void* data) {
   } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
     ++association;  // independent of the best-effort queue post below
     auto* info = static_cast<wifi_event_sta_disconnected_t*>(data);
+    g_lost_reason = info ? info->reason : 0;
     // "Wi-Fi lost (reason 200 beacon timeout, rssi -78)": the reason and the signal when it went.
     const std::string detail = hg::link::wifi_lost(info ? info->reason : 0, info ? info->rssi : 0);
     ESP_LOGW("hg.wifi", "%s", detail.c_str());

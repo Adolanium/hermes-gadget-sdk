@@ -152,7 +152,7 @@ sleep 5.2
 status
 ```
 
-The simulator has no radio. `wifi` sets what **Wi-Fi networks** in settings and `console wifi list` report about the networks saved with `console wifi add`: `current` (the network it is on), `seen` (names in range with their signal in dBm), `passed_over` (names), `checking` (a scan runs), and `wait` (the countdown on the screen for a network that doesn't lead to Hermes; 0 when no other network is in range):
+The simulator has no radio. `wifi` sets what **Wi-Fi networks** in settings and `console wifi list` report about the networks saved with `console wifi add`: `current` (the network it is on), `seen` (names in range with their signal in dBm), `passed_over` (names), `failed` (names with why the last join failed), `scan_s` (the last scan's age), `checking` (a scan runs), and `wait` (the countdown on the screen for a network that doesn't lead to Hermes; 0 when no other network is in range):
 
 ```text
 console wifi add Home password1

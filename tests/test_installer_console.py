@@ -144,6 +144,29 @@ def test_wifi_command_keeps_the_password_off_the_screen(make_sim, monkeypatch, c
     assert len(board.lines) == sent
 
 
+def test_diag_and_wifi_list_say_why_a_network_is_not_joined(make_sim, monkeypatch, capsys, tmp_path):
+    board = _Board(make_sim("ws://127.0.0.1:9/gadget"))
+    for name in ("Home", "Shauns iPhone", "Work", "Cafe"):
+        assert _wifi(monkeypatch, board, "add", name, password="hunter2-hunter2") == 0
+    board.sim.set_wifi({"current": "Home", "seen": {"Home": -52, "Work": -60}, "passed_over": ["Cafe"], "scan_s": 12,
+                        "failed": {"Work": "reason 202 auth failed", "Cafe": "no IP address in 20 s"}})
+    capsys.readouterr()
+    assert _wifi(monkeypatch, board, "list") == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "1. Home  (connected, -52 dBm)", "2. Shauns iPhone  (away)",
+        "3. Work  (in range, -60 dBm, last join failed 0 s ago: reason 202 auth failed)",
+        "4. Cafe  (skipped for now, last join failed 0 s ago: no IP address in 20 s)"]
+    saved = tmp_path / "report.txt"
+    assert cli.main(["diag", "--port", "COM5", "--out", str(saved)]) == 0
+    out = capsys.readouterr().out
+    assert ("saved Wi-Fi networks, last scan 12 s ago:\n"
+            "  1. Home  (connected, -52 dBm)\n"
+            "  2. Shauns iPhone  (away: that scan didn't see this name, not joined yet)\n"
+            "  3. Work  (in range, -60 dBm, last join failed 0 s ago: reason 202 auth failed)\n"
+            "  4. Cafe  (skipped for now, last join failed 0 s ago: no IP address in 20 s)\n") in out
+    assert "hunter2" not in saved.read_text(encoding="utf-8") + out
+
+
 def test_wifi_command_says_when_a_name_is_wrong(make_sim, monkeypatch, capsys):
     board = _Board(make_sim("ws://127.0.0.1:9/gadget"))
     assert _wifi(monkeypatch, board, "add", "Shaun's iPhone", password="password1") == 0
