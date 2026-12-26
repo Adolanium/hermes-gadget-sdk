@@ -289,6 +289,8 @@ class Ui {
   int settings_row_h(const UiModel& m, int i) const;
   int settings_scroll_for(const UiModel& m, int scroll) const;
   int settings_max_scroll(const UiModel& m) const;
+  // `left` and `right` at the two ends of one line of the selected row's text; `left` is cut to fit.
+  std::string settings_pair(const std::string& left, const std::string& right) const;
   int settings_row_hit(const UiModel& m, int x, int y) const;
   // The level (0..100) a touch at (x, y) picks on the selected row's slider, or -1 off
   // it. `anywhere`: a slide already under way follows the finger at any height.

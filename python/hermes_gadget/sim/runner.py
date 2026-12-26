@@ -479,6 +479,10 @@ class Simulator:
         self.device.set_power(status)
         self.power_status = dict(status) if status is not None else None
 
+    def set_wifi(self, state: dict) -> None:
+        """What the Wi-Fi networks menu item and ``wifi list`` report (docs/simulator.md)."""
+        self.device.set_wifi(state)
+
     def console(self, line: str) -> str:
         return self.device.console(line)
 

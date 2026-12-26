@@ -90,11 +90,11 @@ class SimHal final : public hg::Display,
   std::optional<std::string> get(std::string_view key) override {
     if (!host_.storage_get) return std::nullopt;
     std::string k(key);
-    char buf[512];
-    int n = host_.storage_get(host_.user, k.c_str(), buf, sizeof(buf));
+    std::vector<char> buf(4096);  // five saved Wi-Fi networks, and their undo record
+    int n = host_.storage_get(host_.user, k.c_str(), buf.data(), buf.size());
     if (n < 0) return std::nullopt;
-    if (static_cast<size_t>(n) >= sizeof(buf)) n = static_cast<int>(sizeof(buf)) - 1;
-    return std::string(buf, static_cast<size_t>(n));
+    if (static_cast<size_t>(n) >= buf.size()) n = static_cast<int>(buf.size()) - 1;
+    return std::string(buf.data(), static_cast<size_t>(n));
   }
   bool set(std::string_view key, std::string_view value) override {
     if (!host_.storage_set) return false;
@@ -342,6 +342,30 @@ int hgsim_set_power(hgsim* sim, int available, int battery_present, int battery_
   if (charging != -1) status.charging = charging != 0;
   if (external_power != -1) status.external_power = external_power != 0;
   sim->power.status = status;
+  return 1;
+}
+int hgsim_set_wifi(hgsim* sim, const char* json) {
+  hg::json::Value w;
+  if (!sim || !json || !hg::json::parse(json, w) || !w.is_object()) return 0;
+  sim->app->current_wifi = [w] { return w["current"].as_string(); };
+  sim->app->wifi_view = [w](const std::vector<std::string>& names) {
+    using State = hg::WifiPlace::State;
+    hg::WifiView view;
+    view.checking = w["checking"].as_bool();
+    for (const auto& name : names) {
+      hg::WifiPlace place;
+      const hg::json::Value& seen = w["seen"][name];
+      if (seen.is_number()) place = {State::InRange, static_cast<int>(seen.as_int())};
+      else if (w["seen"].is_object()) place.state = State::Away;
+      for (const auto& p : w["passed_over"].elements())
+        if (p.as_string() == name) place.state = State::PassedOver;
+      if (name == w["current"].as_string()) place.state = State::Connected;
+      view.places.push_back(place);
+    }
+    return view;
+  };
+  sim->app->on_wifi_next = [] {};
+  sim->app->set_wifi_wait(w["current"].as_string(), static_cast<int>(w["wait"].as_int(-1)));
   return 1;
 }
 void hgsim_emit_event(hgsim* sim, const char* name, const char* data_json, int notify_agent) {

@@ -39,6 +39,7 @@ bool App::menu_offered(Menu item) const {
     case Menu::FaceDownSleep: return can_sleep_face_down();
     case Menu::Clock: return hal_.display != nullptr;
     case Menu::PowerOff: return hal_.power && hal_.power->can_power_off();
+    case Menu::WifiNetworks: return wifi_view && hal_.storage && hal_.display;
     case Menu::WifiSetup: return static_cast<bool>(on_wifi_setup);
     case Menu::Phone: return static_cast<bool>(on_phone_pair);
     case Menu::Camera:
@@ -62,6 +63,7 @@ bool App::open_settings() {
   stop_playback();
   dismiss_overlay();
   menu_ = Menu::Volume;
+  load_wifi_names();
   power_off_armed_ = false;
   check_result_.clear();
   update_model();
@@ -254,6 +256,9 @@ void App::settings_input(Button button, bool pressed) {
       break;
     }
     case Menu::Back: close_settings(); break;
+    case Menu::WifiNetworks:
+      if (on_wifi_check) on_wifi_check();
+      break;
     case Menu::WifiSetup: start_wifi_setup(); break;
     case Menu::Phone: start_phone_pairing(); break;
     case Menu::Power:
@@ -279,6 +284,10 @@ void App::settings_tick() {
     settings_scroll_ += d > 0 ? (d + 1) / 2 : (d - 1) / 2;
     update_model();
   }
+  if (menu_ == Menu::WifiNetworks && now() - wifi_shown_at_ >= 1000) {  // the signal and a scan's result
+    wifi_shown_at_ = now();
+    update_model();
+  }
   if (talk_held_ && cancel_held_ && !settings_chord_fired_ && !camera_open_ &&
       now() - talk_down_at_ >= 1000 && now() - cancel_down_at_ >= 1000) {
     if (open_settings()) {
@@ -291,6 +300,39 @@ void App::settings_tick() {
     check_result_ = tr(i18n::Msg::ToneFinished);
     update_model();
   }
+}
+
+void App::load_wifi_names() {
+  wifi_names_.clear();
+  if (!wifi_view || !hal_.storage) return;
+  const WifiNetworks networks = WifiNetworks::load(*hal_.storage);
+  for (const auto& w : networks.all()) wifi_names_.push_back(w.ssid);
+}
+
+// The network the device is on, then the saved ones in order, one line each:
+// "1* Home  -52 dBm" (the one it is on), "2 Work  away". Never a password.
+std::string App::wifi_networks_text() const {
+  using i18n::Msg;
+  using State = WifiPlace::State;
+  const std::string current = current_wifi ? current_wifi() : std::string();
+  std::string out = current.empty() ? std::string(tr(Msg::WifiNotConnected)) : i18n::fold_to_font(current);
+  if (wifi_names_.empty()) return out + "\n" + tr(Msg::WifiNoneSaved);
+  const WifiView view = wifi_view(wifi_names_);
+  for (size_t i = 0; i < wifi_names_.size(); ++i) {
+    const WifiPlace place = i < view.places.size() ? view.places[i] : WifiPlace{};
+    const bool on = place.state == State::Connected;
+    std::string state = "-";
+    if (on) state = std::to_string(place.rssi) + " dBm";
+    else if (place.state == State::InRange) state = tr(Msg::WifiInRange);
+    else if (place.state == State::Away) state = tr(Msg::WifiAway);
+    else if (place.state == State::PassedOver) state = tr(Msg::WifiSkipped);
+    const std::string name = std::to_string(i + 1) + (on ? "* " : " ") + i18n::fold_to_font(wifi_names_[i]);
+    out += "\n" + (ui_ ? ui_->settings_pair(name, state) : name + " " + state);
+  }
+  return out + "\n" +
+         (view.checking ? std::string(tr(Msg::WifiChecking))
+          : profile_.touch_screen ? std::string(tr(Msg::WifiCheckTouch))
+                                  : tr(Msg::WifiCheckButton, {control(profile_.talk_label)}));
 }
 
 bool App::battery_readable() const {
@@ -380,6 +422,7 @@ SettingRow App::settings_row(Menu item, const std::string& label, const std::str
     case Menu::FaceDownSleep: row.icon = Icon::FaceDown; row.kind = Kind::Toggle; row.level = face_down_sleep_; break;
     case Menu::Clock: row.icon = Icon::Clock; break;
     case Menu::PowerOff: row.icon = Icon::Power; row.kind = Kind::Action; break;
+    case Menu::WifiNetworks: row.icon = Icon::Wifi; break;
     case Menu::WifiSetup: row.icon = Icon::Wifi; row.kind = Kind::Action; break;
     case Menu::Phone: row.icon = Icon::Phone; row.kind = Kind::Action; break;
     case Menu::Language: row.icon = Icon::Globe; break;
@@ -652,6 +695,10 @@ void App::settings_item(Menu item, UiModel& m) const {
       m.detail = tr(Msg::PowerOff);
       m.body = tr(Msg::PowerOffIntro);
       break;
+    case Menu::WifiNetworks:
+      m.detail = tr(Msg::WifiNetworksItem);
+      m.body = wifi_networks_text();
+      break;
     case Menu::WifiSetup:
       m.detail = tr(Msg::WifiSetup);
       m.body = tr(Msg::WifiSetupIntro);
@@ -739,9 +786,20 @@ std::string App::wifi_command(std::string_view line) {
   if (sub == "list") {
     if (args.size() > 1) return kUsage;
     json::Value list = json::Value::array();
-    for (const auto& w : networks.all()) {
+    std::vector<std::string> names;
+    for (const auto& w : networks.all()) names.push_back(w.ssid);
+    const WifiView view = wifi_view ? wifi_view(names) : WifiView{};
+    for (size_t i = 0; i < names.size(); ++i) {
+      const WifiNetwork& w = networks.all()[i];
       json::Value e = json::Value::object();
       e.set("ssid", w.ssid).set("tested", w.tested).set("open", w.password.empty());
+      if (i < view.places.size()) {
+        using State = WifiPlace::State;
+        static constexpr const char* kStates[] = {"unknown", "connected", "in_range", "away", "passed_over"};
+        const WifiPlace& place = view.places[i];
+        e.set("state", kStates[static_cast<int>(place.state)]);
+        if (place.state == State::Connected || place.state == State::InRange) e.set("rssi", place.rssi);
+      }
       list.push(std::move(e));
     }
     json::Value out = json::Value::object();
@@ -781,6 +839,10 @@ std::string App::wifi_command(std::string_view line) {
   if (!saved && sub == "forget" && networks.empty() && !hal_.storage->get("wifi_ssid") &&
       hal_.storage->get("wifi_pass")) return "@error network removed; run set wifi_pass to clear the old password";
   if (!saved) return "@error could not save the network list";
+  if (settings_open()) {
+    load_wifi_names();
+    update_model();
+  }
   return "@ok wifi " + sub;
 }
 

@@ -346,19 +346,17 @@ void Wifi::tick(hg::App& app, uint32_t now) {
 }
 
 void Wifi::look_around(hg::App& app, uint32_t now) {
+  if (look_ != Look::None && now - look_at_ >= hg::WifiRetry::kAttemptTimeoutMs) {
+    esp_wifi_scan_stop();  // never finished
+    end_look(now);
+  }
   if (!link_up_ || joining_ || networks_.size() < 2) {
     app.set_wifi_wait("", hg::WifiReach::kQuiet);
     return;
   }
   reach_.tick(now, app.server_answers() != answers_at_join_, http_ || !app.awaiting_hermes());
   app.set_wifi_wait(ssid_, reach_.says(now));
-  if (look_ != Look::None) {
-    if (now - look_at_ < hg::WifiRetry::kAttemptTimeoutMs) return;
-    esp_wifi_scan_stop();  // never finished
-    end_look(now);
-    return;
-  }
-  if (http_ || !app.can_change_network()) return;
+  if (look_ != Look::None || http_ || !app.can_change_network()) return;
   const size_t at = pick_.current();
   if (reach_.due(now)) look_ = Look::Other;
   else if (at != hg::WifiPick::kNone && at > 0 && return_.due(now, on_battery && on_battery(), app.used_at()))
@@ -372,8 +370,46 @@ void Wifi::look_around(hg::App& app, uint32_t now) {
 // Stays on this network. A look for any other one that didn't get to choose comes again soon.
 void Wifi::end_look(uint32_t now) {
   if (look_ == Look::Other) reach_.later(now);
+  if (look_ != Look::Check) return_.looked(now);
   look_ = Look::None;
-  return_.looked(now);
+}
+
+void Wifi::check() {
+  if (!radio_ || joining_ || http_ || scanning_ || look_ != Look::None) return;
+  if (!link_up_) {  // the next attempt scans
+    retry_now();
+    return;
+  }
+  wifi_scan_config_t scan = {};
+  if (esp_wifi_scan_start(&scan, false) != ESP_OK) return;
+  look_ = Look::Check;
+  look_at_ = now_ms();
+  hold_while_attempting();
+}
+
+hg::WifiView Wifi::view(const std::vector<std::string>& names) const {
+  using State = hg::WifiPlace::State;
+  constexpr uint32_t kFreshMs = 5 * 60 * 1000;  // an older scan says nothing about now
+  const uint32_t now = now_ms();
+  const bool fresh = scanned_ && now - seen_at_ < kFreshMs;
+  hg::WifiView out;
+  out.checking = scanning_ || look_ != Look::None;
+  for (const auto& name : names) {
+    hg::WifiPlace place;
+    wifi_ap_record_t ap = {};
+    if (link_up_ && name == ssid_) {
+      place.state = State::Connected;
+      if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) place.rssi = ap.rssi;
+    } else if (pick_.passed_over(networks_.find(name), now)) {
+      place.state = State::PassedOver;
+    } else if (fresh) {
+      place.state = State::Away;
+      for (const auto& s : seen_)
+        if (s.first == name) place = {State::InRange, s.second};
+    }
+    out.places.push_back(place);
+  }
+  return out;
 }
 
 void Wifi::next_network() {
@@ -425,6 +461,7 @@ void Wifi::scan_done(const hg::App& app) {
   esp_wifi_scan_get_ap_num(&found);
   const Look look = look_;
   if ((!scanning_ && look == Look::None) || !configured_ || joining_ || networks_.empty()) {
+    look_ = Look::None;
     esp_wifi_clear_ap_list();
     return;
   }
@@ -454,9 +491,14 @@ void Wifi::scan_done(const hg::App& app) {
   for (size_t i = 0; i < saved.size(); ++i)
     if (best[i].channel) seen.push_back({saved[i], best[i].rssi});
   const uint32_t now = now_ms();
+  seen_.clear();
+  for (const auto& s : seen) seen_.emplace_back(std::string(s.ssid), s.rssi);
+  seen_at_ = now;
+  scanned_ = true;
   size_t next = hg::WifiPick::kNone;
   if (look != Look::None) {
     end_look(now);
+    if (look == Look::Check) return;
     // Something may have started meanwhile: then the next look decides.
     if (!link_up_ || !app.can_change_network()) return;
     next = look == Look::Better ? pick_.better(saved, seen, now) : pick_.other(saved, seen, now, reach_.again());

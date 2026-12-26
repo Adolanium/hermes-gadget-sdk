@@ -5503,6 +5503,106 @@ TEST("app: a change of Wi-Fi network waits for a recording, a question and the m
   CHECK(!r.app.can_change_network());
 }
 
+namespace {
+// Moves to the Wi-Fi networks item with a button, as a user does.
+bool to_wifi_networks(Rig& r, hg::Button step = hg::Button::Cancel) {
+  for (int i = 0; i < 60; ++i) {
+    const auto& m = r.app.model();
+    if (m.settings_sel >= 0 && m.settings[static_cast<size_t>(m.settings_sel)].label == "Wi-Fi networks") return true;
+    r.app.on_button(step, true);
+    r.app.on_button(step, false);
+  }
+  return false;
+}
+// The selected row's lines, with ordinary spaces.
+std::vector<std::string> lines_of(const std::string& body) {
+  std::vector<std::string> out(1);
+  for (size_t i = 0; i < body.size(); ++i) {
+    if (body[i] == '\n') out.emplace_back();
+    else if (body.compare(i, 2, "\xC2\xA0") == 0) out.back() += ' ', ++i;
+    else out.back() += body[i];
+  }
+  return out;
+}
+}  // namespace
+
+TEST("settings: Wi-Fi networks lists them in order, says where each is, and never shows a password") {
+  using State = hg::WifiPlace::State;
+  Rig r;
+  r.app.current_wifi = [] { return std::string("Home"); };
+  std::vector<hg::WifiPlace> places = {{State::Connected, -52}, {State::PassedOver, 0}, {State::InRange, -70}, {State::Away, 0}};
+  bool checking = false;
+  int checks = 0;
+  r.app.wifi_view = [&](const std::vector<std::string>& names) {
+    CHECK_EQ(names[0], std::string("Home"));
+    return hg::WifiView{checking, places};
+  };
+  r.app.on_wifi_check = [&] { ++checks; checking = true; };
+  for (const char* ssid : {"Home", "Work", "Shaun\xE2\x80\x99s iPhone", "Shed"})
+    CHECK_EQ(r.app.console(std::string("wifi add \"") + ssid + "\" secret-pass"), std::string("@ok wifi add"));
+  r.bring_online(true);
+  r.app.console("settings");
+  CHECK(to_wifi_networks(r));
+  CHECK_EQ(checks, 0);  // stepping to it scans nothing
+  const auto& m = r.app.model();
+  CHECK_EQ(m.settings[static_cast<size_t>(m.settings_sel)].value, std::string("Home"));
+  auto lines = lines_of(m.body);
+  CHECK_EQ(lines.size(), size_t(6));
+  CHECK(lines[1].rfind("1* Home ", 0) == 0 && lines[1].find(" -52 dBm") != std::string::npos);
+  CHECK(lines[2].rfind("2 Work ", 0) == 0 && lines[2].find(" skipped") != std::string::npos);
+  CHECK(lines[3].rfind("3 Shaun's", 0) == 0 && lines[3].find(" in range") != std::string::npos);
+  CHECK(lines[4].rfind("4 Shed ", 0) == 0 && lines[4].find(" away") != std::string::npos);
+  CHECK_EQ(lines[5], std::string("TALK: check again"));
+  r.app.on_button(hg::Button::Talk, true);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(checks, 1);
+  CHECK_EQ(lines_of(r.app.model().body)[5], std::string("Checking..."));
+  // The scan ends and the signal changes: the open item follows without a press.
+  checking = false;
+  places[0].rssi = -61;
+  r.advance(1100);
+  CHECK(lines_of(r.app.model().body)[1].find("-61 dBm") != std::string::npos);
+  CHECK(r.app.model().body.find("secret") == std::string::npos);
+  CHECK(r.app.console("wifi list").find("secret") == std::string::npos);
+  CHECK(r.app.console("wifi list").find(R"("state":"in_range","rssi":-70)") != std::string::npos);
+  // An edit over USB shows at once.
+  r.app.console("wifi forget Shed");
+  r.app.wifi_view = [&](const std::vector<std::string>&) { return hg::WifiView{}; };
+  r.advance(1100);
+  CHECK_EQ(lines_of(r.app.model().body).size(), size_t(5));
+}
+
+TEST("settings: Wi-Fi networks with none saved, off Wi-Fi, and on a board that can't tell") {
+  Rig r;
+  r.app.console("settings");
+  CHECK(!to_wifi_networks(r));  // no wifi_view: no such item
+  r.app.console("settings close");
+  r.app.wifi_view = [](const std::vector<std::string>&) { return hg::WifiView{}; };
+  r.app.console("settings");
+  CHECK(to_wifi_networks(r, hg::Button::Up));
+  CHECK_EQ(r.app.model().body, std::string("Not connected\nNo saved networks."));
+}
+
+TEST("settings: five long Wi-Fi names keep one line each on every panel") {
+  struct Size { int w, h; bool round; };
+  for (const Size size : {Size{240, 135, false}, Size{240, 240, false}, Size{240, 240, true}, Size{320, 240, false},
+                          Size{360, 360, true}, Size{466, 466, true}, Size{800, 480, false}}) {
+    Rig r;
+    r.fake.make_panel(size.w, size.h, size.round);
+    r.app.wifi_view = [](const std::vector<std::string>& names) {
+      return hg::WifiView{false, std::vector<hg::WifiPlace>(names.size(), {hg::WifiPlace::State::InRange, -70})};
+    };
+    for (int i = 0; i < 5; ++i)
+      r.app.console("wifi add \"" + std::to_string(i) + " A network name with 32 bytes!\" password1");
+    r.app.begin();
+    r.app.console("settings");
+    CHECK(to_wifi_networks(r));
+    const auto lines = lines_of(r.app.model().body);
+    CHECK_EQ(lines.size(), size_t(7));
+    for (size_t i = 1; i < 6; ++i) CHECK(lines[i].size() == lines[1].size() && lines[i].find("in range") != std::string::npos);
+  }
+}
+
 TEST("app: wifi refuses bad networks, a sixth network and malformed commands") {
   Rig r;
   CHECK(r.app.console("wifi add Home short").rfind("@error Use an 8..63", 0) == 0);

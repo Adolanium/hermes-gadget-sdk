@@ -21,7 +21,7 @@ from .. import paths
 
 log = logging.getLogger("hermes_gadget.sim")
 
-ABI_VERSION = 8
+ABI_VERSION = 9
 
 BUTTON_TALK, BUTTON_CANCEL, BUTTON_UP, BUTTON_DOWN = 0, 1, 2, 3
 BUTTONS = {"talk": BUTTON_TALK, "cancel": BUTTON_CANCEL, "up": BUTTON_UP, "down": BUTTON_DOWN}
@@ -193,6 +193,8 @@ def load_library(path: Path | None = None) -> ctypes.CDLL:
     lib.hgsim_set_sensor.argtypes = [c_void_p, c_char_p, c_double]
     lib.hgsim_set_power.argtypes = [c_void_p, c_int, c_int, c_int, c_int, c_int, c_int]
     lib.hgsim_set_power.restype = c_int
+    lib.hgsim_set_wifi.argtypes = [c_void_p, c_char_p]
+    lib.hgsim_set_wifi.restype = c_int
     lib.hgsim_emit_event.argtypes = [c_void_p, c_char_p, c_char_p, c_int]
     lib.hgsim_console.argtypes = [c_void_p, c_char_p, c_char_p, c_size_t]
     lib.hgsim_console.restype = c_int
@@ -440,6 +442,10 @@ class NativeDevice:
                 values.append(int(value))
         if not self._lib.hgsim_set_power(self._handle, int(status is not None), *values):
             raise ValueError("power reading rejected (power device not configured or invalid reading)")
+
+    def set_wifi(self, state: dict) -> None:
+        if not isinstance(state, dict) or not self._lib.hgsim_set_wifi(self._handle, json.dumps(state).encode()):
+            raise ValueError("the Wi-Fi state must be an object")
 
     def emit_event(self, name: str, data: Any = None, notify: bool = False) -> None:
         self._lib.hgsim_emit_event(self._handle, name.encode(), json.dumps(data or {}).encode(), int(notify))

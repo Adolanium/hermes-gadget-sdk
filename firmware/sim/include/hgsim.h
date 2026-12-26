@@ -22,7 +22,7 @@ extern "C" {
 #define HGSIM_API __attribute__((visibility("default")))
 #endif
 
-#define HGSIM_ABI_VERSION 8
+#define HGSIM_ABI_VERSION 9
 
 typedef struct hgsim hgsim;
 
@@ -132,6 +132,9 @@ HGSIM_API void hgsim_set_sensor(hgsim* sim, const char* name, double value);
  * Returns 0 without mutation for invalid input, NULL, or no configured power device. */
 HGSIM_API int hgsim_set_power(hgsim* sim, int available, int battery_present, int battery_mv,
                              int battery_percent, int charging, int external_power);
+/* The Wi-Fi state the settings menu and `wifi list` show, as JSON; see docs/simulator.md. Returns 0,
+ * changing nothing, for text that isn't a JSON object. */
+HGSIM_API int hgsim_set_wifi(hgsim* sim, const char* json);
 HGSIM_API void hgsim_emit_event(hgsim* sim, const char* name, const char* data_json, int notify_agent);
 
 /* Serial-console command; returns the response length (written into out). */

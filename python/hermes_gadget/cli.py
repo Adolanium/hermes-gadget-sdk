@@ -91,6 +91,11 @@ def _script_step(sim, cmd: str, rest: str) -> None:
         sim.run_for(float(rest))
     elif cmd == "console":
         print(sim.console(rest))
+    elif cmd == "wifi":
+        try:
+            sim.set_wifi(json.loads(rest))
+        except ValueError as exc:
+            sys.exit(f"script: invalid Wi-Fi state: {exc}")
     elif cmd == "power":
         try:
             sim.set_power(json.loads(rest))

@@ -1809,10 +1809,11 @@ gadget> wifi add "Home Wi-Fi" "correct horse"
 gadget> wifi add Phone hotspot-pass
 @ok wifi add
 gadget> wifi
-@wifi {"networks":[{"ssid":"Home Wi-Fi","tested":true,"open":false},{"ssid":"Phone","tested":false,"open":false}],"max":5,"current":"Home Wi-Fi"}
+@wifi {"networks":[{"ssid":"Home Wi-Fi","tested":true,"open":false,"state":"connected","rssi":-52},{"ssid":"Phone","tested":false,"open":false,"state":"away"}],"max":5,"current":"Home Wi-Fi"}
 ```
 
 - Put a name or password with spaces in double quotes. Inside quotes, `\"` is a quote and `\\` a backslash.
+- `state` is `connected`, `in_range`, `away` or `passed_over`, or `unknown` without a scan in the last five minutes; `rssi` is the signal in dBm. **Wi-Fi networks** in the [settings menu](using-gadget.md#device-settings-and-hardware-checks) shows the same on the screen.
 - The list is in the order the device prefers them, and only you change it: `wifi move "Home Wi-Fi" 1` puts a network first. `wifi add` puts a new one last. Joining a network leaves the order alone. (Firmware 0.3.0 to 0.7.0 moved each network it joined to the front, so after an update the list starts in that order.)
 - `tested` turns true once the device has joined the network with its saved password. Saving a new password for a network clears it again. `wifi add` does not check the password, so a network saved out of range shows `false` until the device first joins it.
 - With two or more saved, the device scans at startup and whenever the link drops, then joins the first network in the list that the scan saw, even if one lower down is stronger. It doesn't try a network the scan did not see while another saved one is in range. With one saved network it never scans first.

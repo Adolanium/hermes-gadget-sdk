@@ -104,6 +104,14 @@ TEST("wifi pick: on a network that isn't in the list, failures count against non
   CHECK_EQ(p.choose({"Home", "Phone"}, {{"Phone", -40}, {"Home", -60}}, kNow), size_t(0));
 }
 
+TEST("wifi pick: the only saved network is never passed over") {
+  hg::WifiPick p;
+  p.reset(1, 0);
+  p.failed(kNow);
+  p.failed(kNow);
+  CHECK(!p.passed_over(0, kNow));
+}
+
 TEST("wifi pick: a list that changed under it is not chosen from") {
   hg::WifiPick p;
   p.reset(2, 1);

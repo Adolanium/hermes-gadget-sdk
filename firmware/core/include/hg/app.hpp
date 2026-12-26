@@ -127,6 +127,17 @@ struct WifiSetupAp {
   std::string password;
 };
 
+// Where a saved Wi-Fi network is, for the settings menu and `wifi list`.
+struct WifiPlace {
+  enum class State : uint8_t { Unknown, Connected, InRange, Away, PassedOver };
+  State state = State::Unknown;
+  int rssi = 0;  // dBm, when Connected or InRange
+};
+struct WifiView {
+  bool checking = false;  // a scan is running
+  std::vector<WifiPlace> places;  // one for each name asked about, in that order
+};
+
 class App {
  public:
   App(Hal& hal, DeviceProfile profile);
@@ -411,6 +422,10 @@ class App {
   std::function<void(std::string_view key)> on_setting_changed;
   // The name of the Wi-Fi network the device is on, or empty; for `wifi list`.
   std::function<std::string()> current_wifi;
+  // Where these saved networks are. Ports without it have no **Wi-Fi networks** menu item.
+  std::function<WifiView(const std::vector<std::string>& names)> wifi_view;
+  // Scan once, to bring wifi_view up to date; the device stays on its network.
+  std::function<void()> on_wifi_check;
   // Adds the port's facts to the console's `diag` report: memory, reset reason,
   // radio, which drivers came up.
   std::function<void(json::Value& report)> on_diag;
@@ -715,7 +730,7 @@ class App {
   std::optional<i18n::Lang> hermes_lang_;  // from the last `welcome` that named one this firmware has
   enum class Menu : uint8_t { Closed, Volume, Brightness, TalkMode, TouchTalk, Profile, ProfileGrid, Microphone, Speaker, Display, Inputs,
                               Camera, Info, Power, BatteryAlert, BatteryAlertSound, ChargingNotice, ChargingSound, ChargedNotice, ChargedSound,
-                              WifiDeepSleep, IdleTimer, TouchWake, FaceDownSleep, Clock, PowerOff, WifiSetup, Phone, Language, DoubleHome,
+                              WifiDeepSleep, IdleTimer, TouchWake, FaceDownSleep, Clock, PowerOff, WifiNetworks, WifiSetup, Phone, Language, DoubleHome,
                               WakeTalk, Animation, SdLog, Back };
   enum class HardwareCheck : uint8_t { None, Microphone, Speaker, Display, Inputs };
   Menu menu_ = Menu::Closed;
@@ -724,6 +739,10 @@ class App {
   int settings_scroll_ = 0, settings_target_ = 0;
   bool settings_follow_ = true;
   uint32_t settings_step_at_ = 0;
+  std::vector<std::string> wifi_names_;  // the saved networks while the menu is open: storage is slow to read
+  uint32_t wifi_shown_at_ = 0;
+  void load_wifi_names();
+  std::string wifi_networks_text() const;
   int press_y_ = 0, press_scroll_ = 0;
   bool sliding_ = false;  // the press landed on the selected row's slider
   int slide_level_ = -1;  // a slider being dragged: its level until the finger lifts

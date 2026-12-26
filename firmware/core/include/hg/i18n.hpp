@@ -104,6 +104,15 @@ namespace hg::i18n {
   X(YouCanUnplug,           "You can unplug") \
   X(WifiDeepSleep,          "Deep Wi-Fi sleep") \
   X(WifiDeepSleepOn,        "On\nOn battery with the screen dark, Wi-Fi sleeps deeper.") \
+  X(WifiNetworksItem,       "Wi-Fi networks") \
+  X(WifiNotConnected,       "Not connected") \
+  X(WifiNoneSaved,          "No saved networks.") \
+  X(WifiInRange,            "in range") \
+  X(WifiAway,               "away") \
+  X(WifiSkipped,            "skipped") \
+  X(WifiChecking,           "Checking...") \
+  X(WifiCheckTouch,         "Tap to check again.") \
+  X(WifiCheckButton,        "{0}: check again") \
   X(WifiDeepSleepOff,       "Off\nFor a router that drops the gadget while it sleeps.") \
   X(TouchWake,              "Touch wakes screen") \
   X(TouchWakeOn,            "On\nA touch lights the dark screen.") \

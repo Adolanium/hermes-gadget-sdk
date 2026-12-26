@@ -53,7 +53,7 @@ class WifiPick {
     if (current_ < states_.size()) states_[current_] = State{0, true, now};
   }
   bool passed_over(size_t index, uint32_t now) const {
-    return index < states_.size() && states_[index].passed && now - states_[index].since < kPassOverMs;
+    return states_.size() > 1 && index < states_.size() && states_[index].passed && now - states_[index].since < kPassOverMs;
   }
   // Scan before the next attempt.
   bool should_scan() const { return states_.size() > 1; }
