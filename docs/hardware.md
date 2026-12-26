@@ -1812,7 +1812,23 @@ gadget> wifi
 @wifi {"networks":[{"ssid":"Home Wi-Fi","tested":true,"open":false,"state":"connected","rssi":-52},{"ssid":"Phone","tested":false,"open":false,"state":"away"}],"max":5,"current":"Home Wi-Fi"}
 ```
 
-- From a computer, `hermes-gadget wifi add "Shaun’s iPhone" --port <port>` does the same: it asks for the password without showing it (a paste works) and takes names the console can't. `list`, `move`, `forget` and `join` work the same way. An iPhone's hotspot name has a curly apostrophe (`’`), which is a different name from one with a straight `'`; copy it from the phone.
+The `hermes-gadget wifi` command does the same from a computer, with the gadget plugged into it by USB:
+
+```bash
+hermes-gadget wifi add "Home" --port /dev/cu.usbmodem101
+```
+
+`--port` is the USB serial port the gadget is plugged into on that computer. It isn't a network port. To find it, plug the gadget in, then:
+
+| Computer | How to find it | Looks like |
+|---|---|---|
+| macOS | `ls /dev/cu.usb*` | `/dev/cu.usbmodem101` |
+| Linux | `ls /dev/ttyACM* /dev/ttyUSB*` | `/dev/ttyACM0` |
+| Windows | Device Manager, under **Ports (COM & LPT)** | `COM5` |
+
+If several are listed, unplug the gadget and look again: its port is the one that goes away.
+
+- `hermes-gadget wifi add` asks for the password without showing it (a paste works) and takes names the console can't. `list`, `move`, `forget` and `join` take the same `--port`. An iPhone's hotspot name has a curly apostrophe (`’`), which is a different name from one with a straight `'`; copy it from the phone.
 - Without a cable, `hermes gadget wifi list | move | forget <device> ...` on the Hermes computer shows and changes the order of a paired gadget's networks. It can't add one or forget the one in use.
 - The console itself takes printable ASCII only. `wifi hex <command> <name in hex> ...` takes any name, as UTF-8 bytes in lower-case hex.
 - Put a name or password with spaces in double quotes. Inside quotes, `\"` is a quote and `\\` a backslash.

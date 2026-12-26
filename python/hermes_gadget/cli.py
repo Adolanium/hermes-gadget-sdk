@@ -575,7 +575,7 @@ def build_parser() -> argparse.ArgumentParser:
     pi.set_defaults(func=cmd_plugin_install)
 
     pr = sub.add_parser("provision", help="Configure a board over its serial console")
-    pr.add_argument("--port", required=True, help="Serial port, e.g. COM5 or /dev/ttyUSB0")
+    pr.add_argument("--port", required=True, help="USB serial port the board is plugged into, e.g. /dev/cu.usbmodem101 (macOS), /dev/ttyACM0 (Linux) or COM5")
     pr.add_argument("--baud", type=int, default=115200)
     pr.add_argument("--wifi-ssid")
     pr.add_argument("--wifi-pass")
@@ -598,7 +598,7 @@ def build_parser() -> argparse.ArgumentParser:
             wp.add_argument("position", type=int, help="1 is tried first")
         if name == "add":
             wp.add_argument("--open", action="store_true", help="The network has no password")
-        wp.add_argument("--port", required=True, help="Serial port, e.g. COM5 or /dev/ttyUSB0")
+        wp.add_argument("--port", required=True, help="USB serial port the board is plugged into, e.g. /dev/cu.usbmodem101 (macOS), /dev/ttyACM0 (Linux) or COM5")
         wp.add_argument("--baud", type=int, default=115200)
         wp.set_defaults(func=cmd_wifi)
 
@@ -608,7 +608,7 @@ def build_parser() -> argparse.ArgumentParser:
     c.set_defaults(func=cmd_console)
 
     dg = sub.add_parser("diag", help="Save a board's diagnostics report (for bug reports)")
-    dg.add_argument("--port", required=True, help="Serial port, e.g. COM5 or /dev/ttyUSB0")
+    dg.add_argument("--port", required=True, help="USB serial port the board is plugged into, e.g. /dev/cu.usbmodem101 (macOS), /dev/ttyACM0 (Linux) or COM5")
     dg.add_argument("--baud", type=int, default=115200)
     dg.add_argument("--out", help="Report file (default: hermes-gadget-diag-<device>-<time>.txt)")
     dg.set_defaults(func=cmd_diag)
