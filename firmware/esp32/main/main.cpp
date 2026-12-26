@@ -474,7 +474,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
 #endif
       break;
     case EventType::WifiStarted: g_wifi.reconfigure(); break;
-    case EventType::WifiScanDone: g_wifi.scan_done(); break;
+    case EventType::WifiScanDone: g_wifi.scan_done(app); break;
     case EventType::WifiProvision:
       if (ev.len == sizeof(hg::WifiCredentials)) g_wifi.provision(*reinterpret_cast<const hg::WifiCredentials*>(ev.data));
       break;
@@ -973,6 +973,7 @@ extern "C" void app_main(void) {
   app.wifi_setup_closing = [] { return g_wifi.setup_closing(); };
   app.on_wifi_setup_ap = [] { return g_wifi.setup_ap(); };
   app.current_wifi = [] { return g_wifi.current(); };
+  app.on_wifi_next = [] { g_wifi.next_network(); };
   app.on_diag = [](hg::json::Value& report) {
     hgp::diag::report(report);
     report.set("ota", g_updater.describe());

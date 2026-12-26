@@ -616,6 +616,7 @@ void App::on_transport_open() {
     update_model();
     return;
   }
+  if (!hal_.transport->relayed()) ++server_answers_;
   phase_ = Phase::Handshake;
   phase_since_ = now();
   last_rx_ = now();
@@ -1245,6 +1246,23 @@ void App::h_unpaired(const json::Value& m) {
 
 // --------------------------------------------------------------------------
 // Conversation
+
+bool App::awaiting_hermes() const {
+  return (phase_ == Phase::Connecting || phase_ == Phase::Handshake) && fatal_.empty() && hal_.transport &&
+         !hal_.transport->relayed() && can_change_network();
+}
+
+bool App::can_change_network() const {
+  const bool reading = !reply_.empty() && static_cast<int32_t>(reply_until_ - now()) > 0;
+  return !screen_busy() && !link_busy() && !settings_open() && !alarm_ && !reading;
+}
+
+void App::set_wifi_wait(const std::string& ssid, int seconds) {
+  if (seconds == wifi_wait_s_ && ssid == wifi_wait_ssid_) return;
+  wifi_wait_ssid_ = ssid;
+  wifi_wait_s_ = seconds;
+  if (phase_ == Phase::Connecting) update_model();
+}
 
 bool App::can_talk() const { return phase_ == Phase::Online && paired_ && ota_ != Ota::Receiving; }
 
@@ -2007,6 +2025,11 @@ void App::on_button(Button button, bool pressed, bool touch) {
         // Before the connection check: a recording held through a lost connection still ends.
         if (mode_ == Mode::Listening) {
           if (hands_free_) finish_listening();
+          return;
+        }
+        if (wifi_wait_showing() && on_wifi_next) {
+          set_hint_flash(tr(i18n::Msg::WifiTryingNext));
+          on_wifi_next();
           return;
         }
         if (!can_talk()) {
@@ -3161,6 +3184,15 @@ void App::update_model() {
       m.hint = tr(Msg::RetryIn, {std::to_string(wait)});
     } else {
       m.hint = tr(Msg::Attempt, {std::to_string(attempts_)});
+    }
+    if (wifi_wait_showing()) {
+      // On Wi-Fi, but not through to Hermes: say which network, and what happens next.
+      m.headline = tr(Msg::CantReachHermes);
+      m.detail = tr(Msg::WifiNamed, {i18n::fold_to_font(wifi_wait_ssid_)}) + "\n" +
+                 (wifi_wait_s_ ? tr(Msg::WifiNextIn, {std::to_string(wifi_wait_s_)}) : std::string(tr(Msg::WifiNoOther)));
+      if (!last_close_.empty()) m.detail += "\n" + tr(Msg::ConnectError, {last_close_});
+      if (on_wifi_next)
+        m.hint = profile_.touch_screen && touch_talk_ ? std::string(tr(Msg::WifiNextTouch)) : tr(Msg::WifiNextButton, {talk});
     }
   } else if (!paired_ && !held) {
     m.screen = Screen::Pairing;

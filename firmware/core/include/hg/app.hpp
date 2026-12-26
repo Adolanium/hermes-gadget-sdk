@@ -345,6 +345,20 @@ class App {
   // while held, the silence detector must not end the utterance on a pause, or the
   // recording reaches Hermes before the hold that cancels it can happen.
   void hold_end_of_speech(bool held) { vad_held_ = held; }
+  // How often a server took the WebSocket over Wi-Fi, not the phone relay. The port compares
+  // it with the count at the join: a login page or a network without internet never adds one.
+  uint32_t server_answers() const { return server_answers_; }
+  // Trying to reach Hermes over Wi-Fi with nothing else going on.
+  bool awaiting_hermes() const;
+  // Nothing runs or shows that a change of Wi-Fi network would interrupt.
+  bool can_change_network() const;
+  // When the device was last used: an input, or something that lit the screen.
+  uint32_t used_at() const { return activity_at_; }
+  // From the port: the device is on `ssid`, which hasn't led to Hermes, and looks for another
+  // saved network in `seconds`; 0: none was in range. -1 ends the message.
+  void set_wifi_wait(const std::string& ssid, int seconds);
+  // The user asks for the next saved network now, from that message.
+  std::function<void()> on_wifi_next;
   // The last time Hermes sent a frame other than its heartbeat ping (0: none yet). The
   // port lets Wi-Fi sleep deeper only after a quiet while (wifi_power.hpp).
   uint32_t traffic_at() const { return traffic_at_; }
@@ -849,6 +863,10 @@ class App {
   int backoff_ = 0;
   int attempts_ = 0;
   std::string fatal_;   // unrecoverable until reconfigured
+  uint32_t server_answers_ = 0;
+  std::string wifi_wait_ssid_;  // set_wifi_wait
+  int wifi_wait_s_ = -1;
+  bool wifi_wait_showing() const { return wifi_wait_s_ >= 0 && phase_ == Phase::Connecting && !recording_held(); }
   std::string last_close_;
   // What `diag` says about lost connections and recordings: the last few closes, with what
   // the device was doing, and how the last recording's upload went.

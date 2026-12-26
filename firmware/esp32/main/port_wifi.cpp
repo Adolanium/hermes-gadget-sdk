@@ -46,7 +46,7 @@ void Wifi::begin(NvsStorage& storage, bool radio_powered) {
 }
 
 void Wifi::hold_while_attempting() {
-  const bool want = retry_.attempting();
+  const bool want = retry_.attempting() || look_ != Look::None;
   if (!attempt_lock_ || want == attempt_held_) return;
   attempt_held_ = want;
   // Tell the touch task first, so it is back on its INT edge before the chip stays awake.
@@ -144,8 +144,9 @@ void Wifi::forget_unsaved_ap() {
 
 void Wifi::leave() {
   configured_ = false;
-  if (scanning_) esp_wifi_scan_stop();
+  if (scanning_ || look_ != Look::None) esp_wifi_scan_stop();
   scanning_ = false;
+  look_ = Look::None;
   scan_misses_ = 0;
   retry_.connected();  // nothing pending until the next join is under way
   hold_while_attempting();
@@ -158,7 +159,7 @@ void Wifi::leave() {
 }
 
 void Wifi::search() {
-  const bool stopped = scanning_;
+  const bool stopped = scanning_ || look_ != Look::None;
   leave();
   configured_ = true;
   events::post(EventType::NetDown, "Joining Wi-Fi", 13);
@@ -222,6 +223,10 @@ void Wifi::disconnected() {
   wait_disconnect_ = false;
   const bool lost = link_up_;
   link_up_ = false;
+  if (look_ != Look::None) {
+    look_ = Look::None;
+    esp_wifi_scan_stop();
+  }
   // Our own leave(), or a link that went while a scan already looks for the next: no attempt failed.
   if (leaving_ || scanning_) {
     leaving_ = false;
@@ -232,7 +237,7 @@ void Wifi::disconnected() {
       retry_.lost(now_ms(), false);
       retry_.retry_now(now_ms());
     } else {
-      if (!lost) pick_.failed();
+      if (!lost) pick_.failed(now_ms());
       retry_.lost(now_ms(), on_battery && on_battery());
     }
   }
@@ -248,6 +253,11 @@ bool Wifi::connected(hg::App& app) {
   retry_.connected();
   pick_.connected();
   hold_while_attempting();
+  if (!link_up_) {  // not a renewed lease
+    return_.looked(now_ms());
+    reach_.joined(now_ms());
+    answers_at_join_ = app.server_answers();
+  }
   link_up_ = true;
   leaving_ = false;
   scan_misses_ = 0;
@@ -322,7 +332,7 @@ void Wifi::tick(hg::App& app, uint32_t now) {
         esp_wifi_scan_stop();
         retry_.start_failed(now);  // as in search()
       } else {
-        if (!fast_.failed()) pick_.failed();
+        if (!fast_.failed()) pick_.failed(now);
         leaving_ = false;
         // A scan can't start while the station is still trying.
         if (!joining_ && pick_.should_scan()) esp_wifi_disconnect();
@@ -330,8 +340,47 @@ void Wifi::tick(hg::App& app, uint32_t now) {
     }
     if (retry_.attempting()) attempt(now);
   }
+  look_around(app, now);
   hold_while_attempting();
   apply_power_save(now, app);
+}
+
+void Wifi::look_around(hg::App& app, uint32_t now) {
+  if (!link_up_ || joining_ || networks_.size() < 2) {
+    app.set_wifi_wait("", hg::WifiReach::kQuiet);
+    return;
+  }
+  reach_.tick(now, app.server_answers() != answers_at_join_, http_ || !app.awaiting_hermes());
+  app.set_wifi_wait(ssid_, reach_.says(now));
+  if (look_ != Look::None) {
+    if (now - look_at_ < hg::WifiRetry::kAttemptTimeoutMs) return;
+    esp_wifi_scan_stop();  // never finished
+    end_look(now);
+    return;
+  }
+  if (http_ || !app.can_change_network()) return;
+  const size_t at = pick_.current();
+  if (reach_.due(now)) look_ = Look::Other;
+  else if (at != hg::WifiPick::kNone && at > 0 && return_.due(now, on_battery && on_battery(), app.used_at()))
+    look_ = Look::Better;
+  else return;
+  look_at_ = now;
+  wifi_scan_config_t scan = {};
+  if (esp_wifi_scan_start(&scan, false) != ESP_OK) end_look(now);
+}
+
+// Stays on this network. A look for any other one that didn't get to choose comes again soon.
+void Wifi::end_look(uint32_t now) {
+  if (look_ == Look::Other) reach_.later(now);
+  look_ = Look::None;
+  return_.looked(now);
+}
+
+void Wifi::next_network() {
+  if (!link_up_ || joining_ || networks_.size() < 2) return;
+  ESP_LOGI("hg.wifi", "leaving %s: the next network was asked for", ssid_.c_str());
+  pick_.pass_over(now_ms());
+  search();
 }
 
 std::vector<std::string> Wifi::saved_names() const {
@@ -353,7 +402,7 @@ void Wifi::attempt(uint32_t now) {
       return;
     }
     scan_misses_ = 0;
-    try_network(pick_.choose(saved_names(), {}), 0, false);  // no scan to go by: the next in turn
+    try_network(pick_.choose(saved_names(), {}, now), 0, false);  // no scan to go by: the next in turn
     return;
   }
   // Leaving the network built into the firmware for the only saved one.
@@ -371,10 +420,11 @@ void Wifi::attempt(uint32_t now) {
   if (esp_wifi_connect() != ESP_OK) retry_.start_failed(now);
 }
 
-void Wifi::scan_done() {
+void Wifi::scan_done(const hg::App& app) {
   uint16_t found = 0;
   esp_wifi_scan_get_ap_num(&found);
-  if (!scanning_ || !configured_ || joining_ || networks_.empty()) {
+  const Look look = look_;
+  if ((!scanning_ && look == Look::None) || !configured_ || joining_ || networks_.empty()) {
     esp_wifi_clear_ap_list();
     return;
   }
@@ -403,7 +453,30 @@ void Wifi::scan_done() {
   std::vector<hg::WifiPick::Seen> seen;
   for (size_t i = 0; i < saved.size(); ++i)
     if (best[i].channel) seen.push_back({saved[i], best[i].rssi});
-  const size_t next = pick_.choose(saved, seen);
+  const uint32_t now = now_ms();
+  size_t next = hg::WifiPick::kNone;
+  if (look != Look::None) {
+    end_look(now);
+    // Something may have started meanwhile: then the next look decides.
+    if (!link_up_ || !app.can_change_network()) return;
+    next = look == Look::Better ? pick_.better(saved, seen, now) : pick_.other(saved, seen, now, reach_.again());
+    if (next == hg::WifiPick::kNone) {
+      if (look == Look::Other) reach_.alone(now);
+      return;
+    }
+    ESP_LOGI("hg.wifi", "leaving %s for %s: %s", ssid_.c_str(), saved[next].c_str(),
+             look == Look::Better ? "it comes first" : "no way to Hermes here");
+    if (look == Look::Other) pick_.pass_over(now);
+    leave();
+    pick_.take(next);
+    configured_ = true;
+    events::post(EventType::NetDown, "Joining Wi-Fi", 13);
+    retry_.started(now);
+    try_network(next, best[next].channel, best[next].cached);
+    hold_while_attempting();
+    return;
+  }
+  next = pick_.choose(saved, seen, now);
   if (next < saved.size())
     ESP_LOGI("hg.wifi", "scan saw %u networks, trying %s (%s)", static_cast<unsigned>(found), saved[next].c_str(),
              best[next].channel ? "in range" : "not seen");

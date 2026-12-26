@@ -189,6 +189,13 @@ namespace hg::i18n {
   X(ConfigureWifiSerial,    "configure Wi-Fi via serial") \
   X(Authenticating,         "Authenticating") \
   X(ConnectingToHermes,     "Connecting to Hermes") \
+  X(CantReachHermes,        "Can't reach Hermes") \
+  X(WifiNamed,              "Wi-Fi: {0}") \
+  X(WifiNextIn,             "Next Wi-Fi in {0} s") \
+  X(WifiNoOther,            "No other usable Wi-Fi") \
+  X(WifiNextTouch,          "Tap: try next Wi-Fi") \
+  X(WifiNextButton,         "{0}: try next Wi-Fi") \
+  X(WifiTryingNext,         "Trying the next Wi-Fi") \
   X(ConnectError,           "Error: {0}") \
   X(RetryIn,                "retry in {0}s") \
   X(Attempt,                "attempt {0}") \

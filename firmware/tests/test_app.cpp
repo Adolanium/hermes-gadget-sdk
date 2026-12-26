@@ -5424,6 +5424,85 @@ TEST("app: wifi move puts a network at a position, over USB only") {
   CHECK_EQ(changed.size(), size_t(2));
 }
 
+TEST("app: a Wi-Fi network that doesn't lead to Hermes is named, and TALK asks for the next") {
+  Rig r;
+  int asked = 0;
+  r.app.on_wifi_next = [&] { ++asked; };
+  r.app.begin();
+  r.app.on_network(true, "10.0.0.2");
+  r.advance(1500);
+  CHECK(r.app.awaiting_hermes());
+  CHECK(r.app.screen() == hg::Screen::Connecting);
+  r.app.on_button(hg::Button::Talk, true);  // nothing to say yet: TALK only says it isn't connected
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(asked, 0);
+  r.advance(1000);  // not the second half of a double press
+  r.app.set_wifi_wait("Cafe", 90);
+  CHECK_EQ(r.app.model().headline, std::string("Can't reach Hermes"));
+  CHECK(r.app.model().detail.rfind("Wi-Fi: Cafe\nNext Wi-Fi in 90 s", 0) == 0);
+  r.app.set_wifi_wait("Cafe", 0);
+  CHECK(r.app.model().detail.rfind("Wi-Fi: Cafe\nNo other usable Wi-Fi", 0) == 0);
+  r.app.on_button(hg::Button::Talk, true);
+  r.app.on_button(hg::Button::Talk, false);
+  CHECK_EQ(asked, 1);
+  // Hermes answers: the message goes, and TALK talks again.
+  CHECK_EQ(r.app.server_answers(), 0u);
+  r.app.on_transport_open();
+  CHECK_EQ(r.app.server_answers(), 1u);
+  r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":false})");
+  r.server(R"({"type":"welcome","session":"s1","heartbeat_s":20,"paired":true})");
+  CHECK(!r.app.awaiting_hermes());
+  CHECK(r.app.screen() == hg::Screen::Ready);
+  r.advance(1000);
+  r.app.on_button(hg::Button::Talk, true);
+  CHECK(r.app.screen() == hg::Screen::Listening);
+  CHECK_EQ(asked, 1);
+}
+
+TEST("app: a tap asks for the next Wi-Fi network where touch talks") {
+  Rig r(Rig::touch_profile());
+  int asked = 0;
+  r.app.on_wifi_next = [&] { ++asked; };
+  r.app.begin();
+  r.app.on_network(true, "10.0.0.2");
+  r.advance(1500);
+  r.app.set_wifi_wait("Cafe", 90);
+  CHECK_EQ(r.app.model().hint, std::string("Tap: try next Wi-Fi"));
+  hg::TouchGestures touch(r.app);
+  touch.update(true, 100, 120, r.fake.clock);
+  touch.update(false, 100, 120, r.fake.clock + 50);
+  CHECK_EQ(asked, 1);
+}
+
+TEST("app: a change of Wi-Fi network waits for a recording, a question and the menu") {
+  Rig r;
+  r.bring_online(true);
+  r.advance(100);
+  CHECK(r.app.can_change_network());
+  r.app.console("settings");
+  CHECK(!r.app.can_change_network());
+  r.app.console("settings close");
+  CHECK(r.app.can_change_network());
+  r.server(R"({"type":"prompt","id":"p1","title":"Run it?","text":"ls"})");
+  CHECK(!r.app.can_change_network());
+  r.server(R"({"type":"prompt.close","id":"p1"})");
+  CHECK(r.app.can_change_network());
+  // A spoken reply: not while it plays, nor while it can be read.
+  r.server(R"({"type":"turn.start","turn":"a1"})");
+  r.server(R"({"type":"audio.start","stream":3,"rate":16000,"format":"pcm16"})");
+  r.server(R"({"type":"reply","turn":"a1","text":"It is sunny."})");
+  r.server(R"({"type":"turn.end","turn":"a1","outcome":"success"})");
+  CHECK(!r.app.can_change_network());
+  r.server(R"({"type":"audio.end","stream":3})");
+  r.advance(200);
+  CHECK(!r.app.can_change_network());
+  r.advance(120000);
+  CHECK(r.app.can_change_network());
+  r.app.wake_display();
+  r.app.on_button(hg::Button::Talk, true);
+  CHECK(!r.app.can_change_network());
+}
+
 TEST("app: wifi refuses bad networks, a sixth network and malformed commands") {
   Rig r;
   CHECK(r.app.console("wifi add Home short").rfind("@error Use an 8..63", 0) == 0);

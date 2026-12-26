@@ -39,6 +39,7 @@
 #include "wifi_pick.hpp"
 #include "wifi_power.hpp"
 #include "wifi_retry.hpp"
+#include "wifi_return.hpp"
 #include "hg/link_policy.hpp"
 #include "ws_link.hpp"
 #include "driver/i2c_master.h"
@@ -1014,7 +1015,9 @@ class Wifi {
   // The saved networks changed. The link stays while its network is still saved as it was; with
   // `first` (the user named that network), only while it is the first one.
   void networks_changed(bool first);
-  void scan_done();
+  void scan_done(const hg::App& app);
+  // Pass over the current network and join another saved one, now.
+  void next_network();
   // The network the device is on, or empty.
   std::string current() const { return link_up_ ? ssid_ : std::string(); }
   void disconnected();
@@ -1038,6 +1041,8 @@ class Wifi {
   void leave();  // stop whatever is under way and drop the link
   void join(const std::string& ssid, const std::string& password);
   void search();  // scan, then join the first saved network in range
+  void look_around(hg::App& app, uint32_t now);
+  void end_look(uint32_t now);
   // With `aim`, the station joins that access point on its channel without scanning. With
   // `channel`, it looks there first: a scan just saw the network on it.
   bool configure(const std::string& ssid, const std::string& password, const hg::WifiFastAp* aim = nullptr,
@@ -1058,6 +1063,14 @@ class Wifi {
   // Leaving a network posts one disconnect event, which can arrive while the next attempt runs.
   bool leaving_ = false;
   unsigned scan_misses_ = 0;  // scans in a row that didn't start or never finished
+  // A scan while connected: for a network higher in the order, or for any other one
+  // because this one doesn't lead to Hermes (wifi_return.hpp).
+  enum class Look : uint8_t { None, Better, Other };
+  Look look_ = Look::None;
+  uint32_t look_at_ = 0;
+  hg::WifiReturn return_;
+  hg::WifiReach reach_;
+  uint32_t answers_at_join_ = 0;
   bool static_ip_ = false;  // DHCP stopped for a reused lease (CONFIG_HG_WIFI_REUSE_IP)
   std::string ssid_, password_;  // what the station is configured for
   bool link_up_ = false, scanning_ = false;

@@ -5,9 +5,12 @@
 // With several networks saved, the port scans before every attempt and choose()
 // picks the first one in the list that the scan saw, however weak its signal. A
 // network the scan did not see is not tried while another saved one is in range.
-// One that failed kTries times in range is passed over while another is there.
 // When the scan sees no saved network (hidden, or just missed), each is tried in
 // turn, with a scan in between. A single saved network is joined without a scan.
+//
+// A network that failed kTries times in range, or that doesn't lead to Hermes, is
+// passed over while another one is there: for an hour, or until a scan no longer
+// sees it. When every one in range is passed over, they all get another chance.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +23,9 @@ namespace hg {
 class WifiPick {
  public:
   static constexpr unsigned kTries = 2;
+  static constexpr uint32_t kPassOverMs = 60 * 60 * 1000;
+  // Leaving a working network for a better one needs a signal that will hold.
+  static constexpr int8_t kNearDbm = -75;
   static constexpr size_t kNone = static_cast<size_t>(-1);
   struct Seen {
     std::string_view ssid;
@@ -29,33 +35,36 @@ class WifiPick {
   // A new list of `count` networks; `current` is the one the device is on or
   // joining, kNone when that isn't in the list.
   void reset(size_t count, size_t current = kNone) {
-    failures_.assign(count, 0);
+    states_.assign(count, State{});
     current_ = current < count ? current : kNone;
     turn_ = 0;
   }
   size_t current() const { return current_; }
   void connected() {
-    failures_.assign(failures_.size(), 0);
+    if (current_ < states_.size()) states_[current_] = State{};
     turn_ = 0;
   }
   // An attempt on the current network failed. A lost link isn't one.
-  void failed() {
-    if (current_ < failures_.size()) ++failures_[current_];
+  void failed(uint32_t now) {
+    if (current_ < states_.size() && ++states_[current_].failures >= kTries) pass_over(now);
+  }
+  // The current network is no use: another one goes first for a while.
+  void pass_over(uint32_t now) {
+    if (current_ < states_.size()) states_[current_] = State{0, true, now};
+  }
+  bool passed_over(size_t index, uint32_t now) const {
+    return index < states_.size() && states_[index].passed && now - states_[index].since < kPassOverMs;
   }
   // Scan before the next attempt.
-  bool should_scan() const { return failures_.size() > 1; }
+  bool should_scan() const { return states_.size() > 1; }
 
   // After a scan: the index of the saved network to try next (it becomes current),
   // or kNone when `saved` isn't the list reset() was told about.
-  size_t choose(const std::vector<std::string>& saved, const std::vector<Seen>& seen) {
-    if (saved.size() != failures_.size() || saved.empty()) return kNone;
-    std::vector<bool> in_range(saved.size(), false);
+  size_t choose(const std::vector<std::string>& saved, const std::vector<Seen>& seen, uint32_t now) {
+    if (saved.size() != states_.size() || saved.empty()) return kNone;
+    const std::vector<int> best = note(saved, seen);
     bool any = false;
-    for (size_t i = 0; i < saved.size(); ++i) {
-      for (const auto& s : seen) in_range[i] = in_range[i] || saved[i] == s.ssid;
-      any = any || in_range[i];
-      if (!in_range[i]) failures_[i] = 0;  // it was out of range, not refusing
-    }
+    for (int rssi : best) any = any || rssi != kUnseen;
     if (!any) {
       current_ = turn_ % saved.size();
       turn_ = current_ + 1;
@@ -63,14 +72,54 @@ class WifiPick {
     }
     for (int pass = 0; pass < 2; ++pass) {
       for (size_t i = 0; i < saved.size(); ++i)
-        if (in_range[i] && failures_[i] < kTries) return current_ = i;
-      failures_.assign(failures_.size(), 0);  // every one in range has failed: start them over
+        if (best[i] != kUnseen && !passed_over(i, now)) return current_ = i;
+      states_.assign(states_.size(), State{});
     }
     return kNone;  // not reached
   }
 
+  // After a scan while connected: a usable network before the current one, near enough
+  // to move to, or kNone. The current one stays current until take().
+  size_t better(const std::vector<std::string>& saved, const std::vector<Seen>& seen, uint32_t now) {
+    if (saved.size() != states_.size() || current_ >= saved.size()) return kNone;
+    const std::vector<int> best = note(saved, seen);
+    for (size_t i = 0; i < current_; ++i)
+      if (best[i] >= kNearDbm && !passed_over(i, now)) return i;
+    return kNone;
+  }
+  // After a scan while connected: the first usable network that isn't the current one, or kNone.
+  // `again`: an earlier look found none, so one that is passed over gets another chance.
+  size_t other(const std::vector<std::string>& saved, const std::vector<Seen>& seen, uint32_t now,
+               bool again = false) {
+    if (saved.size() != states_.size()) return kNone;
+    const std::vector<int> best = note(saved, seen);
+    for (int pass = 0; pass < (again ? 2 : 1); ++pass)
+      for (size_t i = 0; i < saved.size(); ++i)
+        if (i != current_ && best[i] != kUnseen && (pass || !passed_over(i, now))) return i;
+    return kNone;
+  }
+  void take(size_t index) { current_ = index < states_.size() ? index : kNone; }
+
  private:
-  std::vector<unsigned> failures_;
+  static constexpr int kUnseen = -1000;
+  struct State {
+    unsigned failures = 0;
+    bool passed = false;
+    uint32_t since = 0;
+  };
+
+  // Each saved network's best signal. One that is out of range starts afresh when it is back.
+  std::vector<int> note(const std::vector<std::string>& saved, const std::vector<Seen>& seen) {
+    std::vector<int> best(saved.size(), kUnseen);
+    for (size_t i = 0; i < saved.size(); ++i) {
+      for (const auto& s : seen)
+        if (saved[i] == s.ssid && s.rssi > best[i]) best[i] = s.rssi;
+      if (best[i] == kUnseen && i != current_) states_[i] = State{};
+    }
+    return best;
+  }
+
+  std::vector<State> states_;
   size_t current_ = kNone;
   size_t turn_ = 0;  // the next network to try when none is in sight
 };
