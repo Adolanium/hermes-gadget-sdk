@@ -214,7 +214,8 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
   if (!local_request(req)) return error_response(req, "403 Forbidden", "Open setup from the device's temporary Wi-Fi network");
   if (req->method == HTTP_GET && std::strcmp(req->uri, "/") == 0) {
     httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_sendstr(req, setup_page);
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    return httpd_resp_send(req, reinterpret_cast<const char*>(setup_page), sizeof(setup_page));
   }
   if (req->method == HTTP_GET) {
     auto result = hg::json::Value::object();
