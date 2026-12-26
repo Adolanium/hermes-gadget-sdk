@@ -539,7 +539,7 @@ A device that keeps several Wi-Fi networks says `"wifi": 1` in `hello.caps`. Her
 | `{"type": "wifi", "id": "w2", "ok": true, "networks": [...], "max": 5, "current": "Home"}` or `"ok": false, "error": "..."` | device → server |
 
 - `networks` is in the order the device tries them, and `to` is a position in it from 1. `state` is `connected`, `in_range`, `away`, `passed_over` or `unknown`.
-- `mac` authorizes the edit, as in a [firmware update](#firmware-update): HMAC-SHA256 with the device key over `hermes-gadget/v1|wifi|<device_id>|<nonce>|<op>|<to>|<ssid>`, in Base64. `to` is decimal digits, empty for `forget`. The nonce is good for one edit within 30 s, whether or not that edit is accepted.
+- `mac` authorizes the edit, as in a [firmware update](#firmware-updates): HMAC-SHA256 with the device key over `hermes-gadget/v1|wifi|<device_id>|<nonce>|<op>|<to>|<ssid>`, in Base64. `to` is decimal digits, empty for `forget`. The nonce is good for one edit within 30 s, whether or not that edit is accepted.
 - No message carries a password, in either direction, and none adds a network. That takes the USB console or phone setup.
 - The device refuses to forget the network it is on, and every edit while it isn't paired, during a firmware update, and over the [phone relay](#relay-over-bluetooth), where the list comes without a nonce.
 - An edit doesn't interrupt the connection. A new order applies the next time the device looks for a network.
