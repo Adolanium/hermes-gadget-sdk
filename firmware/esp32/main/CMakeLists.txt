@@ -129,6 +129,7 @@ idf_component_register(
 # can turn them on without a rebuild. A line below its tag's level is skipped at run
 # time. Only this component: ESP-IDF's and the managed components' debug lines stay out.
 target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=ESP_LOG_DEBUG)
-if(HG_RGB_REQUIRES OR CONFIG_HG_BOARD_WS_ESP32S31_TOUCH_LCD_43C)
+# Only the boards with an RGB panel: elsewhere port_rgb.cpp's stubs keep that driver out of the image.
+if(CONFIG_HG_BOARD_CROWPANEL_21 OR CONFIG_HG_BOARD_CROWPANEL_50 OR CONFIG_HG_BOARD_WS_ESP32S31_TOUCH_LCD_43C)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE HG_RGB_PANEL=1)
 endif()
