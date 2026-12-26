@@ -76,7 +76,7 @@ The screenshots come from the desktop simulator, which runs the same device core
 ![The Listening screen on a round display with the message Offline, still recording](images/features/offline-recording.png)
 
 - **Browser installer.** Install firmware from Chrome or Edge over USB, then set Wi-Fi, the Hermes address and the device name. [Set up a board](setup-board.md)
-- **Wi-Fi setup from a phone.** The gadget opens a temporary network with a QR code; a page on your phone saves the new network. [Phone setup](setup-board.md#set-up-wi-fi-with-your-phone)
+- **Wi-Fi setup from a phone.** The gadget opens a temporary network with a QR code; a page on your phone saves the new network, and lists the saved ones to add, reorder or forget. [Phone setup](setup-board.md#set-up-wi-fi-with-your-phone)
 - **Several Wi-Fi networks.** The device keeps up to five and joins the first one in range, in the order you set. It goes back to a better one when that returns, and leaves one that doesn't lead to Hermes. [Saved Wi-Fi networks](hardware.md#saved-wi-fi-networks)
 - **Updates over the air.** `hermes gadget update <device> --latest` installs a newer release. A build that cannot reach Hermes rolls itself back. [Manage an existing gadget](setup-board.md#manage-an-existing-gadget)
 - **A recording survives a lost connection.** On boards with PSRAM to spare for the recording buffer, the device keeps recording while offline and sends the recording once it is back; a recording that ends offline is dropped after 45 seconds without a connection. [The recording buffer](architecture.md#the-recording-buffer)

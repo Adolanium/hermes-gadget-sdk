@@ -12,16 +12,29 @@ input{background:#1b222b;color:inherit;border:1px solid #596574;margin:.35rem 0}
 input[type=checkbox]{width:auto;margin:0 .5rem 0 0;accent-color:#aadcc5}label.check{display:flex;align-items:center}
 button{margin-top:1.4rem;background:#aadcc5;color:#10291d;border:0;font-weight:700;cursor:pointer}
 button:disabled{opacity:.55;cursor:wait}small{display:block;color:#bac3cc}
+ol{list-style:none;margin:0;padding:0}li{display:flex;align-items:center;gap:.4rem;padding:.6rem 0;border-bottom:1px solid #596574}
+li div{flex:1;min-width:0;overflow-wrap:anywhere}li button{width:auto;margin:0;padding:.6rem .8rem}button[type=button]{background:#2b3541;color:inherit}
+[hidden]{display:none!important}#fields{border:0;padding:0;margin:0;min-width:0}
+.bar{position:sticky;bottom:0;background:#101318}.bar button{margin-top:.6rem}.bar p{margin:.4rem 0}
 :focus-visible{outline:3px solid #aadcc5;outline-offset:3px}#status{min-height:3rem}
 </style>
 <main>
 <p>HERMES GADGET</p>
 <h1>Connect to your Wi-Fi</h1>
-<p>Use a 2.4 GHz network. Your gadget saves these settings after it connects. Keep this page open while it checks.</p>
+<p id="intro">Use a 2.4 GHz network. Your gadget saves these settings after it connects. Keep this page open while it checks.</p>
 <form id="setup">
+<fieldset id="fields">
+<div class="list" hidden><h2>Saved networks</h2><ol id="nets"></ol><h2>Add a network</h2></div>
 <label for="ssid">Wi-Fi network name</label><input id="ssid" required maxlength="32" autocomplete="off">
 <label for="password">Wi-Fi password</label><input id="password" type="password" maxlength="64" autocomplete="new-password">
 <small>Leave empty for an open network. Saved passwords are never shown here.</small>
+<div class="list" hidden>
+<label class="check"><input id="first" type="checkbox">Put it first</label>
+<label class="check"><input id="join" type="checkbox" checked>Join it now to check the password</label>
+<small>Turn this off for a network that is out of range, such as a phone hotspot.</small>
+<button type="button" id="add">Add to list</button>
+</div>
+<h2 class="list" hidden>Hermes</h2>
 <label for="server">Hermes gateway address</label><input id="server" required maxlength="200" placeholder="ws://192.168.1.20:8765/gadget" inputmode="url" autocomplete="off">
 <small>Use the address shown by the Hermes gadget setup command.</small>
 <fieldset id="tailnet" hidden style="border:0;padding:0;margin:0">
@@ -30,9 +43,12 @@ button:disabled{opacity:.55;cursor:wait}small{display:block;color:#bac3cc}
 <label for="ts_key">Tailscale auth key</label><input id="ts_key" type="password" maxlength="120" autocomplete="off" placeholder="tskey-auth-...">
 <small id="ts_hint">Create a one-off, pre-approved key in the Tailscale admin console. The key is secret: the gadget stores it and never shows it again.</small>
 </fieldset>
+</fieldset>
+<div id="bar">
 <button id="connect" disabled>Check connection and save</button>
-</form>
 <p id="status" role="status" aria-live="polite">Loading device settings...</p>
+</div>
+</form>
 <small>This temporary network closes after setup or ten minutes. Press CANCEL on the gadget to leave. USB setup is always available.</small>
 </main>
 <script>
@@ -45,6 +61,63 @@ const server = document.querySelector('#server');
 const tailnet = document.querySelector('#tailnet');
 const tnOn = document.querySelector('#tn_on');
 const tsKey = document.querySelector('#ts_key');
+const first = document.querySelector('#first');
+const fields = document.querySelector('#fields');
+let nets, added, join;  // the list, once the gadget has saved networks; the name added last; whether a save joins it
+// No edits while Save is off: they would be lost, or saved without the check.
+const lock = () => { fields.disabled = !!nets && button.disabled; };
+const unsaved = () => { status.textContent = 'Not saved yet. Choose Save when the list is right.'; };
+function showNets() {
+  const rows = nets.map((net, i) => {
+    const row = document.createElement('li'), text = document.createElement('div'), note = document.createElement('small');
+    const act = (label, name, off, run) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = label; b.ariaLabel = name + ' ' + net.ssid; b.disabled = off;
+      b.onclick = () => { run(); showNets(); unsaved(); };
+      return b;
+    };
+    const swap = to => { nets[i] = nets[to]; nets[to] = net; };
+    text.textContent = net.ssid;
+    note.textContent = [{connected:'Connected',joining:'Joining',in_range:'In range',away:'Not in range',passed_over:'Skipped for now'}[net.state],
+      'password' in net ? 'not saved yet' : net.open ? 'open network' : 'password saved'].filter(Boolean).join(', ');
+    text.append(note);
+    row.append(text, act('\u2191', 'Move up', !i, () => swap(i - 1)), act('\u2193', 'Move down', i === nets.length - 1, () => swap(i + 1)),
+      act('Forget', 'Forget', nets.length < 2, () => nets.splice(i, 1)));
+    return row;
+  });
+  document.querySelector('#nets').replaceChildren(...rows);
+}
+// Moves what was typed into the list. An empty password keeps a saved one.
+function addNet() {
+  const name = ssid.value;
+  if (!name) return true;
+  const at = nets.findIndex(n => n.ssid === name);
+  if (at < 0 && nets.length > 4) { status.textContent = 'The gadget keeps up to five networks. Forget one first.'; return false; }
+  const net = at < 0 ? {ssid:name, password:''} : nets[at];
+  if (password.value) net.password = password.value;
+  if (at < 0) nets.push(net);
+  if (first.checked) nets = [net, ...nets.filter(n => n !== net)];
+  added = name; ssid.value = password.value = ''; first.checked = false;
+  showNets(); unsaved();
+  return true;
+}
+document.querySelector('#add').onclick = () => ssid.value ? addNet() : ssid.focus();
+// After a failed save: what was typed goes back to the fields, but not a new password for a saved
+// network, so that a later save can't replace the good one.
+function retype() {
+  const net = nets && nets.find(n => n.ssid === added);
+  if (!net) return;
+  ssid.value = added; added = undefined;
+  if ('open' in net) delete net.password;
+  else { password.value = net.password; first.checked = net === nets[0]; nets = nets.filter(n => n !== net); }
+  showNets();
+}
+function network() {
+  if (!nets) return {ssid:ssid.value,password:password.value};
+  if (!nets.some(n => n.ssid === added)) added = (nets.filter(n => 'password' in n).pop() || {}).ssid;
+  join = document.querySelector('#join').checked && !!added;
+  return {networks:nets.map(n => ({ssid:n.ssid,password:n.password})), ssid:join ? added : undefined};
+}
 let nonce = '', hasTailnet = false, generation = 0;
 async function readState(current, attempt = 0) {
   if (current !== generation) return;
@@ -61,6 +134,19 @@ async function readState(current, attempt = 0) {
         hasTailnet = true; tailnet.hidden = false; tnOn.checked = data.tailnet.on;
         if (data.tailnet.key) document.querySelector('#ts_hint').textContent = 'A key is saved. Leave this empty to keep it.';
       }
+      if (data.networks && data.networks.length) {
+        nets = data.networks; ssid.value = ''; ssid.required = false; button.textContent = 'Save';
+        document.querySelector('#intro').textContent = 'The gadget joins the first network in this list that is in range. Nothing changes until you save.';
+        document.querySelectorAll('.list').forEach(e => { e.hidden = false; });
+        document.querySelector('#bar').className = 'bar'; document.documentElement.style.scrollPaddingBottom = '9rem';
+        showNets();
+      }
+    }
+    if (attempt && data.attempt === attempt && data.state === 'saved') {  // the session goes on, with a new nonce
+      nonce = data.nonce; nets = data.networks; added = undefined; waiting = button.disabled = false;
+      showNets();
+      status.textContent = 'Saved. Change more, or close setup on the gadget. It follows the new list from then on.';
+      return;
     }
     if (nonce !== data.nonce) {
       button.disabled = true;
@@ -86,33 +172,36 @@ async function readState(current, attempt = 0) {
     } else if (data.state === 'failed') {
       waiting = false; button.disabled = false;
       status.textContent = 'Could not connect. Previous settings were kept. Check the network name and password, then try again.';
+      retype();
     } else if (data.state === 'joining') {
       waiting = true; button.disabled = true;
-      status.textContent = 'Checking Wi-Fi. This can take 30 seconds. If your phone disconnects, rejoin the gadget network.';
+      status.textContent = nets && !join ? 'Saving...' : 'Checking Wi-Fi. This can take 30 seconds. If your phone disconnects, rejoin the gadget network.';
     } else {
       waiting = false; button.disabled = false; status.textContent = 'Ready to connect.';
     }
   } catch {
     if (current !== generation) return;
     status.textContent = 'Cannot reach the gadget. Check its screen and rejoin its temporary Wi-Fi network. Reload this page after reconnecting.';
-  }
+  } finally { lock(); }
   if (waiting) setTimeout(() => readState(current, attempt), 1500);
 }
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  if (button.disabled) return;
+  if (button.disabled || (nets && !addNet())) return;
   const current = ++generation;
   button.disabled = true;
+  lock();
   try {
     const response = await fetch('/api/setup', {method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify(Object.assign({ssid:ssid.value,password:password.value,server:server.value,nonce},
+      body:JSON.stringify(Object.assign(network(),{server:server.value,nonce},
         hasTailnet ? {tailnet:tnOn.checked,ts_key:tsKey.value} : {}))});
     const data = await response.json();
-    if (!response.ok) { status.textContent = data.error; button.disabled = false; return; }
+    if (!response.ok) { status.textContent = data.error; button.disabled = false; retype(); return; }
     password.value = ''; tsKey.value = '';
     if (!Number.isInteger(data.attempt) || data.attempt <= 0) throw new Error();
     await readState(current, data.attempt);
-  } catch { status.textContent = 'Connection interrupted. Rejoin the gadget network and reload this page.'; button.disabled = false; }
+  } catch { status.textContent = 'Connection interrupted. Rejoin the gadget network and reload this page.'; button.disabled = false; retype(); }
+  finally { lock(); }
 });
 readState(generation);
 </script>

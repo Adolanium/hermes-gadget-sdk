@@ -54,13 +54,50 @@ bool valid_tailnet_key(std::string_view key) {
   return true;
 }
 
-bool parse_wifi_setup(std::string_view body, std::string_view nonce, WifiCredentials& out, std::string& error) {
+// The list the page sent. An entry without a password keeps the saved one.
+static std::string parse_list(const json::Value& list, const WifiNetworks& saved, WifiCredentials& out) {
+  if (list.elements().empty()) return "Keep or add at least one network";
+  if (list.elements().size() > WifiNetworks::kMax) return "The gadget keeps up to five networks";
+  for (const auto& e : list.elements()) {
+    const std::string ssid = e["ssid"].as_string();
+    std::string password = e["password"].as_string();
+    if (!e["password"].is_string()) {
+      const size_t at = saved.find(ssid);
+      if (at == saved.size()) return "The saved networks changed. Reload this page.";
+      password = saved.all()[at].password;
+    } else if (const std::string error = wifi_network_error(ssid, password); !error.empty()) {
+      return ssid + ": " + error;
+    }
+    // `set wifi_ssid` and `set wifi_pass` take any length.
+    if (ssid.size() >= sizeof(out.list[0].ssid) || password.size() >= sizeof(out.list[0].password))
+      return ssid + ": forget this network and add it again";
+    for (size_t i = 0; i < out.listed; ++i)
+      if (ssid == out.list[i].ssid) return "Invalid setup request";
+    auto& to = out.list[out.listed++];
+    std::memcpy(to.ssid, ssid.data(), ssid.size());
+    std::memcpy(to.password, password.data(), password.size());
+  }
+  return {};
+}
+
+bool parse_wifi_setup(std::string_view body, std::string_view nonce, const WifiNetworks& saved, WifiCredentials& out,
+                      std::string& error) {
   json::Value form;
-  if (body.size() > 1024 || !json::parse(body, form, nullptr, 2) || !form.is_object()) {
+  if (body.size() > kWifiSetupBody || !json::parse(body, form, nullptr, 3) || !form.is_object()) {
     error = "Invalid setup request"; return false;
   }
   if (nonce.empty() || form["nonce"].as_string() != nonce) {
     error = "Setup session expired. Reload this page."; return false;
+  }
+  WifiCredentials valid;
+  if (form["networks"].is_array()) {
+    error = parse_list(form["networks"], saved, valid);
+    if (!error.empty()) return false;
+    // From here on as without a list, with the network to join first, if any.
+    size_t at = 0;
+    while (at < valid.listed && form["ssid"].as_string() != valid.list[at].ssid) ++at;
+    if (at == valid.listed && !form["ssid"].as_string().empty()) { error = "Invalid setup request"; return false; }
+    form.set("ssid", at < valid.listed ? valid.list[at].ssid : "").set("password", at < valid.listed ? valid.list[at].password : "");
   }
   if (!form["ssid"].is_string() || !form["password"].is_string() || !form["server"].is_string()) {
     error = "Enter the network name, password and gateway address"; return false;
@@ -68,7 +105,7 @@ bool parse_wifi_setup(std::string_view body, std::string_view nonce, WifiCredent
   const auto& ssid = form["ssid"].as_string();
   const auto& password = form["password"].as_string();
   const auto& server = form["server"].as_string();
-  error = wifi_network_error(ssid, password);
+  error = valid.listed ? std::string() : wifi_network_error(ssid, password);
   if (!error.empty()) return false;
   if (!server_url(server)) { error = "Enter a ws:// or wss:// gateway address with a host"; return false; }
   // Optional: the page sends these only on a board that can join a tailnet.
@@ -81,7 +118,6 @@ bool parse_wifi_setup(std::string_view body, std::string_view nonce, WifiCredent
   if (!key.empty() && !valid_tailnet_key(key)) {
     error = "Enter a Tailscale auth key (tskey-...), or leave it empty"; return false;
   }
-  WifiCredentials valid;
   std::memcpy(valid.ssid, ssid.data(), ssid.size());
   std::memcpy(valid.password, password.data(), password.size());
   std::memcpy(valid.server, server.data(), server.size());

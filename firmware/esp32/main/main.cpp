@@ -476,7 +476,7 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::WifiStarted: g_wifi.reconfigure(); break;
     case EventType::WifiScanDone: g_wifi.scan_done(app); break;
     case EventType::WifiProvision:
-      if (ev.len == sizeof(hg::WifiCredentials)) g_wifi.provision(*reinterpret_cast<const hg::WifiCredentials*>(ev.data));
+      if (ev.len == sizeof(hg::WifiCredentials)) g_wifi.provision(app, *reinterpret_cast<const hg::WifiCredentials*>(ev.data));
       break;
     case EventType::WsOpen:
 #if !CONFIG_HG_BOARD_ESP32_CYD

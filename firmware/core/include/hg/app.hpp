@@ -331,6 +331,7 @@ class App {
   bool start_wifi_setup();
   // After a tested join. Apply the settings together only once every write succeeds.
   bool save_wifi_setup(const WifiCredentials& credentials);
+  void add_wifi_networks(json::Value& out) const;  // the saved networks, without passwords
   void close_wifi_setup();
   bool wifi_setup_open() const { return !wifi_setup_text_.empty(); }
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
@@ -894,7 +895,6 @@ class App {
   static constexpr uint32_t kWifiNonceMs = 30000;
   std::string wifi_nonce_;  // authorizes one wifi.edit (docs/protocol.md#saved-wi-fi-networks); empty: none
   uint32_t wifi_nonce_at_ = 0;
-  void add_wifi_networks(json::Value& out) const;  // the saved networks, without passwords
   std::string wifi_wait_ssid_;  // set_wifi_wait
   int wifi_wait_s_ = -1;
   bool wifi_wait_showing() const { return wifi_wait_s_ >= 0 && phase_ == Phase::Connecting && !recording_held(); }

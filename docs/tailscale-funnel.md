@@ -50,13 +50,13 @@ To use a phone hotspot:
 1. Enable a 2.4 GHz hotspot and leave it running.
 2. Open **Wi-Fi setup** on the gadget.
 3. From a device that can join the gadget's `Hermes-XXXX` setup network, open `http://192.168.4.1`. Enter the hotspot name, password, and the full `wss://` Hermes address.
-4. Choose **Check connection and save**. Keep the hotspot available during the connection check.
+4. Choose **Check connection and save**, or **Save** if the page lists saved networks. Keep the hotspot available during the connection check.
 
 If your phone cannot keep its hotspot active while joined to the setup network, use a second phone or computer for setup, or configure the gadget through USB.
 
 To keep Hermes off the internet entirely, the gadget can instead join your tailnet itself; see [Reach Hermes over your tailnet](tailnet.md). That needs firmware you build with the feature turned on.
 
-The board keeps up to five [Wi-Fi networks](hardware.md#saved-wi-fi-networks). A successful setup puts the new one first and keeps the others; a failed connection check restores the previous settings. When you return, the board joins your home network if the hotspot is off. The same Funnel address works on both networks, and changing Wi-Fi preserves the gadget's identity and pairing with the same Hermes host.
+The board keeps up to five [Wi-Fi networks](hardware.md#saved-wi-fi-networks). Setup adds the hotspot after the ones already saved, so the board uses it when none of those is in range, and goes back to your home network when that is in range again; a failed connection check restores the previous settings. The same Funnel address works on both networks, and changing Wi-Fi preserves the gadget's identity and pairing with the same Hermes host.
 
 ## Verify the connection
 

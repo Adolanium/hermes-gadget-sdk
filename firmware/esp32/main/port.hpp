@@ -1039,7 +1039,7 @@ class Wifi {
   bool setup_closing() const { return closing_ap_; }
   // The temporary network's credentials, for the setup screen's QR code.
   hg::WifiSetupAp setup_ap();
-  void provision(const hg::WifiCredentials& credentials);
+  void provision(hg::App& app, const hg::WifiCredentials& credentials);
 
  private:
   static void on_event(void* arg, const char* base, int32_t id, void* data);
@@ -1062,6 +1062,8 @@ class Wifi {
   void remember_ap();
   void forget_unsaved_ap();
   void setup_status(std::string status);
+  void outdate_setup_page(bool saved = false);
+  void list_networks(const hg::App& app);  // into setup_list_
   NvsStorage* storage_ = nullptr;
   bool radio_ = false;
   bool configured_ = false;
@@ -1100,7 +1102,10 @@ class Wifi {
   httpd_handle_t http_ = nullptr;
   std::mutex setup_mutex_;
   std::string ap_name_, ap_password_, nonce_, setup_state_;
-  unsigned setup_attempt_ = 0;  // paired with nonce_, guarded with setup_state_ by setup_mutex_
+  hg::json::Value setup_list_;  // for the page: the saved networks and where they are
+  uint32_t setup_listed_at_ = 0;
+  bool list_saved_ = false;  // without a join: followed once setup closes, no join until then
+  unsigned setup_attempt_ = 0;  // never repeated, so that a page knows its own; guarded with setup_state_ by setup_mutex_
   bool accepting_setup_ = false;
   bool save_failed_ = false, closing_ap_ = false;
   uint32_t retry_close_at_ = 0;

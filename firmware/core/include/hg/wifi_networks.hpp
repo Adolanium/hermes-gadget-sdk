@@ -64,6 +64,8 @@ class WifiNetworks {
   bool joined(std::string_view ssid);
   // Saves the network first, dropping the last one when the list is full.
   void put_first(std::string_view ssid, std::string_view password, bool tested);
+  // The list of a phone submission. A network keeps `tested` with its password; the one just joined gets it.
+  void replace(const WifiCredentials& credentials);
 
  private:
   bool write_list(Storage& storage);

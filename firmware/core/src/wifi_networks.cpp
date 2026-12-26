@@ -192,4 +192,15 @@ void WifiNetworks::put_first(std::string_view ssid, std::string_view password, b
   list_.insert(list_.begin(), {std::string(ssid), std::string(password), tested});
 }
 
+void WifiNetworks::replace(const WifiCredentials& c) {
+  std::vector<WifiNetwork> list;
+  for (size_t i = 0; i < c.listed; ++i) {
+    WifiNetwork w{c.list[i].ssid, c.list[i].password, false};
+    const size_t at = find(w.ssid);
+    w.tested = w.ssid == c.ssid || (at < size() && list_[at].tested && list_[at].password == w.password);
+    list.push_back(std::move(w));
+  }
+  list_ = std::move(list);
+}
+
 }  // namespace hg

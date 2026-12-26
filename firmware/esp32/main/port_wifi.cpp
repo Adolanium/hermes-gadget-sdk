@@ -196,6 +196,12 @@ void Wifi::join(const std::string& ssid, const std::string& password) {
 void Wifi::reconfigure(bool first) {
   if (!radio_) return;
   save_failed_ = false;  // this join uses saved settings, not the rejected trial
+  list_saved_ = false;
+  if (joining_ && http_) {  // the page's join ends here, also when the list changed over USB meanwhile
+    std::lock_guard<std::mutex> lock(setup_mutex_);
+    setup_state_ = "failed";
+    accepting_setup_ = true;
+  }
   joining_ = false;
   candidate_ = {};
   networks_ = hg::WifiNetworks::load(*storage_);
@@ -216,6 +222,7 @@ void Wifi::reconfigure(bool first) {
 
 void Wifi::networks_changed(bool first) {
   if (!radio_) return;
+  if (http_) outdate_setup_page();
   networks_ = hg::WifiNetworks::load(*storage_);
   if (networks_.dirty()) networks_.save(*storage_);
   forget_unsaved_ap();
@@ -316,9 +323,31 @@ bool Wifi::connected(hg::App& app) {
   return true;
 }
 
-void Wifi::provision(const hg::WifiCredentials& credentials) {
+void Wifi::list_networks(const hg::App& app) {
+  auto list = hg::json::Value::object();
+  app.add_wifi_networks(list);
+  std::lock_guard<std::mutex> lock(setup_mutex_);
+  setup_list_ = list["networks"];
+}
+
+void Wifi::provision(hg::App& app, const hg::WifiCredentials& credentials) {
   if (!radio_) return;
   if (!http_ || joining_) return;
+  if (!credentials.ssid[0]) {  // a new list and nothing to try: this connection stays until setup closes
+    const bool saved = app.save_wifi_setup(credentials);
+    if (saved) {
+      networks_ = hg::WifiNetworks::load(*storage_);
+      pick_.reset(networks_.size(), networks_.find(ssid_));
+      list_saved_ = true;
+      list_networks(app);
+      outdate_setup_page(true);  // setup stays open for another save
+      return;
+    }
+    std::lock_guard<std::mutex> lock(setup_mutex_);
+    setup_state_ = "save_failed";
+    accepting_setup_ = true;
+    return;
+  }
   save_failed_ = false;
   candidate_ = credentials;
   wifi_ap_record_t ap = {};
@@ -342,14 +371,15 @@ void Wifi::tick(hg::App& app, uint32_t now) {
   }
   if (joining_ && now - trial_at_ >= 30000) {
     reconfigure();
-    setup_status("failed");
-    std::lock_guard<std::mutex> lock(setup_mutex_);
-    accepting_setup_ = true;
   }
   if (http_ && (static_cast<int32_t>(now - setup_until_) >= 0 ||
                 (close_at_ && static_cast<int32_t>(now - close_at_) >= 0))) app.close_wifi_setup();
+  if (http_ && now - setup_listed_at_ >= 1000) {
+    setup_listed_at_ = now;
+    list_networks(app);
+  }
   const bool running = retry_.attempting();
-  if (configured_ && retry_.due(now)) {
+  if (configured_ && (joining_ || !list_saved_) && retry_.due(now)) {
     if (running) {  // due with one still running: it gave no answer
       if (scanning_) {
         ++scan_misses_;
@@ -520,7 +550,7 @@ void Wifi::scan_done(const hg::App& app) {
   uint16_t found = 0;
   esp_wifi_scan_get_ap_num(&found);
   const Look look = look_;
-  if ((!scanning_ && look == Look::None) || !configured_ || joining_ || networks_.empty()) {
+  if ((!scanning_ && look == Look::None) || !configured_ || joining_ || list_saved_ || networks_.empty()) {
     look_ = Look::None;
     esp_wifi_clear_ap_list();
     return;

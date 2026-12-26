@@ -2,6 +2,7 @@
 
 #include <cstring>
 #include <cstdio>
+#include <utility>
 
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -86,6 +87,16 @@ void Wifi::setup_status(std::string status) {
   setup_state_ = std::move(status);
 }
 
+// What a page loaded before now would save is out of date: it has to reload. After a save,
+// the page that sent it goes on, and must see the state and the new nonce together.
+void Wifi::outdate_setup_page(bool saved) {
+  std::lock_guard<std::mutex> lock(setup_mutex_);
+  nonce_ = random_hex(16);
+  if (!saved) return;
+  setup_state_ = "saved";
+  accepting_setup_ = true;
+}
+
 std::string Wifi::start_setup() {
   if (!radio_) return {};
   if (closing_ap_) return {};
@@ -109,7 +120,6 @@ std::string Wifi::start_setup() {
       ap_name_ = name;
       ap_password_ = random_hex(8);
       nonce_ = random_hex(16);
-      setup_attempt_ = 0;
       setup_state_ = "ready";
       accepting_setup_ = true;
     }
@@ -185,9 +195,12 @@ void Wifi::stop_setup() {
     setup_state_.clear();
   }
   close_at_ = 0;
+  const bool list_saved = std::exchange(list_saved_, false);
   if (joining_ || save_failed_) {
     save_failed_ = false;
     reconfigure();
+  } else if (list_saved) {
+    networks_changed(false);
   }
 }
 
@@ -207,7 +220,8 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
     auto result = hg::json::Value::object();
     {
       std::lock_guard<std::mutex> lock(self->setup_mutex_);
-      result.set("nonce", self->nonce_).set("state", self->setup_state_).set("attempt", self->setup_attempt_);
+      result.set("nonce", self->nonce_).set("state", self->setup_state_).set("attempt", self->setup_attempt_)
+          .set("networks", self->setup_list_);
     }
     result.set("ssid", hg::WifiNetworks::read_setting(*self->storage_, "wifi_ssid").value_or(CONFIG_HG_DEFAULT_WIFI_SSID));
     result.set("server", hg::WifiNetworks::read_setting(*self->storage_, "server").value_or(CONFIG_HG_DEFAULT_SERVER_URL));
@@ -223,8 +237,8 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
   }
   char type[64];
   if (httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)) != ESP_OK ||
-      std::strncmp(type, "application/json", 16) != 0 || req->content_len == 0 || req->content_len > 1024)
-    return error_response(req, "400 Bad Request", "Send a JSON setup request up to 1024 bytes");
+      std::strncmp(type, "application/json", 16) != 0 || req->content_len == 0 || req->content_len > hg::kWifiSetupBody)
+    return error_response(req, "400 Bad Request", "Send a JSON setup request up to 2048 bytes");
   std::string body(req->content_len, '\0');
   size_t received = 0;
   const int64_t started = esp_timer_get_time();
@@ -237,11 +251,12 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
   }
   unsigned attempt;
   hg::WifiCredentials credentials;
+  const auto saved = hg::WifiNetworks::load(*self->storage_);
   std::string error;
   {
     std::lock_guard<std::mutex> lock(self->setup_mutex_);
     if (!self->accepting_setup_) return error_response(req, "409 Conflict", "Wait for the current connection attempt");
-    if (!hg::parse_wifi_setup(body, self->nonce_, credentials, error)) return error_response(req, "400 Bad Request", error);
+    if (!hg::parse_wifi_setup(body, self->nonce_, saved, credentials, error)) return error_response(req, "400 Bad Request", error);
     if (!events::post(EventType::WifiProvision, &credentials, sizeof(credentials)))
       return error_response(req, "503 Service Unavailable", "Device busy. Try again.");
     self->accepting_setup_ = false;

@@ -754,7 +754,8 @@ bool App::start_wifi_setup() {
 bool App::save_wifi_setup(const WifiCredentials& credentials) {
   if (!hal_.storage) return false;
   WifiNetworks networks = WifiNetworks::load(*hal_.storage);
-  networks.put_first(credentials.ssid, credentials.password, true);
+  if (credentials.listed) networks.replace(credentials);
+  else networks.put_first(credentials.ssid, credentials.password, true);
   if (credentials.tailnet_given && credentials.ts_key[0] && !valid_tailnet_key(credentials.ts_key)) return false;
   if (!networks.save_setup(*hal_.storage, credentials)) return false;
   load_settings();
