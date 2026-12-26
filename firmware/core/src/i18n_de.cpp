@@ -178,6 +178,9 @@ const Entry kGerman[] = {
     {Msg::Authenticating, "Anmeldung läuft"},
     {Msg::ConnectingToHermes, "Verbinde mit Hermes"},
     {Msg::ConnectError, "Fehler: {0}"},
+    {Msg::ServerRefused, "Der Server hat die Verbindung abgelehnt (HTTP {0})"},
+    {Msg::AccessRefused, "CF Access {0}: Token/Port?"},
+    {Msg::OldServerKept, "{0}. Die alte Adresse bleibt."},
     {Msg::RetryIn, "neuer Versuch in {0}s"},
     {Msg::Attempt, "Versuch {0}"},
     // Pairing with Hermes

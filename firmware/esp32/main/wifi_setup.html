@@ -12,6 +12,7 @@ input{background:#1b222b;color:inherit;border:1px solid #596574;margin:.35rem 0}
 input[type=checkbox]{width:auto;margin:0 .5rem 0 0;accent-color:#aadcc5}label.check{display:flex;align-items:center}
 button{margin-top:1.4rem;background:#aadcc5;color:#10291d;border:0;font-weight:700;cursor:pointer}
 button:disabled{opacity:.55;cursor:wait}small{display:block;color:#bac3cc}
+details{margin-top:1.2rem}summary{cursor:pointer;font-weight:600}
 :focus-visible{outline:3px solid #aadcc5;outline-offset:3px}#status{min-height:3rem}
 </style>
 <main>
@@ -24,6 +25,12 @@ button:disabled{opacity:.55;cursor:wait}small{display:block;color:#bac3cc}
 <small>Leave empty for an open network. Saved passwords are never shown here.</small>
 <label for="server">Hermes gateway address</label><input id="server" required maxlength="200" placeholder="ws://192.168.1.20:8765/gadget" inputmode="url" autocomplete="off">
 <small>Use the address shown by the Hermes gadget setup command.</small>
+<details id="cf">
+<summary>The address is behind Cloudflare Access</summary>
+<label for="cf_id">Client ID</label><input id="cf_id" type="password" maxlength="160" autocomplete="off" placeholder="....access">
+<label for="cf_secret">Client Secret</label><input id="cf_secret" type="password" maxlength="100" autocomplete="off" placeholder="cfast_...">
+<small id="cf_hint">From a service token in Cloudflare. The gadget first tests the new address with it, and keeps the old address if that fails. It never shows the token again.</small>
+</details>
 <fieldset id="tailnet" hidden style="border:0;padding:0;margin:0">
 <label class="check" for="tn_on"><input id="tn_on" type="checkbox">Reach Hermes over my Tailscale tailnet</label>
 <small>For a Hermes computer that only listens on its tailnet address, such as ws://100.x.y.z:8765/gadget.</small>
@@ -45,7 +52,9 @@ const server = document.querySelector('#server');
 const tailnet = document.querySelector('#tailnet');
 const tnOn = document.querySelector('#tn_on');
 const tsKey = document.querySelector('#ts_key');
-let nonce = '', hasTailnet = false, generation = 0;
+const cfId = document.querySelector('#cf_id');
+const cfSecret = document.querySelector('#cf_secret');
+let nonce = '', hasTailnet = false, generation = 0, hadServer = false, testsAddress = false;
 async function readState(current, attempt = 0) {
   if (current !== generation) return;
   let waiting = !!nonce;
@@ -56,7 +65,8 @@ async function readState(current, attempt = 0) {
     if (current !== generation) return;
     if (!nonce) {
       nonce = data.nonce;
-      ssid.value = data.ssid; server.value = data.server;
+      ssid.value = data.ssid; server.value = data.server; hadServer = !!data.server;
+      if (data.cf_access) document.querySelector('#cf_hint').textContent = 'A token is saved for this address. Leave both empty to keep it.';
       if (data.tailnet) {
         hasTailnet = true; tailnet.hidden = false; tnOn.checked = data.tailnet.on;
         if (data.tailnet.key) document.querySelector('#ts_hint').textContent = 'A key is saved. Leave this empty to keep it.';
@@ -79,7 +89,10 @@ async function readState(current, attempt = 0) {
     }
     if (data.state === 'connected') {
       waiting = false; button.disabled = true;
-      status.textContent = 'Wi-Fi connected and settings saved. Reconnect your phone to your usual network. The gadget will now contact Hermes.';
+      cfId.value = ''; cfSecret.value = '';  // not before: a retry without them would save the address untested
+      status.textContent = testsAddress
+        ? 'Wi-Fi connected and saved. The gadget now tests the Cloudflare address, for up to a minute. Watch its screen: if the test fails, it says why and keeps the old address. Reconnect your phone to your usual network.'
+        : 'Wi-Fi connected and settings saved. Reconnect your phone to your usual network. The gadget will now contact Hermes.';
     } else if (data.state === 'save_failed') {
       waiting = false; button.disabled = false;
       status.textContent = 'Settings were not saved. Try again or check storage over USB.';
@@ -106,9 +119,11 @@ form.addEventListener('submit', async event => {
   try {
     const response = await fetch('/api/setup', {method:'POST', headers:{'Content-Type':'application/json'},
       body:JSON.stringify(Object.assign({ssid:ssid.value,password:password.value,server:server.value,nonce},
+        cfId.value || cfSecret.value ? {cf_id:cfId.value,cf_secret:cfSecret.value} : {},
         hasTailnet ? {tailnet:tnOn.checked,ts_key:tsKey.value} : {}))});
     const data = await response.json();
     if (!response.ok) { status.textContent = data.error; button.disabled = false; return; }
+    testsAddress = hadServer && !!cfSecret.value;
     password.value = ''; tsKey.value = '';
     if (!Number.isInteger(data.attempt) || data.attempt <= 0) throw new Error();
     await readState(current, data.attempt);

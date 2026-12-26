@@ -708,7 +708,12 @@ bool App::save_wifi_setup(const WifiCredentials& credentials) {
   WifiNetworks networks = WifiNetworks::load(*hal_.storage);
   networks.put_first(credentials.ssid, credentials.password, true);
   if (credentials.tailnet_given && credentials.ts_key[0] && !valid_tailnet_key(credentials.ts_key)) return false;
-  if (!networks.save_setup(*hal_.storage, credentials)) return false;
+  // With a Cloudflare token, a new address replaces the old one only after a test (below).
+  WifiCredentials save = credentials;
+  const bool test = credentials.cf_secret[0] && !setting("server", profile_.default_server_url).empty();
+  if (test) save.server[0] = '\0';
+  if (!networks.save_setup(*hal_.storage, save)) return false;
+  cancel_server_test();
   load_settings();
   fatal_.clear();
   tailnet_reconfigured();  // reconnect once, with the committed endpoint and tailnet settings
@@ -716,8 +721,72 @@ bool App::save_wifi_setup(const WifiCredentials& credentials) {
     on_setting_changed("server");
     if (credentials.tailnet_given) on_setting_changed("tailnet");
   }
+  if (test) start_server_test(credentials.server, {credentials.cf_id, credentials.cf_secret});
   update_model();
   return true;
+}
+
+// `server <url> [<client-id> <client-secret>]`: tests an address, with its Cloudflare Access
+// token if it needs one, and saves both once Hermes answers there.
+std::string App::server_command(std::string_view line) {
+  const std::vector<std::string> args = split_args(line);
+  if (args.size() != 1 && args.size() != 3) return "@error usage: server <url> [<client-id> <client-secret>]";
+  if (!valid_server_url(args[0])) return "@error server must be a ws:// or wss:// address with a host";
+  CfAccess access = cf_access_for(setting("cf_access"), args[0]);  // the saved one, on its own host
+  if (args.size() == 3) {
+    access = {clean_cf_value(args[1]), clean_cf_value(args[2])};
+    if (args[0].substr(0, 6) != "wss://") return "@error Cloudflare Access needs a wss:// address";
+    const std::string error = cf_access_error(access.id, access.secret);
+    if (!error.empty()) return "@error " + error;
+  }
+  if (!hal_.storage) return "@error no storage";
+  if (ota_busy()) return "@error a firmware update is running";
+  if (!WifiNetworks::recover(*hal_.storage)) return "@error Wi-Fi settings recovery pending";
+  start_server_test(args[0], access);
+  update_model();
+  return "@ok server test";
+}
+
+void App::start_server_test(const std::string& url, const CfAccess& access) {
+  server_test_.reset();
+  server_changed();
+  server_test_ = ServerTest{url, access, now() + kServerTestMs};
+  server_test_state_ = "testing";
+  server_test_reason_.clear();
+  notice_.clear();  // an earlier test's result
+  load_settings();
+}
+
+void App::cancel_server_test() {
+  server_test_.reset();
+  server_test_state_.clear();
+  server_test_reason_.clear();
+}
+
+void App::finish_server_test(bool saved, std::string_view reason) {
+  const bool token = server_test_ && !server_test_->access.empty();
+  server_test_.reset();
+  server_test_state_ = saved ? "saved" : "failed";
+  server_test_reason_ = std::string(reason);
+  load_settings();
+  log(LogLevel::Info, "server test: " + server_test_state_ + (reason.empty() ? "" : ", " + server_test_reason_));
+  if (saved) return;
+  server_changed();
+  notice_ = connect_error(server_test_reason_, token);
+  // With a token there is no room for it on small screens, and the device shows that it is online again.
+  if (!token && !server_url_.empty()) notice_ = tr(i18n::Msg::OldServerKept, {notice_});
+  notice_until_ = now() + 20000;
+}
+
+void App::server_changed() {
+  fatal_.clear();
+  if (phase_ != Phase::Boot && phase_ != Phase::NoNetwork) {
+    hal_.transport->close_for_reconnect();
+    drop_session("reconfigured");
+  }
+  backoff_ = 0;
+  reconnect_pending_ = network_up_;
+  reconnect_at_ = now();
 }
 
 void App::close_wifi_setup() {

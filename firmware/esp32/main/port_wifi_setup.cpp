@@ -211,6 +211,9 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
     }
     result.set("ssid", hg::WifiNetworks::read_setting(*self->storage_, "wifi_ssid").value_or(CONFIG_HG_DEFAULT_WIFI_SSID));
     result.set("server", hg::WifiNetworks::read_setting(*self->storage_, "server").value_or(CONFIG_HG_DEFAULT_SERVER_URL));
+    // Whether a Cloudflare Access token is saved for this address; never the token.
+    result.set("cf_access", !hg::cf_access_for(hg::WifiNetworks::read_setting(*self->storage_, "cf_access").value_or(""),
+                                               result["server"].as_string()).empty());
     if (TailnetLink::supported()) {
       // Whether the board can reach Hermes over a tailnet, as the settings stand; never the key.
       auto tailnet = hg::json::Value::object();
@@ -223,8 +226,8 @@ esp_err_t Wifi::setup_http(httpd_req_t* req) {
   }
   char type[64];
   if (httpd_req_get_hdr_value_str(req, "Content-Type", type, sizeof(type)) != ESP_OK ||
-      std::strncmp(type, "application/json", 16) != 0 || req->content_len == 0 || req->content_len > 1024)
-    return error_response(req, "400 Bad Request", "Send a JSON setup request up to 1024 bytes");
+      std::strncmp(type, "application/json", 16) != 0 || req->content_len == 0 || req->content_len > hg::kWifiSetupBody)
+    return error_response(req, "400 Bad Request", "Send a JSON setup request up to 1536 bytes");
   std::string body(req->content_len, '\0');
   size_t received = 0;
   const int64_t started = esp_timer_get_time();

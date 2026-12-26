@@ -16,6 +16,9 @@ from dataclasses import dataclass
 from typing import Any
 
 log = logging.getLogger("hermes_gadget.sim.transport")
+# websockets prints every request header at debug level, and one of them can be a secret.
+_ws_log = logging.getLogger("hermes_gadget.sim.websockets")
+_ws_log.setLevel(logging.INFO)
 
 
 @dataclass
@@ -32,6 +35,7 @@ class WsTransport:
         self._thread = threading.Thread(target=self._loop.run_forever, name="gadget-ws", daemon=True)
         self._thread.start()
         self._generation = 0
+        self.cf_access = ("", "")  # a Cloudflare Access client ID and secret for the next connect
         self._outbox: asyncio.Queue | None = None
         self._ws = None
         self._lock = threading.Lock()
@@ -44,7 +48,9 @@ class WsTransport:
         with self._lock:
             self._generation += 1
             gen = self._generation
-        asyncio.run_coroutine_threadsafe(self._run(url, subprotocol, gen), self._loop)
+        client_id, secret = self.cf_access
+        headers = {"CF-Access-Client-Id": client_id, "CF-Access-Client-Secret": secret} if secret else {}
+        asyncio.run_coroutine_threadsafe(self._run(url, subprotocol, gen, headers), self._loop)
 
     def close(self) -> None:
         with self._lock:
@@ -86,14 +92,20 @@ class WsTransport:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def _run(self, url: str, subprotocol: str, gen: int) -> None:
+    async def _run(self, url: str, subprotocol: str, gen: int, headers: dict[str, str]) -> None:
         from websockets.asyncio.client import connect
+
+        class Connect(connect):
+            # Like the firmware: following a redirect would send the request, with its
+            # headers, to whatever address the server names.
+            def process_redirect(self, exc: Exception) -> Exception:
+                return exc
 
         outbox: asyncio.Queue = asyncio.Queue()
         reason = "closed"
         try:
-            async with connect(url, subprotocols=[subprotocol] if subprotocol else None, open_timeout=8,
-                               ping_interval=None, max_size=1 << 20) as ws:
+            async with Connect(url, subprotocols=[subprotocol] if subprotocol else None, open_timeout=8,
+                               ping_interval=None, max_size=1 << 20, additional_headers=headers, logger=_ws_log) as ws:
                 if gen != self._generation:
                     return
                 self._outbox = outbox

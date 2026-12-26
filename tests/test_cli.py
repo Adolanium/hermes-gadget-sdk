@@ -118,7 +118,7 @@ class EspBoard(FakeConsole):
 def _provision(monkeypatch, board, **values):
     monkeypatch.setattr(cli, "_serial", lambda port, baud: board)
     monkeypatch.setattr(cli.time, "sleep", lambda s: None)
-    settings = {"wifi_ssid": None, "wifi_pass": None, "server": None, "token": None, "name": None, **values}
+    settings = {"wifi_ssid": None, "wifi_pass": None, "server": None, "token": None, "name": None, "cf_access": False, **values}
     return cli.cmd_provision(argparse.Namespace(port="COM5", baud=115200, **settings))
 
 
@@ -135,6 +135,102 @@ def test_provision_refuses_what_the_console_would_drop(monkeypatch, capsys):
     assert _provision(monkeypatch, board, wifi_ssid="Café", wifi_pass="secret") == 2
     assert board.settings == {}
     assert "wifi_ssid: the board's console only takes printable ASCII" in capsys.readouterr().err
+
+
+CF_URL = "wss://gadget.example.com/gadget"
+CF_ID = "0123456789abcdef0123456789abcdef.access"
+CF_SECRET = "cfast_" + "M" * 40 + "k3R8xQ2z"
+
+
+class CloudflareBoard(EspBoard):
+    """Answers `server` as App::server_command does, then reports ``states`` one status at a time."""
+
+    def __init__(self, states, reply="@ok server test", first_status='@status {"cf_access":"off"}'):
+        super().__init__()
+        self.first_status = first_status
+        self.states, self.reply, self.lines = list(states), reply, []
+
+    def app(self, line: str) -> str:
+        self.lines.append(line)
+        if line.startswith("server "):
+            return self.reply
+        if line == "status":
+            if not any(sent.startswith("server ") for sent in self.lines):
+                return self.first_status
+            test = self.states.pop(0) if len(self.states) > 1 else self.states[0]
+            return "@status " + json.dumps({"server": CF_URL, "paired": True, "server_test": test})
+        return super().app(line)
+
+
+def _cf_provision(monkeypatch, board, typed=(CF_ID, CF_SECRET), **values):
+    answers = iter(typed)
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: next(answers))
+    return _provision(monkeypatch, board, **{"server": CF_URL, "cf_access": True, **values})
+
+
+def test_cloudflare_token_is_asked_for_and_the_address_tested(monkeypatch, capsys):
+    board = CloudflareBoard([{"state": "testing"}, {"state": "testing"}, {"state": "saved"}])
+    assert _cf_provision(monkeypatch, board, typed=(f" {CF_ID} ", CF_SECRET), name="Desk") == 0
+    assert board.settings == {"name": "Desk"}  # the address goes with the token, not through `set server`
+    assert f"server {CF_URL} {CF_ID} {CF_SECRET}" in board.lines
+    out = "".join(capsys.readouterr())
+    assert "Hermes answered" in out
+    assert "MMMM" not in out and CF_ID not in out
+
+
+def test_cloudflare_refusal_says_the_old_address_was_kept(monkeypatch, capsys):
+    board = CloudflareBoard([{"state": "testing"}, {"state": "failed", "reason": "connection error: transport http 403"}])
+    assert _cf_provision(monkeypatch, board) == 1
+    out = "".join(capsys.readouterr())
+    assert "http 403" in out and "kept its old address" in out
+    assert "MMMM" not in out
+
+
+def test_cloudflare_token_the_board_turns_down(monkeypatch, capsys):
+    board = CloudflareBoard([{"state": "testing"}], reply="@error Not a Cloudflare Client Secret: expected cfast_")
+    assert _cf_provision(monkeypatch, board) == 1
+    out = "".join(capsys.readouterr())
+    assert "Not a Cloudflare Client Secret" in out and "MMMM" not in out
+
+
+@pytest.mark.parametrize("first_status, says", [
+    ('@status {"firmware":"0.7.0"}', "firmware 0.7.0 is too old"),
+    ("", "No answer"),
+])
+def test_cloudflare_token_is_not_sent_to_a_board_that_cannot_use_it(monkeypatch, capsys, first_status, says):
+    # An older console would keep the unknown line, with the secret, in its up-arrow history.
+    board = CloudflareBoard([{"state": "testing"}], first_status=first_status)
+    assert _cf_provision(monkeypatch, board, name="Desk") == 1
+    assert set(board.lines) == {"status"}
+    assert board.settings == {}
+    assert says in "".join(capsys.readouterr())
+
+
+def test_cloudflare_token_is_never_an_argument_and_needs_an_address(monkeypatch, capsys):
+    board = CloudflareBoard([{"state": "testing"}])
+    assert _cf_provision(monkeypatch, board, server=None) == 2
+    assert _cf_provision(monkeypatch, board, server="ws://192.168.1.20:8765/gadget") == 2
+    assert _cf_provision(monkeypatch, board, server="wss://" + "a" * 180 + "/gadget") == 2  # too long for one console line
+    assert _cf_provision(monkeypatch, board, typed=(CF_ID, "caf\u00e9" + CF_SECRET)) == 2
+    assert board.lines == []
+    assert "MMMM" not in "".join(capsys.readouterr())
+    with pytest.raises(SystemExit):
+        cli.main(["provision", "--port", "COM5", "--server", CF_URL, "--cf-access", CF_SECRET])
+
+
+def test_cloudflare_wait_can_be_interrupted(monkeypatch, capsys):
+    board = CloudflareBoard([{"state": "testing"}])
+
+    def interrupt(seconds):
+        if any(line.startswith("server ") for line in board.lines):
+            raise KeyboardInterrupt
+
+    answers = iter((CF_ID, CF_SECRET))
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: next(answers))
+    monkeypatch.setattr(cli, "_serial", lambda port, baud: board)
+    monkeypatch.setattr(cli.time, "sleep", interrupt)
+    assert cli.main(["provision", "--port", "COM5", "--server", CF_URL, "--cf-access"]) == 130
+    assert "goes on without this command" in "".join(capsys.readouterr())
 
 
 def test_script_power_readings_use_native_status(devserver, tmp_path, capsys):
@@ -301,3 +397,13 @@ def test_pack_update_writes_an_image_hermes_gadget_update_takes(tmp_path, capsys
     assert cli.main(["pack-update", str(program), "--version", "0.3.0", "--board", "linux-handheld",
                      "--out", str(nowhere)]) == 1
     assert f"Can't write {nowhere}:" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("status, both", [("302", True), ("401", True), ("403", True), ("502", False)])
+def test_cloudflare_refusal_names_the_token_and_the_route(monkeypatch, capsys, status, both):
+    # A dashboard behind the same tunnel answers 403 too, after Access let the token through.
+    board = CloudflareBoard([{"state": "failed", "reason": f"connection error: http {status}; rssi -32"}])
+    assert _cf_provision(monkeypatch, board) == 1
+    out = "".join(capsys.readouterr())
+    assert f"http {status}" in out and "MMMM" not in out
+    assert ("Service Auth policy" in out and "gadget port" in out) is both

@@ -76,6 +76,9 @@ class SimHal final : public hg::Display,
   void connect(const std::string& url, const std::string& subprotocol) override {
     if (host_.transport_connect) host_.transport_connect(host_.user, url.c_str(), subprotocol.c_str());
   }
+  void set_cf_access(const std::string& id, const std::string& secret) override {
+    if (host_.transport_cf_access) host_.transport_cf_access(host_.user, id.c_str(), secret.c_str());
+  }
   bool send_text(std::string_view text) override {
     return host_.transport_send_text && host_.transport_send_text(host_.user, text.data(), text.size());
   }
@@ -90,7 +93,7 @@ class SimHal final : public hg::Display,
   std::optional<std::string> get(std::string_view key) override {
     if (!host_.storage_get) return std::nullopt;
     std::string k(key);
-    char buf[512];
+    char buf[4096];  // the undo record holds every setup setting
     int n = host_.storage_get(host_.user, k.c_str(), buf, sizeof(buf));
     if (n < 0) return std::nullopt;
     if (static_cast<size_t>(n) >= sizeof(buf)) n = static_cast<int>(sizeof(buf)) - 1;

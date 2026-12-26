@@ -56,3 +56,9 @@ TEST("link diag: a refused upgrade keeps its HTTP status though the client repor
   CHECK_EQ(hg::link::ws_closed("connection error", e, nullptr, -58),
            std::string("connection error: transport http 401; rssi -58"));
 }
+
+TEST("link diag: the first event of a refused upgrade has a status but no error type") {
+  hg::link::WsError e;
+  e.http_status = 403;
+  CHECK_EQ(hg::link::ws_closed("connection error", e, nullptr, -58), std::string("connection error: http 403; rssi -58"));
+}

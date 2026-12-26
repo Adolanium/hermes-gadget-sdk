@@ -22,7 +22,7 @@ extern "C" {
 #define HGSIM_API __attribute__((visibility("default")))
 #endif
 
-#define HGSIM_ABI_VERSION 8
+#define HGSIM_ABI_VERSION 9
 
 typedef struct hgsim hgsim;
 
@@ -38,6 +38,8 @@ typedef struct hgsim_host {
   void* user;
   /* transport (WebSocket) */
   void (*transport_connect)(void* user, const char* url, const char* subprotocol);
+  /* the Cloudflare Access service token for the next connect; empty strings: none */
+  void (*transport_cf_access)(void* user, const char* id, const char* secret);
   int (*transport_send_text)(void* user, const char* data, size_t len);
   int (*transport_send_binary)(void* user, const uint8_t* data, size_t len);
   void (*transport_close)(void* user);

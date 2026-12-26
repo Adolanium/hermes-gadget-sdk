@@ -9,6 +9,7 @@
 #include "esp_console.h"
 #include "esp_log.h"
 #include "hg/console_args.hpp"
+#include "linenoise/linenoise.h"
 #include "sdkconfig.h"
 #if CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 #include "driver/usb_serial_jtag.h"
@@ -32,7 +33,10 @@ int run(int argc, char** argv) {
   }
   // ESP-IDF has already split the line and removed its quotes. `wifi` takes several
   // values that may hold spaces, so its arguments are quoted again.
-  const bool quote = argc && std::strcmp(argv[0], "wifi") == 0;
+  const bool server = argc && std::strcmp(argv[0], "server") == 0;
+  const bool quote = server || (argc && std::strcmp(argv[0], "wifi") == 0);
+  // The line can hold a Cloudflare secret: don't offer it again on the up arrow.
+  if (server || (argc > 1 && std::strcmp(argv[1], "cf_access") == 0)) linenoiseHistoryFree();
   std::string line;
   for (int i = 0; i < argc; ++i) {
     if (i) line.push_back(' ');
@@ -61,7 +65,7 @@ int run(int argc, char** argv) {
 void begin() {
   static const char* const kCommands[] = {"help",      "status", "diag",   "get",         "set",       "say",       "camera",
                                           "talk",      "release", "cancel", "new-session", "reconnect", "forget-key",
-                                          "factory-reset", "settings", "wifi-setup", "wifi", "phone", "perf", "log", "face", "choose"};
+                                          "factory-reset", "settings", "wifi-setup", "wifi", "phone", "perf", "log", "face", "choose", "server"};
   for (const char* name : kCommands) {
     esp_console_cmd_t cmd = {};
     cmd.command = name;

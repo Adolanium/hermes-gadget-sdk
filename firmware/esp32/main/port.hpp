@@ -200,6 +200,11 @@ class NvsStorage final : public hg::Storage {
 class WsTransport final : public hg::Transport {
  public:
   void connect(const std::string& url, const std::string& subprotocol) override;
+  void set_cf_access(const std::string& id, const std::string& secret) override;
+  // ESP-IDF logs the whole upgrade request, the token included, when sending it fails, and the
+  // log goes into diagnostics reports. So that log tag stays off, whatever `log` sets.
+  static constexpr const char* kSilentTag = "transport_ws";
+  static void silence_request_log() { esp_log_level_set(kSilentTag, ESP_LOG_NONE); }
   bool send_text(std::string_view text) override;
   bool send_binary(const uint8_t* data, size_t len) override;
   void close() override;
@@ -225,7 +230,7 @@ class WsTransport final : public hg::Transport {
   hg::ws::Generations gens_;
   hg::ws::TxWatch watch_;
   std::atomic<bool> handoff_failed_{false};
-  std::string url_, subprotocol_;
+  std::string url_, subprotocol_, headers_;
   // Fragment reassembly, WebSocket task only: an old client's task can still be
   // delivering a frame after close(), so connect() leaves this alone. Each
   // message's first frame clears it.

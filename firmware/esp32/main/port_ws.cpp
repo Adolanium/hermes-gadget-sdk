@@ -55,6 +55,10 @@ uint32_t generation_of(const esp_websocket_event_data_t* d) {
 
 }  // namespace
 
+void WsTransport::set_cf_access(const std::string& id, const std::string& secret) {
+  headers_ = secret.empty() ? std::string() : "CF-Access-Client-Id: " + id + "\r\nCF-Access-Client-Secret: " + secret + "\r\n";
+}
+
 void WsTransport::connect(const std::string& url, const std::string& subprotocol) {
   close();
   if (!tx_) {
@@ -72,6 +76,10 @@ void WsTransport::connect(const std::string& url, const std::string& subprotocol
   esp_websocket_client_config_t cfg = {};
   cfg.uri = url_.c_str();
   cfg.subprotocol = subprotocol_.c_str();
+  if (!headers_.empty()) {
+    silence_request_log();
+    cfg.headers = headers_.c_str();
+  }
   cfg.buffer_size = kBufferSize;
   cfg.task_stack = 6144;
   cfg.disable_auto_reconnect = true;  // hg::App owns retry and backoff

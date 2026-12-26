@@ -277,6 +277,9 @@ class Client:
     def transport_connect(self, url: str, subprotocol: str) -> None:
         self.transport.connect(url, subprotocol)
 
+    def transport_cf_access(self, client_id: str, secret: str) -> None:
+        self.transport.cf_access = (client_id, secret)
+
     def display_flush(self, y0: int, y1: int) -> None:
         self.display.dirty = True
 

@@ -21,7 +21,7 @@ from .. import paths
 
 log = logging.getLogger("hermes_gadget.sim")
 
-ABI_VERSION = 8
+ABI_VERSION = 9
 
 BUTTON_TALK, BUTTON_CANCEL, BUTTON_UP, BUTTON_DOWN = 0, 1, 2, 3
 BUTTONS = {"talk": BUTTON_TALK, "cancel": BUTTON_CANCEL, "up": BUTTON_UP, "down": BUTTON_DOWN}
@@ -57,6 +57,7 @@ class _Host(Structure):
     _fields_ = [
         ("user", c_void_p),
         ("transport_connect", _TRANSPORT_CONNECT),
+        ("transport_cf_access", _TRANSPORT_CONNECT),  # the same signature: two strings
         ("transport_send_text", _SEND_TEXT),
         ("transport_send_binary", _SEND_BINARY),
         ("transport_close", _VOID),
@@ -127,6 +128,7 @@ class Host(AudioHost, Protocol):
     """What the simulator must provide in place of real drivers."""
 
     def transport_connect(self, url: str, subprotocol: str) -> None: ...
+    def transport_cf_access(self, client_id: str, secret: str) -> None: ...
     def transport_send_text(self, text: str) -> bool: ...
     def transport_send_binary(self, data: bytes) -> bool: ...
     def transport_close(self) -> None: ...
@@ -241,6 +243,10 @@ class NativeDevice:
         def transport_connect(_u, url, sub):
             h.transport_connect(url.decode(), sub.decode() if sub else "")
 
+        @_guard(None)
+        def transport_cf_access(_u, client_id, secret):
+            h.transport_cf_access(client_id.decode(), secret.decode())
+
         @_guard(0)
         def send_text(_u, data, n):
             return int(bool(h.transport_send_text(ctypes.string_at(data, n).decode("utf-8", "replace"))))
@@ -323,6 +329,7 @@ class NativeDevice:
         return _Host(
             None,
             _TRANSPORT_CONNECT(transport_connect),
+            _TRANSPORT_CONNECT(transport_cf_access),
             _SEND_TEXT(send_text),
             _SEND_BINARY(send_binary),
             _VOID(_guard(None)(lambda _u: h.transport_close())),
