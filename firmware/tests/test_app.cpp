@@ -12612,3 +12612,33 @@ TEST("app: link_busy is false online and idle, true while recording") {
   r.advance(100);
   CHECK(!r.app.link_busy());
 }
+
+TEST("connecting: a server that refuses the upgrade says so with its HTTP status") {
+  struct Case { const char* reason; const char* status; };
+  for (const Case& c : {Case{"connection error: http 403; rssi -58", "403"},
+                        Case{"connection error: http 302; rssi -58", "302"},
+                        Case{"InvalidStatus: server rejected WebSocket connection: HTTP 401", "401"}}) {
+    Rig r;
+    r.app.begin();
+    r.app.on_network(true, "test-wifi");
+    r.advance(1000);
+    r.app.on_transport_closed(c.reason);
+    r.advance(1100);  // the second attempt: from now on the screen gives the last error
+    CHECK_EQ(r.app.model().detail, std::string("ws://hermes.local:8765/gadget\nThe server refused the connection (HTTP ") +
+                                       c.status + ")");
+    CHECK(r.app.console("diag").find(c.reason) != std::string::npos);  // the full reason stays in diag
+  }
+}
+
+TEST("connecting: other failures keep their own words") {
+  for (const char* reason : {"connection error: transport errno 104; rssi -60", "connect timeout",
+                             "ConnectionRefusedError: http", "closed (1008: see http 12)"}) {
+    Rig r;
+    r.app.begin();
+    r.app.on_network(true, "test-wifi");
+    r.advance(1000);
+    r.app.on_transport_closed(reason);
+    r.advance(1100);
+    CHECK_EQ(r.app.model().detail, std::string("ws://hermes.local:8765/gadget\nError: ") + reason);
+  }
+}

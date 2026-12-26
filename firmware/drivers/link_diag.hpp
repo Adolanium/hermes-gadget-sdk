@@ -104,10 +104,13 @@ inline std::string ws_closed(const char* what, const WsError& e, const SendFailu
       std::snprintf(buf, sizeof(buf), " tls 0x%x", static_cast<unsigned>(e.tls_err));
       out += buf;
     }
-    if (e.http_status) {
-      std::snprintf(buf, sizeof(buf), " http %d", e.http_status);
-      out += buf;
-    }
+  }
+  // Not only with a type: the client reports a refused upgrade first in an error event that has
+  // the status but no type yet, and the app takes the first reason it gets.
+  if (e.http_status) {
+    std::snprintf(buf, sizeof(buf), "%shttp %d", *sep == ';' ? " " : sep, e.http_status);
+    out += buf;
+    sep = "; ";
   }
   if (e.close_code) {
     std::snprintf(buf, sizeof(buf), "%sclose code %d", sep, e.close_code);

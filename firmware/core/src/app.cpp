@@ -121,6 +121,18 @@ bool parse_battery_alert(std::string_view value, uint8_t* out) {
   return true;
 }
 
+// The HTTP status in a close reason when the server refused the WebSocket upgrade, else empty.
+// The ports write "http 403" (hg::link::ws_closed), Python's websockets "HTTP 403".
+std::string refused_status(std::string_view reason) {
+  for (size_t i = 0; i + 8 <= reason.size(); ++i) {
+    const std::string_view name = reason.substr(i, 5), status = reason.substr(i + 5, 3);
+    if ((name == "http " || name == "HTTP ") && status[0] >= '3' && status[0] <= '5' &&
+        status.find_first_not_of("0123456789") == std::string_view::npos)
+      return std::string(status);
+  }
+  return {};
+}
+
 bool is_secret(std::string_view key) { return key == "token" || key == "wifi_pass" || key == "ts_key"; }
 
 // Settings a board with DeviceProfile::tailnet adds (docs/tailnet.md).
@@ -3152,7 +3164,10 @@ void App::update_model() {
     m.caption_lines = kCaptionLines;
     m.headline = tr(phase_ == Phase::Handshake ? Msg::Authenticating : Msg::ConnectingToHermes);
     m.detail = server_url_;
-    if (!last_close_.empty() && attempts_ > 1) m.detail += "\n" + tr(Msg::ConnectError, {last_close_});
+    if (!last_close_.empty() && attempts_ > 1) {
+      const std::string status = refused_status(last_close_);
+      m.detail += "\n" + (status.empty() ? tr(Msg::ConnectError, {last_close_}) : tr(Msg::ServerRefused, {status}));
+    }
     if (reconnect_pending_ && waiting_for_tunnel()) {
       // The port's words, like the Wi-Fi detail: "Joining tailnet", or why it failed.
       m.detail = server_url_ + "\n" + (tunnel_detail_.empty() ? std::string("Joining tailnet") : tunnel_detail_);

@@ -89,10 +89,16 @@ class WsTransport:
     async def _run(self, url: str, subprotocol: str, gen: int) -> None:
         from websockets.asyncio.client import connect
 
+        class Connect(connect):
+            # Like the firmware: following a redirect would send the request, with its
+            # headers, to whatever address the server names.
+            def process_redirect(self, exc: Exception) -> Exception:
+                return exc
+
         outbox: asyncio.Queue = asyncio.Queue()
         reason = "closed"
         try:
-            async with connect(url, subprotocols=[subprotocol] if subprotocol else None, open_timeout=8,
+            async with Connect(url, subprotocols=[subprotocol] if subprotocol else None, open_timeout=8,
                                ping_interval=None, max_size=1 << 20) as ws:
                 if gen != self._generation:
                     return

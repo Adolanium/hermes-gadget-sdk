@@ -37,6 +37,12 @@ CONFIG_MBEDTLS_CERTIFICATE_BUNDLE=y
 # 700 bytes of heap, by ESP-IDF's estimate.
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_CROSS_SIGNED_VERIFY=y
 
+# The WebSocket upgrade's request and reply each have to fit in this buffer. A login page's
+# redirect (Cloudflare Access: about 2 KB) doesn't fit the default 1024 bytes, and the refusal
+# would read as a broken connection. Freed once connected, so it costs heap only until then.
+CONFIG_WS_BUFFER_SIZE=4096
+CONFIG_WS_DYNAMIC_BUFFER=y
+
 # Rejoining Wi-Fi: DHCP asks for the last address straight away (a DHCPREQUEST
 # without the discovery round) and lwIP keeps that address in NVS for the next boot.
 # The port also skips the channel scan for the access point that last worked

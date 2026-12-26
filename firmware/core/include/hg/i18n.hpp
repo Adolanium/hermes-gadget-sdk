@@ -190,6 +190,7 @@ namespace hg::i18n {
   X(Authenticating,         "Authenticating") \
   X(ConnectingToHermes,     "Connecting to Hermes") \
   X(ConnectError,           "Error: {0}") \
+  X(ServerRefused,          "The server refused the connection (HTTP {0})") \
   X(RetryIn,                "retry in {0}s") \
   X(Attempt,                "attempt {0}") \
   /* Pairing with Hermes */ \

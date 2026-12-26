@@ -89,6 +89,7 @@ idf_component_register(
         "port_wifi.cpp"
         "port_wifi_setup.cpp"
         "port_ws.cpp"
+        "ws_no_redirect.c"
     INCLUDE_DIRS "." "../../drivers" "${CMAKE_CURRENT_BINARY_DIR}"
     REQUIRES core
     # "driver" pulls in GPIO, I2S, LEDC and SPI on every ESP-IDF 5.x release.
@@ -121,9 +122,13 @@ idf_component_register(
         nvs_flash
         mbedtls
         esp_websocket_client
+        tcp_transport
         # Empty unless CONFIG_HG_TAILNET (components/tailtiny).
         tailtiny
 )
+
+# ws_no_redirect.c: the WebSocket client must not follow redirects.
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_transport_connect" "-u __wrap_esp_transport_connect")
 
 # The firmware's own debug lines stay in the build, so the console's `log <tag> debug`
 # can turn them on without a rebuild. A line below its tag's level is skipped at run

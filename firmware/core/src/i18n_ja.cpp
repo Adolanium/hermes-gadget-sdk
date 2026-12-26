@@ -182,6 +182,7 @@ const Entry kJapanese[] = {
     {Msg::Authenticating, "認証中"},
     {Msg::ConnectingToHermes, "Hermes に接続中"},
     {Msg::ConnectError, "エラー: {0}"},
+    {Msg::ServerRefused, "サーバーに接続を拒否されました (HTTP {0})"},
     {Msg::RetryIn, "{0}秒後に再試行"},
     {Msg::Attempt, "試行 {0}回目"},
     // Pairing with Hermes
