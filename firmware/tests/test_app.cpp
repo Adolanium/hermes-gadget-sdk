@@ -5664,6 +5664,20 @@ TEST("app: wifi jump asks for a saved network now and leaves the order alone") {
   CHECK_EQ(changed, 0);
 }
 
+TEST("app: the screen names the network being joined, also over the loss before it, and the longest name draws") {
+  for (const auto& size : {std::pair<int, int>{240, 135}, {240, 240}, {320, 240}}) {
+    Rig r;
+    r.fake.make_panel(size.first, size.second, false);
+    r.bring_online(true);
+    r.app.on_network(false, "Wi-Fi lost (reason 8 assoc leave, rssi -50)");
+    r.app.on_network(false, "Joining Shauns iPhone");
+    CHECK_EQ(r.app.model().detail, std::string("Joining Shauns iPhone"));
+    r.app.on_network(false, "Joining " + std::string(32, 'W'));
+    r.advance(100);
+    CHECK_EQ(r.app.model().detail, "Joining " + std::string(32, 'W'));
+  }
+}
+
 TEST("settings: Wi-Fi networks with none saved, off Wi-Fi, and on a board that can't tell") {
   Rig r;
   r.app.console("settings");

@@ -1,5 +1,6 @@
 // Station changes run on the app task. IDF callbacks only post link events.
 #include "port.hpp"
+#include "hg/i18n.hpp"
 
 #include <atomic>
 #include <cstdio>
@@ -186,6 +187,7 @@ void Wifi::join(const std::string& ssid, const std::string& password) {
   ESP_LOGI("hg.wifi", "joining %s", ssid.c_str());
   configured_ = true;
   events::post(EventType::NetDown, "Joining Wi-Fi", 13);
+  say_joining();
   retry_.started(now_ms());
   if (esp_wifi_connect() != ESP_OK) retry_.start_failed(now_ms());
   hold_while_attempting();
@@ -225,6 +227,11 @@ void Wifi::networks_changed(bool first) {
   else reconfigure(first);
 }
 
+void Wifi::say_joining() {
+  const std::string text = "Joining " + hg::i18n::fold_to_font(ssid_);
+  events::post(EventType::NetDown, text.data(), text.size());
+}
+
 // Kept for `diag` and `wifi list`. The line that the link was lost doesn't name the network.
 void Wifi::join_failed(const std::string& why) {
   ESP_LOGW("hg.wifi", "joining %s failed: %s", ssid_.c_str(), why.c_str());
@@ -242,6 +249,7 @@ void Wifi::disconnected() {
   // Our own leave(), or a link that went while a scan already looks for the next: no attempt failed.
   if (leaving_ || scanning_) {
     leaving_ = false;
+    if (retry_.attempting() && !scanning_) say_joining();  // over this event's "Wi-Fi lost"
   } else if (configured_) {
     if (fast_.failed()) {
       // The fast join didn't work: join normally at once, without counting it against
@@ -504,6 +512,7 @@ void Wifi::attempt(uint32_t now) {
     retry_.start_failed(now);
     return;
   }
+  say_joining();
   if (esp_wifi_connect() != ESP_OK) retry_.start_failed(now);
 }
 
@@ -580,8 +589,12 @@ void Wifi::try_network(size_t index, uint8_t channel, bool fast) {
     return;
   }
   const hg::WifiNetwork& next = networks_.all()[index];
-  if (!configure(next.ssid, next.password, fast ? fast_.aim(next.ssid) : nullptr, channel) ||
-      esp_wifi_connect() != ESP_OK) retry_.start_failed(now);
+  if (!configure(next.ssid, next.password, fast ? fast_.aim(next.ssid) : nullptr, channel)) {
+    retry_.start_failed(now);
+    return;
+  }
+  say_joining();
+  if (esp_wifi_connect() != ESP_OK) retry_.start_failed(now);
 }
 
 void Wifi::apply_power_save(uint32_t now, const hg::App& app) {

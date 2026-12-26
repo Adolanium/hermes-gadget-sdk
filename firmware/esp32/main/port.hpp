@@ -1046,6 +1046,7 @@ class Wifi {
   static esp_err_t setup_http(httpd_req_t* request);
   void leave();  // stop whatever is under way and drop the link
   void join_failed(const std::string& why);
+  void say_joining();  // the screen names the network being tried
   void join(const std::string& ssid, const std::string& password);
   void search();  // scan, then join the first saved network in range
   void move_to(size_t index, uint8_t channel, bool fast);  // leave this network for that one
