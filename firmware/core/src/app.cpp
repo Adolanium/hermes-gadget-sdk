@@ -84,7 +84,7 @@ constexpr uint32_t kOtaRestartMs = 1000;    // time for ota.done to leave before
 constexpr uint32_t kBackoffMs[] = {1000, 2000, 4000, 8000, 15000, 30000};
 constexpr size_t kBackoffSteps = sizeof(kBackoffMs) / sizeof(kBackoffMs[0]);
 
-const char* const kSettingKeys[] = {"name", "server", "token", "talk_mode", "volume", "brightness", "screen_timeout", "battery_display", "battery_estimate", "language", "wifi_ssid", "wifi_pass",
+const char* const kSettingKeys[] = {"name", "server", "token", "cf_access", "talk_mode", "volume", "brightness", "screen_timeout", "battery_display", "battery_estimate", "language", "wifi_ssid", "wifi_pass",
                                     "face_down_sleep", "clock", "time_format", "touch_wake", "battery_alert", "battery_alert_sound", "charging_notice", "charging_sound", "charged_notice", "charged_sound", "double_home", "wake_talk", "touch_talk", "profile_grid", "wifi_deep_sleep", "animation", "sd_log", "link"};
 
 // NVS limits storage keys to 15 characters; keep the public setting name unchanged.
@@ -133,7 +133,7 @@ std::string refused_status(std::string_view reason) {
   return {};
 }
 
-bool is_secret(std::string_view key) { return key == "token" || key == "wifi_pass" || key == "ts_key"; }
+bool is_secret(std::string_view key) { return key == "token" || key == "wifi_pass" || key == "ts_key" || key == "cf_access"; }
 
 // Settings a board with DeviceProfile::tailnet adds (docs/tailnet.md).
 const char* const kTailnetKeys[] = {"tailnet", "ts_key"};
@@ -239,6 +239,11 @@ std::string App::setting(std::string_view key, std::string_view fallback) const 
 void App::load_settings() {
   name_ = setting("name", profile_.default_name);
   server_url_ = setting("server", profile_.default_server_url);
+  cf_access_ = cf_access_for(setting("cf_access"), server_url_);
+  if (server_test_) {
+    server_url_ = server_test_->url;
+    cf_access_ = server_test_->access;
+  }
   access_token_ = setting("token", profile_.default_access_token);
   talk_mode_ = setting("talk_mode", profile_.default_talk_mode) == "tap" ? TalkMode::Tap : TalkMode::Hold;
   int vol = std::atoi(setting("volume", "70").c_str());
@@ -538,6 +543,7 @@ void App::connect_now() {
   phase_ = Phase::Connecting;
   phase_since_ = now();
   log(LogLevel::Info, std::string("connecting to ") + server_url_);
+  hal_.transport->set_cf_access(cf_access_.id, cf_access_.secret);
   hal_.transport->connect(server_url_, proto::kSubprotocol);
   update_model();
 }
@@ -639,7 +645,20 @@ void App::on_transport_closed(std::string_view reason) {
   // Closes we initiated (timeouts, reconfiguration) were already handled.
   if (!transport_active_) return;
   drop_session(reason);
+  // A refusal is an answer: don't keep asking until the test's time is up.
+  if (server_test_ && !refused_status(reason).empty()) finish_server_test(false, reason);
   update_model();
+}
+
+std::string App::connect_error(std::string_view reason, bool token) const {
+  using i18n::Msg;
+  const std::string status = refused_status(reason);
+  if (status.empty()) return tr(Msg::ConnectError, {reason});
+  // Access answers 401 or 403, or redirects to its login page. Another service behind the tunnel can
+  // answer the same, and nothing in the response tells them apart, so the message names both.
+  // It has to fit one line of 26 characters, the BOX-3's.
+  const bool access = token && (status[0] == '3' || status == "401" || status == "403");
+  return tr(access ? Msg::AccessRefused : Msg::ServerRefused, {status});
 }
 
 bool App::send(const json::Value& msg) {
@@ -831,6 +850,10 @@ void App::h_welcome(const json::Value& m) {
     hal_.updater->confirm();
     if (!hal_.updater->pending_verify())
       log(LogLevel::Info, "new firmware " + profile_.firmware + " reached Hermes; keeping it");
+  }
+  if (server_test_) {
+    const bool saved = hal_.storage && WifiNetworks::save_server(*hal_.storage, server_test_->url, server_test_->access);
+    finish_server_test(saved, saved ? "" : "could not save");
   }
 }
 
@@ -1903,6 +1926,7 @@ void App::h_error(const json::Value& m) {
     // Retrying immediately cannot help; surface it and back off hard.
     fatal_ = message.empty() ? code : message;
     backoff_ = static_cast<int>(kBackoffSteps) - 1;
+    if (server_test_) finish_server_test(false, std::string(fatal_));  // a copy: it clears fatal_
   } else {
     notice_ = message.empty() ? code : message;
     notice_until_ = now() + 8000;
@@ -2823,6 +2847,11 @@ void App::tick() {
     }
   }
 
+  if (server_test_ && static_cast<int32_t>(t - server_test_->until) >= 0) {
+    finish_server_test(false, !network_up_ ? "no Wi-Fi" : last_close_ == "reconfigured" ? "connect timeout" : last_close_);
+    update_model();
+  }
+
   if (phase_ == Phase::Connecting && !reconnect_pending_ && elapsed(t, phase_since_) > kConnectTimeoutMs) {
     hal_.transport->close();
     drop_session("connect timeout");
@@ -3165,8 +3194,7 @@ void App::update_model() {
     m.headline = tr(phase_ == Phase::Handshake ? Msg::Authenticating : Msg::ConnectingToHermes);
     m.detail = server_url_;
     if (!last_close_.empty() && attempts_ > 1) {
-      const std::string status = refused_status(last_close_);
-      m.detail += "\n" + (status.empty() ? tr(Msg::ConnectError, {last_close_}) : tr(Msg::ServerRefused, {status}));
+      m.detail += "\n" + connect_error(last_close_, !cf_access_.empty());
     }
     if (reconnect_pending_ && waiting_for_tunnel()) {
       // The port's words, like the Wi-Fi detail: "Joining tailnet", or why it failed.
@@ -3449,6 +3477,7 @@ json::Value App::status_value() const {
       .set("paired", paired_)
       .set("profile", agent_profile_)
       .set("server", server_url_)
+      .set("cf_access", !cf_access_.empty() ? "on" : setting("cf_access").empty() ? "off" : "unused")
       .set("network", network_up_);
   if (profile_.tailnet) {
     json::Value tn = json::Value::object();
@@ -3470,6 +3499,12 @@ json::Value App::status_value() const {
   if (expression_ != mascot::Expression::Neutral) s.set("expression", mascot::expression_name(expression_));
   if (on_phone_pair) s.set("phone", phone_value());
   if (relay_status) s.set("relay", relay_status());
+  if (!server_test_state_.empty()) {
+    json::Value test = json::Value::object();
+    test.set("state", server_test_state_);
+    if (!server_test_reason_.empty()) test.set("reason", server_test_reason_);
+    s.set("server_test", test);
+  }
   if (!fatal_.empty()) s.set("error", fatal_);
   if (ota_ != Ota::Idle) {
     json::Value u = json::Value::object();
@@ -3586,7 +3621,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     for (const auto& k : profile_.extra_settings) keys += " " + k;
     if (profile_.tailnet)
       for (const char* k : kTailnetKeys) keys += std::string(" ") + k;
-    return "@help commands: status | diag [log] | log <tag | *> <level> | get <key> | set <key> <value> | say <text> | talk | release | "
+    return "@help commands: status | diag [log] | log <tag | *> <level> | get <key> | set <key> <value> | server <url> [<client-id> <client-secret>] | say <text> | talk | release | "
            "cancel | new-session | camera [close] | settings [close] | wifi-setup [close] | wifi [list | add <ssid> [password] | join <ssid> | "
            "forget <ssid>] | phone [pair [close] | forget] | perf [on | off | reset | budget <us> | bench [scroll | mascot | redraw | all]] | face [<expression> [seconds]] | yes | no | choose <n> | choose cancel | reconnect | forget-key | factory-reset [local]   keys:" + keys;
   }
@@ -3620,6 +3655,10 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     return start_wifi_setup() ? "@ok " + wifi_setup_text_ : "@error Wi-Fi setup unavailable";
   }
   if (cmd == "wifi") return wifi_command(rest);
+  if (cmd == "server") {
+    if (phone_generation) return "@error gateway configuration requires USB";
+    return server_command(rest);
+  }
   if (cmd == "settings") {
     if (rest == "close") { close_settings(); return "@ok settings closed"; }
     return open_settings() ? "@ok settings" : "@error settings unavailable during a prompt or update";
@@ -3653,7 +3692,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     std::string key = rest.substr(0, ks);
     if (!known_setting(key)) return "@error unknown key";
     if (phone_generation && cmd == "set" &&
-        (key == "server" || key == "token" || key == "tailnet" || key == "ts_key" || key == "link"))
+        (key == "server" || key == "token" || key == "cf_access" || key == "tailnet" || key == "ts_key" || key == "link"))
       return "@error gateway configuration requires USB";
     if (phone_generation && cmd == "set" && (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_deep_sleep"))
       return "@error Wi-Fi configuration requires USB";
@@ -3716,29 +3755,21 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
       return "@error ts_key must be a Tailscale auth key (tskey-...)";
     if (key == "language" && !value.empty() && value != "auto" && !i18n::parse(value))
       return "@error language must be one of:" + language_codes();
+    if (key == "cf_access" && !value.empty()) return "@error use: server <url> <client-id> <client-secret>";
     if (!hal_.storage) return "@error no storage";
-    if ((key == "wifi_ssid" || key == "wifi_pass" || key == "server" || key == "ts_key" || key == "tailnet") &&
+    if ((key == "wifi_ssid" || key == "wifi_pass" || key == "server" || key == "cf_access" || key == "ts_key" || key == "tailnet") &&
         !WifiNetworks::recover(*hal_.storage)) return "@error Wi-Fi settings recovery pending";
     if (value.empty()) {
       if (!hal_.storage->erase_checked(setting_storage_key(key))) return "@error could not clear " + key;
     } else if (!hal_.storage->set(setting_storage_key(key), value)) return "@error could not save " + key;
+    if (key == "server" || key == "cf_access") cancel_server_test();
     load_settings();
     if (key == "wifi_ssid" || key == "wifi_pass") {
       // These keys hold the first saved network: bring the list in line.
       WifiNetworks networks = WifiNetworks::load(*hal_.storage);
       if (networks.dirty()) networks.save(*hal_.storage);
     }
-    if (key == "server" || key == "token") {
-      // Reconnect with the new endpoint or credentials.
-      fatal_.clear();
-      if (phase_ != Phase::Boot && phase_ != Phase::NoNetwork) {
-        hal_.transport->close_for_reconnect();
-        drop_session("reconfigured");
-      }
-      backoff_ = 0;
-      reconnect_pending_ = network_up_;
-      reconnect_at_ = now();
-    }
+    if (key == "server" || key == "token" || key == "cf_access") server_changed();
     if (key == "tailnet" || key == "ts_key") tailnet_reconfigured();
     if (on_setting_changed) on_setting_changed(key);
     update_model();
@@ -3833,6 +3864,7 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
         return "@error factory-reset: Wi-Fi recovery erase failed; Bluetooth bonds unconfirmed; restart and retry over USB";
       return "@error could not clear Wi-Fi recovery settings; restart and retry over USB";
     }
+    cancel_server_test();
     auto erase = [&](std::string_view key) {
       if (!hal_.storage->erase_checked(key)) local_erase_uncertain_ = true;
     };

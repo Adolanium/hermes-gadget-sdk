@@ -17,6 +17,7 @@
 
 namespace hg {
 
+struct CfAccess;
 struct WifiCredentials;
 
 struct WifiNetwork {
@@ -36,7 +37,10 @@ class WifiNetworks {
   // removed, all readers use the previous values, including after a restart.
   static std::optional<std::string> read_setting(Storage& storage, std::string_view key);
   static bool recover(Storage& storage);
+  // An empty `server` keeps the saved one (App::save_wifi_setup tests a new one first).
   bool save_setup(Storage& storage, const WifiCredentials& credentials);
+  // The address and, unless empty, its Cloudflare Access token, both or neither.
+  static bool save_server(Storage& storage, const std::string& url, const CfAccess& access);
   // Writes the list, then the mirror keys. False on any failed write or erase.
   bool save(Storage& storage);
   // True when load() changed what was stored (a first load, a mirror edit).

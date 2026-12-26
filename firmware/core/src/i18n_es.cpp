@@ -178,6 +178,8 @@ const Entry kSpanish[] = {
     {Msg::ConnectingToHermes, "Conectando a Hermes"},
     {Msg::ConnectError, "Error: {0}"},
     {Msg::ServerRefused, "El servidor rechazó la conexión (HTTP {0})"},
+    {Msg::AccessRefused, "CF Access {0}: token/ruta?"},
+    {Msg::OldServerKept, "{0}. Se mantiene la dirección anterior."},
     {Msg::RetryIn, "reintento en {0}s"},
     {Msg::Attempt, "intento {0}"},
     // Pairing with Hermes

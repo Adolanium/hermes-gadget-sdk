@@ -183,6 +183,8 @@ const Entry kChinese[] = {
     {Msg::ConnectingToHermes, "正在连接 Hermes"},
     {Msg::ConnectError, "错误：{0}"},
     {Msg::ServerRefused, "服务器拒绝了连接 (HTTP {0})"},
+    {Msg::AccessRefused, "CF Access {0}: 令牌/端口?"},
+    {Msg::OldServerKept, "{0}。已保留原地址。"},
     {Msg::RetryIn, "{0} 秒后重试"},
     {Msg::Attempt, "第 {0} 次尝试"},
     // Pairing with Hermes

@@ -17,6 +17,8 @@ class LinkTransport final : public Transport {
                 std::function<uint32_t()> clock);
 
   void connect(const std::string& url, const std::string& subprotocol) override;
+  // Only over Wi-Fi: the phone opens its own connection and never gets the token.
+  void set_cf_access(const std::string& id, const std::string& secret) override { wifi_.set_cf_access(id, secret); }
   bool send_text(std::string_view text) override { return live_ && target().send_text(text); }
   bool send_binary(const uint8_t* data, size_t len) override { return live_ && target().send_binary(data, len); }
   void close() override;

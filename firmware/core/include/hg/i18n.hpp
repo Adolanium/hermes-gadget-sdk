@@ -191,6 +191,8 @@ namespace hg::i18n {
   X(ConnectingToHermes,     "Connecting to Hermes") \
   X(ConnectError,           "Error: {0}") \
   X(ServerRefused,          "The server refused the connection (HTTP {0})") \
+  X(AccessRefused,          "CF Access {0}: token/port?") \
+  X(OldServerKept,          "{0}. The old address was kept.") \
   X(RetryIn,                "retry in {0}s") \
   X(Attempt,                "attempt {0}") \
   /* Pairing with Hermes */ \

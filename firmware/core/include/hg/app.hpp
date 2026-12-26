@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +22,7 @@
 #include "hg/i18n.hpp"
 #include "hg/json.hpp"
 #include "hg/recording.hpp"
+#include "hg/setup.hpp"
 #include "hg/tones.hpp"
 #include "hg/ui.hpp"
 #include "hg/vad.hpp"
@@ -313,6 +315,7 @@ class App {
   // A recording that ended with the connection lost waits this long for it to come back
   // (about three connection attempts), then is dropped.
   static constexpr uint32_t kRecordingWaitMs = 45000;
+  static constexpr uint32_t kServerTestMs = 60000;
   bool dozing() const { return dozing_; }
   bool start_wifi_setup();
   // After a tested join. Apply the settings together only once every write succeeds.
@@ -322,9 +325,9 @@ class App {
   // A turn is under way: listening, waiting for a reply, or responding, which lasts until the
   // reply has finished playing. The port keeps Wi-Fi at full power until it ends.
   bool in_turn() const { return mode_ != Mode::Idle; }
-  // Enrollment, access tokens and verification of a new image require a direct link.
+  // Enrollment, access tokens, an address test and verification of a new image require a direct link.
   bool relay_allowed() const {
-    return access_token_.empty() && !(hal_.updater && hal_.updater->pending_verify());
+    return access_token_.empty() && cf_access_.empty() && !server_test_ && !(hal_.updater && hal_.updater->pending_verify());
   }
   // Recording, waiting for or playing a reply, holding an unsent recording
   // or updating firmware: keep the session on the same link.
@@ -503,6 +506,15 @@ class App {
   bool ota_busy() const;
 
   void load_settings();
+  std::string server_command(std::string_view line);
+  void start_server_test(const std::string& url, const CfAccess& access);
+  void finish_server_test(bool saved, std::string_view reason);
+  // Another command replaced what was being tested.
+  void cancel_server_test();
+  // Leaves the current connection for whatever server_url_ is now.
+  void server_changed();
+  // A close reason in the user's words. `token`: a Cloudflare token was sent.
+  std::string connect_error(std::string_view reason, bool token) const;
   void settings_input(Button button, bool pressed);
   void settings_tick();
   void settings_model();
@@ -645,6 +657,16 @@ class App {
   std::string name_;
   std::string server_url_;
   std::string access_token_;
+  CfAccess cf_access_;  // the token for server_url_, empty when it has none
+  // `server <url> ...`: an address in use but not saved. Hermes's welcome there saves it; a
+  // refusal, a minute without one or a restart leaves the saved settings, which stay untouched.
+  struct ServerTest {
+    std::string url;
+    CfAccess access;
+    uint32_t until = 0;
+  };
+  std::optional<ServerTest> server_test_;
+  std::string server_test_state_, server_test_reason_;  // the last test's, for `status`
   TalkMode talk_mode_ = TalkMode::Hold;
   uint8_t volume_ = 70;
   uint8_t brightness_ = 100;

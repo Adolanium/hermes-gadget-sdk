@@ -19,7 +19,22 @@ std::string wifi_network_error(std::string_view ssid, std::string_view password)
 
 namespace {
 constexpr char kUndo[] = "wifi_undo";
-constexpr const char* kSetupKeys[] = {"wifi_nets", "wifi_ssid", "wifi_pass", "server", "ts_key", "tailnet"};
+constexpr const char* kSetupKeys[] = {"wifi_nets", "wifi_ssid", "wifi_pass", "server", "ts_key", "tailnet", "cf_access"};
+
+// Saves what `write` changes, or nothing: until the undo record is gone, the old values count.
+template <class Write>
+bool save_together(Storage& storage, Write&& write) {
+  if (!WifiNetworks::recover(storage)) return false;
+  json::Value old = json::Value::object();
+  for (const char* key : kSetupKeys) {
+    const auto value = storage.get(key);
+    old.set(key, value ? json::Value(*value) : json::Value(nullptr));
+  }
+  if (!storage.set(kUndo, old.dump())) return false;
+  if (write() && storage.erase_checked(kUndo)) return true;
+  WifiNetworks::recover(storage);  // if storage is still unavailable the undo record remains authoritative
+  return false;
+}
 }  // namespace
 
 std::optional<std::string> WifiNetworks::read_setting(Storage& storage, std::string_view key) {
@@ -54,19 +69,19 @@ bool WifiNetworks::recover(Storage& storage) {
 }
 
 bool WifiNetworks::save_setup(Storage& storage, const WifiCredentials& c) {
-  if (!recover(storage)) return false;
-  json::Value old = json::Value::object();
-  for (const char* key : kSetupKeys) {
-    const auto value = storage.get(key);
-    old.set(key, value ? json::Value(*value) : json::Value(nullptr));
-  }
-  if (!storage.set(kUndo, old.dump())) return false;
-  if (write_list(storage) && storage.set("server", c.server) &&
-      (!c.tailnet_given || ((!c.ts_key[0] || storage.set("ts_key", c.ts_key)) &&
-                            storage.set("tailnet", c.tailnet_on ? "on" : "off"))) &&
-      storage.erase_checked(kUndo)) return true;
-  recover(storage);  // if storage is still unavailable the undo record remains authoritative
-  return false;
+  return save_together(storage, [&] {
+    return write_list(storage) && (!c.server[0] || storage.set("server", c.server)) &&
+           (!c.server[0] || !c.cf_secret[0] ||
+            storage.set("cf_access", cf_access_record(c.server, {c.cf_id, c.cf_secret}))) &&
+           (!c.tailnet_given || ((!c.ts_key[0] || storage.set("ts_key", c.ts_key)) &&
+                                 storage.set("tailnet", c.tailnet_on ? "on" : "off")));
+  });
+}
+
+bool WifiNetworks::save_server(Storage& storage, const std::string& url, const CfAccess& access) {
+  return save_together(storage, [&] {
+    return storage.set("server", url) && (access.empty() || storage.set("cf_access", cf_access_record(url, access)));
+  });
 }
 
 WifiNetworks WifiNetworks::load(Storage& storage) {

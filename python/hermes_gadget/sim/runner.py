@@ -211,6 +211,9 @@ class Simulator:
     def transport_connect(self, url: str, subprotocol: str) -> None:
         self.transport.connect(url, subprotocol)
 
+    def transport_cf_access(self, client_id: str, secret: str) -> None:
+        self.transport.cf_access = (client_id, secret)
+
     def transport_send_text(self, text: str) -> bool:
         sent = self.transport.send(text)
         try:

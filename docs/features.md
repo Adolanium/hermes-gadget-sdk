@@ -85,6 +85,7 @@ The screenshots come from the desktop simulator, which runs the same device core
 - **Why a connection dropped.** Each lost connection is logged with its reason, and `diag` keeps the last five. [Troubleshooting](troubleshooting.md#connection-and-pairing)
 - **Diagnostics report.** Save a report from the browser installer or with `hermes-gadget diag` to attach to a bug report. [Save a board report](troubleshooting.md#save-a-board-report)
 - **Away from home.** Reach Hermes from another network through Tailscale Funnel. [Connect from another network](tailscale-funnel.md)
+- **Behind Cloudflare Access.** The gadget passes Access with a service token, set over USB or from your phone, and keeps its old address if the new one doesn't work. [Connect through Cloudflare Access](cloudflare-access.md)
 - **Tailnet.** Experimental, and not in release images: a source build can join your Tailscale tailnet itself. [Reach Hermes over your tailnet](tailnet.md)
 - **Phone app over Bluetooth.** Experimental; on the AMOLED-2.06, which also relays the Hermes session through the phone, and off on every other board; a source build can turn it on. [Bluetooth](hardware-validation.md#bluetooth)
 

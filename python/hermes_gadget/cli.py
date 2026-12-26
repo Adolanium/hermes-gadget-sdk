@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import json
 import logging
+import re
 import shutil
 import subprocess
 import sys
@@ -240,8 +242,82 @@ def console_arg(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+def _cf_server_line(args) -> str | None:
+    """The console line that tests ``--server`` with a Cloudflare Access token, asked for here so that
+    it stays out of the shell history and the process list. The board checks the values."""
+    if not (args.server or "").startswith("wss://"):
+        print("--cf-access needs --server with a wss:// address", file=sys.stderr)
+        return None
+    print("Paste the service token from Cloudflare. Nothing is shown while you paste.")
+    client_id = getpass.getpass("Client ID: ").strip()
+    secret = getpass.getpass("Client Secret: ").strip()
+    if not all(v.isascii() and v.isprintable() for v in (args.server, client_id, secret)):
+        print("The address or the token has characters that don't belong there; copy it again", file=sys.stderr)
+        return None
+    line = f"server {console_arg(args.server)} {console_arg(client_id)} {console_arg(secret)}"
+    if len(line) > 255:
+        print("The address and the token are too long for one console line (255 characters)", file=sys.stderr)
+        return None
+    return line
+
+
+def _knows_cf_access(ser) -> bool:
+    """Asked before anything is sent: an older console keeps a line it doesn't know, secret included."""
+    reply = _serial_command(ser, "status")
+    if not reply.startswith("@status "):
+        print("No answer from the board. Is this its console port, and is no other program using it?", file=sys.stderr)
+        return False
+    status = json.loads(reply[len("@status "):])
+    if "cf_access" not in status:
+        print(f"The board's firmware {status.get('firmware', '')} is too old for Cloudflare Access. Update it first.", file=sys.stderr)
+        return False
+    return True
+
+
+def _cf_server_test(ser, line: str) -> int:
+    """Sends the line and waits for the board to finish its test. Never prints the line."""
+    reply = _serial_command(ser, line)
+    if not reply.startswith("@ok"):
+        print(f"server: {reply or 'no answer'}", file=sys.stderr)
+        return 1
+    print("Testing the new address, for up to a minute...")
+    try:
+        end = time.monotonic() + 75  # the board gives up after 60 s
+        while time.monotonic() < end:
+            time.sleep(1)
+            reply = _serial_command(ser, "status")
+            if not reply.startswith("@status "):
+                continue
+            status = json.loads(reply[len("@status "):])
+            test = status.get("server_test") or {}
+            if test.get("state") == "saved":
+                print(f"Hermes answered at {status.get('server')}. The address and the token are saved."
+                      + ("" if status.get("paired") else " The gadget now shows a pairing code."))
+                return 0
+            if test.get("state") != "testing":
+                print(f"The test failed: {test.get('reason') or 'the board restarted or got another command'}. The gadget kept its old address and token.",
+                      file=sys.stderr)
+                if re.search(r"http (3\d\d|401|403)\b", test.get("reason") or "", re.IGNORECASE):
+                    print("Either Cloudflare Access refused the token: check that a Service Auth policy on this hostname includes it. "
+                          "Or the token was accepted, but the tunnel sends the hostname to another service, such as the Hermes "
+                          "dashboard: route a hostname of its own to the gadget port (8765).", file=sys.stderr)
+                return 1
+    except KeyboardInterrupt:
+        print("\nStopped waiting. The test goes on without this command: the gadget saves the address only if Hermes answers.",
+              file=sys.stderr)
+        return 130
+    print("The board stopped answering. It saves the new address only if Hermes answers there.", file=sys.stderr)
+    return 1
+
+
 def cmd_provision(args) -> int:
-    settings = [("wifi_ssid", args.wifi_ssid), ("wifi_pass", args.wifi_pass), ("server", args.server),
+    cf_line = None
+    if args.cf_access:
+        cf_line = _cf_server_line(args)
+        if cf_line is None:
+            return 2
+    settings = [("wifi_ssid", args.wifi_ssid), ("wifi_pass", args.wifi_pass),
+                ("server", None if cf_line else args.server),
                 ("token", args.token), ("name", args.name)]
     for key, value in settings:
         if value is not None and not (value.isascii() and value.isprintable()):
@@ -252,6 +328,8 @@ def cmd_provision(args) -> int:
     with ser:
         time.sleep(0.5)
         ser.reset_input_buffer()
+        if cf_line and not _knows_cf_access(ser):
+            return 1
         for key, value in settings:
             if value is None:
                 continue
@@ -260,6 +338,8 @@ def cmd_provision(args) -> int:
             print(f"set {key} = {shown}: {reply or 'no answer'}")
             if not reply.startswith("@ok"):
                 return 1
+        if cf_line:
+            return _cf_server_test(ser, cf_line)
         print(_serial_command(ser, "status") or "no status reply")
     return 0
 
@@ -500,11 +580,14 @@ def build_parser() -> argparse.ArgumentParser:
     pi.set_defaults(func=cmd_plugin_install)
 
     pr = sub.add_parser("provision", help="Configure a board over its serial console")
-    pr.add_argument("--port", required=True, help="Serial port, e.g. COM5 or /dev/ttyUSB0")
+    pr.add_argument("--port", required=True, help="USB serial port the board is plugged into, e.g. /dev/cu.usbmodem101 (macOS), /dev/ttyACM0 (Linux) or COM5")
     pr.add_argument("--baud", type=int, default=115200)
     pr.add_argument("--wifi-ssid")
     pr.add_argument("--wifi-pass")
     pr.add_argument("--server", help="ws://<hermes-host>:8765/gadget")
+    pr.add_argument("--cf-access", action="store_true",
+                    help="--server is behind Cloudflare Access: ask for its service token, test the address, "
+                         "and keep the old one if the test fails")
     pr.add_argument("--token")
     pr.add_argument("--name")
     pr.set_defaults(func=cmd_provision)

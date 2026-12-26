@@ -16,6 +16,7 @@
 #include "hg/qr.hpp"
 #include "hg/setup.hpp"
 #include "hg/touch.hpp"
+#include "hg/wifi_networks.hpp"
 #include "stopwatch.hpp"
 
 using hg::json::Value;
@@ -60,6 +61,11 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
   void connect(const std::string& u, const std::string&) override {
     url = u;
     ++connects;
+  }
+  std::string cf_id, cf_secret;  // what the last connect would send
+  void set_cf_access(const std::string& id, const std::string& secret) override {
+    cf_id = id;
+    cf_secret = secret;
   }
   bool refuse_text = false, refuse_binary = false;  // the send queue is full
   bool send_text(std::string_view text) override {
@@ -4922,7 +4928,7 @@ TEST("Wi-Fi setup: bounded credentials require the current session and never rep
   CHECK(hg::parse_wifi_setup(form.dump(), "current", out, error));
   form.set("password", std::string(64, 'z'));
   CHECK(!hg::parse_wifi_setup(form.dump(), "current", out, error));
-  CHECK(!hg::parse_wifi_setup(std::string(1025, ' '), "current", out, error));
+  CHECK(!hg::parse_wifi_setup(std::string(1537, ' '), "current", out, error));
 }
 
 TEST("Wi-Fi setup: the tailnet fields are optional and the auth key is checked") {
@@ -4991,7 +4997,7 @@ TEST("Wi-Fi setup: a reboot during rollback keeps the entire previous configurat
   auto profile = Rig::touch_profile();
   profile.tailnet = true;
   Rig r(profile);
-  r.fake.kv = {{"wifi_undo", R"({"wifi_nets":null,"wifi_ssid":"Old","wifi_pass":"previous","server":"ws://old","ts_key":null,"tailnet":"on"})"},
+  r.fake.kv = {{"wifi_undo", R"({"wifi_nets":null,"wifi_ssid":"Old","wifi_pass":"previous","server":"ws://old","cf_access":null,"ts_key":null,"tailnet":"on"})"},
                {"wifi_ssid", "New"}, {"wifi_pass", "replacement"}, {"server", "ws://new"}, {"tailnet", "off"}};
   r.fake.fail_key = "wifi_ssid";  // even restoring the first network is blocked
   r.app.begin();
@@ -12641,4 +12647,418 @@ TEST("connecting: other failures keep their own words") {
     r.advance(1100);
     CHECK_EQ(r.app.model().detail, std::string("ws://hermes.local:8765/gadget\nError: ") + reason);
   }
+}
+
+namespace {
+const std::string kCfId = "0123456789abcdef0123456789ABCDEF.access";
+const std::string kCfSecret = "cfast_" + std::string(40, 'M') + "k3R8xQ2z";
+const std::string kCfOldSecret = std::string(60, 'a') + "9F0b";
+const std::string kCfUrl = "wss://gadget.example.com/gadget";
+const std::string kHome = "ws://hermes.local:8765/gadget";
+const char* const kWelcome = R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true})";
+
+std::string server_line(const std::string& url, const std::string& id = kCfId, const std::string& secret = kCfSecret) {
+  return "server \"" + url + "\" \"" + id + "\" \"" + secret + "\"";
+}
+Value server_test(Rig& r) {
+  Value s;
+  hg::json::parse(r.app.status_json(), s);
+  return s["server_test"];
+}
+// The gadget's next attempt gets through and Hermes answers.
+void answer(Rig& r) {
+  r.advance(100);
+  r.app.on_transport_open();
+  r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":true})");
+  r.server(kWelcome);
+}
+}  // namespace
+
+TEST("Cloudflare Access: the accepted token formats") {
+  const std::string hex32(32, 'a');
+  for (const std::string& id : {kCfId, hex32 + ".access", hex32 + ".access.example.com"})
+    for (const std::string& secret : {kCfSecret, kCfOldSecret}) CHECK_EQ(hg::cf_access_error(id, secret), std::string());
+}
+
+TEST("Cloudflare Access: wrong values are named without being repeated") {
+  struct Case { std::string id, secret; const char* says; };
+  const std::string hex32(32, 'a');
+  for (const Case& c : {
+           Case{kCfSecret, kCfId, "These look swapped"},
+           Case{kCfOldSecret, kCfId, "These look swapped"},
+           Case{"", kCfSecret, "Client ID"},
+           Case{hex32, kCfSecret, "Client ID"},                      // no .access
+           Case{hex32.substr(1) + ".access", kCfSecret, "Client ID"},
+           Case{hex32 + ".accessory", kCfSecret, "Client ID"},
+           Case{hex32 + ".access.", kCfSecret, "Client ID"},
+           Case{hex32 + ".access.a\r\nX-Evil: 1", kCfSecret, "Client ID"},
+           Case{hex32 + ".access." + std::string(120, 'a'), kCfSecret, "Client ID"},
+           Case{std::string(32, 'g') + ".access", kCfSecret, "Client ID"},
+           Case{kCfId, "", "Client Secret"},
+           Case{kCfId, kCfSecret.substr(0, 53), "got 53 characters"},  // cut short by a paste
+           Case{kCfId, kCfSecret + "x", "got 55 characters"},
+           Case{kCfId, "cfut_" + std::string(48, 'a'), "Client Secret"},  // another kind of Cloudflare token
+           Case{kCfId, "cfast_" + std::string(47, 'a') + "-", "Client Secret"},
+           Case{kCfId, std::string(63, 'a'), "Client Secret"},
+           Case{kCfId, std::string(63, 'a') + "g", "Client Secret"},
+           Case{kCfId, std::string(62, 'a') + "\r\n", "Client Secret"},
+       }) {
+    const std::string error = hg::cf_access_error(c.id, c.secret);
+    CHECK(error.find(c.says) != std::string::npos);
+    if (c.id.size() > 8) CHECK(error.find(c.id.substr(0, 8)) == std::string::npos);
+    if (c.secret.size() > 8) CHECK(error.find(c.secret.substr(0, 8)) == std::string::npos);
+  }
+}
+
+TEST("Cloudflare Access: a pasted header line and spaces around it are cleaned") {
+  CHECK_EQ(hg::clean_cf_value("  CF-Access-Client-Id: " + kCfId + " "), kCfId);
+  CHECK_EQ(hg::clean_cf_value("cf-access-client-secret:" + kCfSecret), kCfSecret);
+  CHECK_EQ(hg::clean_cf_value(kCfSecret + "\r\n"), kCfSecret);
+  CHECK_EQ(hg::clean_cf_value("Authorization: x"), std::string("Authorization: x"));
+}
+
+TEST("server: a new address and token are saved only once Hermes answers there") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  CHECK_EQ(r.app.console(server_line(kCfUrl)), std::string("@ok server test"));
+  CHECK_EQ(server_test(r)["state"].as_string(), std::string("testing"));
+  CHECK_EQ(r.fake.kv["server"], kHome);  // nothing is written yet
+  CHECK(!r.fake.kv.count("cf_access"));
+  r.advance(100);
+  CHECK_EQ(r.fake.url, kCfUrl);
+  CHECK_EQ(r.fake.cf_id, kCfId);
+  CHECK_EQ(r.fake.cf_secret, kCfSecret);
+  answer(r);
+  CHECK_EQ(server_test(r)["state"].as_string(), std::string("saved"));
+  CHECK_EQ(r.fake.kv["server"], kCfUrl);
+  CHECK(!r.fake.kv.count("wifi_undo"));
+
+  hg::App reboot(r.hal, Rig::profile(""));  // and it is what the gadget starts with
+  reboot.begin();
+  reboot.on_network(true, "test-wifi");
+  for (int i = 0; i < 200; ++i) { r.fake.clock += 10; reboot.tick(); }
+  CHECK_EQ(r.fake.url, kCfUrl);
+  CHECK_EQ(r.fake.cf_secret, kCfSecret);
+}
+
+TEST("server: a refused token returns to the old address at once and says why") {
+  for (const char* reason : {"connection error: http 302", "connection error: http 403"}) {
+    Rig r;
+    r.fake.kv["server"] = kHome;
+    r.bring_online(true);
+    const auto before = r.fake.kv;
+    r.app.console(server_line(kCfUrl));
+    r.advance(100);
+    r.app.on_transport_closed(reason);
+    CHECK_EQ(server_test(r)["state"].as_string(), std::string("failed"));
+    CHECK_EQ(server_test(r)["reason"].as_string(), std::string(reason));
+    CHECK(r.fake.kv == before);
+    CHECK_EQ(r.app.server_url(), kHome);
+    r.advance(100);
+    CHECK_EQ(r.fake.url, kHome);
+    CHECK_EQ(r.fake.cf_secret, std::string());  // the new token doesn't go to the old address
+    CHECK_EQ(r.app.model().detail, "CF Access " + std::string(reason).substr(23) + ": token/port?");  // the whole notice
+  }
+}
+
+TEST("server: an address that never answers is given up after a minute") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  r.app.console(server_line(kCfUrl));
+  r.advance(59000);
+  CHECK_EQ(server_test(r)["state"].as_string(), std::string("testing"));
+  r.advance(2000);
+  CHECK_EQ(server_test(r)["state"].as_string(), std::string("failed"));
+  CHECK_EQ(server_test(r)["reason"].as_string(), std::string("connect timeout"));
+  CHECK_EQ(r.app.server_url(), kHome);
+}
+
+TEST("server: a failed token replacement keeps the old token") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  r.app.console(server_line(kCfUrl));
+  answer(r);
+  const auto before = r.fake.kv;
+  CHECK_EQ(r.app.console(server_line(kCfUrl, kCfId, kCfOldSecret)), std::string("@ok server test"));
+  r.advance(100);
+  CHECK_EQ(r.fake.cf_secret, kCfOldSecret);
+  r.app.on_transport_closed("connection error: transport http 401");
+  r.advance(100);
+  CHECK_EQ(r.fake.cf_secret, kCfSecret);
+  CHECK(r.fake.kv == before);
+}
+
+TEST("server: each failed write leaves the old address and token") {
+  for (const std::string key : {"wifi_undo", "server", "cf_access"}) {
+    Rig r;
+    r.fake.kv["server"] = kHome;
+    r.bring_online(true);
+    const auto before = r.fake.kv;
+    r.app.console(server_line(kCfUrl));
+    r.fake.fail_key = key;
+    answer(r);
+    CHECK_EQ(server_test(r)["state"].as_string(), std::string("failed"));
+    CHECK_EQ(server_test(r)["reason"].as_string(), std::string("could not save"));
+    CHECK(r.fake.kv == before);
+    CHECK_EQ(r.app.server_url(), kHome);
+  }
+}
+
+TEST("server: bad input changes nothing and never repeats the token") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  const auto before = r.fake.kv;
+  const int closes = r.fake.closes;
+  for (const std::string& line : {std::string("server"), std::string("server http://x/"), "server " + kCfUrl + " " + kCfId,
+                                  server_line("ws://gadget.example.com/gadget"), server_line(kCfUrl, kCfSecret, kCfId),
+                                  server_line(kCfUrl, kCfId, kCfSecret + "x"), std::string("set cf_access ") + kCfSecret}) {
+    const std::string reply = r.app.console(line);
+    CHECK(reply.find("@error") == 0);
+    CHECK(reply.find("MMMM") == std::string::npos);
+  }
+  CHECK(r.app.console(server_line("ws://gadget.example.com/gadget")).find("wss://") != std::string::npos);
+  CHECK(r.app.console(server_line(kCfUrl), false, 7).find("@error") == 0);  // not from a Bluetooth phone
+  CHECK(r.app.console("set cf_access", false, 7).find("@error") == 0);
+  CHECK(r.fake.kv == before);
+  CHECK_EQ(r.fake.closes, closes);
+}
+
+TEST("Cloudflare Access: the token goes only to its own host, over wss") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  r.app.console(server_line(kCfUrl));
+  answer(r);
+  // As `set server`, or an older firmware that knows no token, would leave it.
+  for (const char* other : {"wss://evil.example.com/gadget", "ws://gadget.example.com/gadget", "wss://gadget.example.com:444/gadget",
+                            "wss://gadget.example.com.evil.net/gadget"}) {
+    CHECK_EQ(r.app.console(std::string("set server ") + other), std::string("@ok server"));
+    r.advance(100);
+    CHECK_EQ(r.fake.url, std::string(other));
+    CHECK_EQ(r.fake.cf_id + r.fake.cf_secret, std::string());
+    CHECK(r.app.status_json().find("\"cf_access\":\"unused\"") != std::string::npos);
+  }
+  CHECK_EQ(r.app.console("set server wss://Gadget.example.com/other"), std::string("@ok server"));  // same host
+  r.advance(100);
+  CHECK_EQ(r.fake.cf_secret, kCfSecret);
+  CHECK(r.app.status_json().find("\"cf_access\":\"on\"") != std::string::npos);
+  CHECK_EQ(r.app.console("set cf_access"), std::string("@ok cf_access"));  // removes it
+  r.advance(100);
+  CHECK_EQ(r.fake.cf_secret, std::string());
+  CHECK(r.app.status_json().find("\"cf_access\":\"off\"") != std::string::npos);
+}
+
+TEST("Cloudflare Access: the token appears in no reply, status, report, log, message or screen") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  std::string seen;
+  auto look = [&] {
+    for (const char* cmd : {"status", "diag", "help", "get cf_access", "get server", "wifi list"}) seen += r.app.console(cmd);
+    seen += r.app.model().headline + r.app.model().detail + r.app.model().hint;
+  };
+  seen += r.app.console(server_line(kCfUrl));
+  look();
+  r.advance(100);
+  r.app.on_transport_closed("connection error: transport http 403");
+  look();
+  r.advance(2000);
+  look();
+  seen += r.app.console(server_line(kCfUrl));
+  answer(r);
+  look();
+  for (int i = 0; i < 2; ++i) {  // the screen gives the reason from the second attempt on
+    r.app.on_transport_closed("connection error: transport http 401");
+    r.advance(3000);
+  }
+  look();
+  CHECK(r.app.model().detail.find("CF Access 401: token/port?") != std::string::npos);
+  for (const auto& line : r.fake.logs) seen += line;
+  for (const auto& message : r.fake.sent) seen += message.dump();
+  CHECK(seen.find("MMMM") == std::string::npos);
+  CHECK(seen.find(kCfId.substr(0, 16)) == std::string::npos);
+  CHECK(r.app.console("get cf_access").find("<set>") != std::string::npos);
+}
+
+TEST("Cloudflare Access: a factory reset removes the token") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  r.app.console(server_line(kCfUrl));
+  answer(r);
+  CHECK(r.fake.kv.count("cf_access"));
+  r.app.console("factory-reset");
+  CHECK(!r.fake.kv.count("cf_access"));
+}
+
+TEST("Cloudflare Access: a token needs a direct connection, not the phone's") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  CHECK(r.app.relay_allowed());
+  r.app.console(server_line(kCfUrl));
+  CHECK(!r.app.relay_allowed());
+  answer(r);
+  CHECK(!r.app.relay_allowed());
+}
+
+TEST("Wi-Fi setup: the page's Cloudflare fields are optional and checked") {
+  hg::WifiCredentials out;
+  std::string error;
+  Value form;
+  CHECK(hg::json::parse(R"({"nonce":"n","ssid":"Home","password":"example pass"})", form));
+  form.set("server", kCfUrl).set("cf_id", "").set("cf_secret", "");
+  CHECK(hg::parse_wifi_setup(form.dump(), "n", out, error));
+  CHECK_EQ(std::string(out.cf_secret), std::string());
+  form.set("cf_id", "CF-Access-Client-Id: " + kCfId).set("cf_secret", kCfSecret);
+  CHECK(hg::parse_wifi_setup(form.dump(), "n", out, error));
+  CHECK_EQ(std::string(out.cf_id), kCfId);
+  CHECK_EQ(std::string(out.cf_secret), kCfSecret);
+  form.set("cf_secret", "");
+  CHECK(!hg::parse_wifi_setup(form.dump(), "n", out, error));
+  form.set("cf_secret", kCfSecret).set("server", kHome);
+  CHECK(!hg::parse_wifi_setup(form.dump(), "n", out, error));
+  CHECK_EQ(error, std::string("Cloudflare Access needs a wss:// address"));
+  form.set("server", kCfUrl).set("cf_secret", 7);
+  CHECK(!hg::parse_wifi_setup(form.dump(), "n", out, error));
+  // The longest form the page can send still fits.
+  form.set("ssid", std::string(32, 'x')).set("password", std::string(63, '"')).set("server", "wss://a/" + std::string(192, 'b'));
+  form.set("cf_id", std::string(32, 'a') + ".access." + std::string(88, 'c')).set("cf_secret", kCfOldSecret);
+  form.set("tailnet", true).set("ts_key", "tskey-" + std::string(114, 'a')).set("nonce", std::string(32, 'n'));
+  CHECK(hg::parse_wifi_setup(form.dump(), std::string(32, 'n'), out, error));
+}
+
+namespace {
+hg::WifiCredentials cf_form(const std::string& url) {
+  hg::WifiCredentials c;
+  std::string error;
+  Value form = Value::object();
+  form.set("nonce", "n").set("ssid", "New").set("password", "example pass").set("server", url).set("cf_id", kCfId).set("cf_secret", kCfSecret);
+  CHECK(hg::parse_wifi_setup(form.dump(), "n", c, error));
+  return c;
+}
+}  // namespace
+
+TEST("Wi-Fi setup: a Cloudflare address from the page is tested before it replaces the old one") {
+  Rig r;
+  r.fake.kv = {{"wifi_ssid", "Old"}, {"wifi_pass", "previous"}, {"server", kHome}};
+  r.bring_online(true);
+  CHECK(r.app.save_wifi_setup(cf_form(kCfUrl)));
+  CHECK_EQ(r.fake.kv["wifi_ssid"], std::string("New"));  // the page tested the Wi-Fi
+  CHECK_EQ(r.fake.kv["server"], kHome);
+  r.advance(100);
+  CHECK_EQ(r.fake.url, kCfUrl);
+  r.app.on_transport_closed("connection error: transport http 403");
+  CHECK_EQ(r.app.server_url(), kHome);
+  CHECK_EQ(r.fake.kv["server"], kHome);
+  CHECK(r.app.save_wifi_setup(cf_form(kCfUrl)));
+  answer(r);
+  CHECK_EQ(r.fake.kv["server"], kCfUrl);
+}
+
+TEST("Wi-Fi setup: a new gadget has no old address, so the page's is saved") {
+  Rig r{std::string()};
+  r.app.begin();
+  CHECK(r.app.save_wifi_setup(cf_form(kCfUrl)));
+  CHECK_EQ(r.fake.kv["server"], kCfUrl);
+  r.app.on_network(true, "New");
+  r.advance(1000);
+  CHECK_EQ(r.fake.url, kCfUrl);
+  CHECK_EQ(r.fake.cf_secret, kCfSecret);
+}
+
+TEST("server: power lost at any write leaves the old settings or the new ones") {
+  // Counts the writes of a whole save, then loses power before each of them.
+  struct Cut : FakeHal {
+    int left = 1000;
+    bool set(std::string_view k, std::string_view v) override { return left-- > 0 && FakeHal::set(k, v); }
+    void erase(std::string_view k) override { if (left-- > 0) FakeHal::erase(k); }
+  };
+  const hg::CfAccess token{kCfId, kCfSecret}, old_token{kCfId, kCfOldSecret};
+  Cut start;
+  start.kv["server"] = "wss://old.example.com/gadget";
+  start.kv["cf_access"] = hg::cf_access_record("wss://old.example.com/gadget", old_token);
+  Cut whole = start;
+  CHECK(hg::WifiNetworks::save_server(whole, kCfUrl, token));
+  const int writes = 1000 - whole.left;
+  CHECK(writes >= 4);
+  for (int cut = 0; cut <= writes; ++cut) {
+    Cut c = start;
+    c.left = cut;
+    hg::WifiNetworks::save_server(c, kCfUrl, token);
+    c.left = 1000;  // the next boot
+    CHECK(hg::WifiNetworks::recover(c));
+    CHECK(c.kv == start.kv || c.kv == whole.kv);
+  }
+}
+
+TEST("server: a refusal without a token doesn't blame Cloudflare") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  CHECK_EQ(r.app.console("server " + kCfUrl), std::string("@ok server test"));
+  r.advance(100);
+  r.app.on_transport_closed("connection error: http 403");
+  CHECK_EQ(r.app.model().detail, std::string("The server refused the connection (HTTP 403). The old address was kept."));
+}
+
+TEST("server: a gadget without an old address doesn't claim to have kept one") {
+  Rig r{std::string()};
+  r.app.begin();
+  r.app.on_network(true, "test-wifi");
+  r.advance(1000);
+  r.app.console(server_line(kCfUrl));
+  r.advance(100);
+  r.app.on_transport_closed("connection error: http 403");
+  CHECK_EQ(server_test(r)["state"].as_string(), std::string("failed"));
+  CHECK(r.app.model().detail.find("old address") == std::string::npos);
+  CHECK_EQ(r.app.server_url(), std::string());
+}
+
+TEST("server: another path on the same host uses the saved token") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  r.app.console(server_line(kCfUrl));
+  answer(r);
+  r.app.console("server wss://gadget.example.com/other");
+  r.advance(100);
+  CHECK_EQ(r.fake.cf_secret, kCfSecret);
+  answer(r);
+  CHECK_EQ(r.fake.kv["server"], std::string("wss://gadget.example.com/other"));
+  r.app.console("server wss://elsewhere.example.com/gadget");
+  r.advance(100);
+  CHECK_EQ(r.fake.cf_secret, std::string());
+}
+
+TEST("server: a setting that replaces the address or the token ends the test") {
+  for (const std::string line : {"set server ws://other:8765/gadget", "set cf_access", "forget-key", "factory-reset"}) {
+    Rig r;
+    r.fake.kv["server"] = kHome;
+    r.bring_online(true);
+    r.app.console(server_line(kCfUrl));
+    CHECK(r.app.console(line).find("@ok") == 0);
+    CHECK(server_test(r).is_null());
+    CHECK(r.app.model().detail.find("old address") == std::string::npos);
+    answer(r);
+    CHECK(!r.fake.kv.count("cf_access"));  // Hermes's answer no longer saves it
+    CHECK(r.fake.kv["server"] != kCfUrl);
+  }
+}
+
+TEST("server: Hermes's own refusal ends the test with its reason") {
+  Rig r;
+  r.fake.kv["server"] = kHome;
+  r.bring_online(true);
+  r.app.console(server_line(kCfUrl));
+  r.advance(100);
+  r.app.on_transport_open();
+  r.server(R"({"type":"error","code":"bad_token","message":"wrong access token"})");
+  CHECK_EQ(server_test(r)["state"].as_string(), std::string("failed"));
+  CHECK_EQ(server_test(r)["reason"].as_string(), std::string("wrong access token"));
+  CHECK_EQ(r.app.server_url(), kHome);
 }

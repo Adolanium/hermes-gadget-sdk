@@ -494,3 +494,8 @@ TEST("font: widths, wrapping and cuts count letters, not bytes") {
   CHECK_EQ(split.size(), size_t(3));
   for (const auto& l : split) CHECK(hg::font::length(l) <= 3 && hg::font::prefix(l, 99) == l.size());
 }
+
+TEST("i18n: a Cloudflare refusal is one line on a 320x240 screen, in every language") {
+  for (Lang lang : languages())
+    CHECK(hg::font::length(hg::i18n::format(hg::i18n::text(lang, Msg::AccessRefused), {"403"})) <= 26);
+}

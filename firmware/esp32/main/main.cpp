@@ -986,7 +986,9 @@ extern "C" void app_main(void) {
     static_assert(std::size(kLevels) == std::size(hg::App::kLogLevels));
     for (size_t i = 0; i < std::size(kLevels); ++i) {
       if (level != hg::App::kLogLevels[i]) continue;
+      if (tag == hgp::WsTransport::kSilentTag) return false;
       esp_log_level_set(tag.c_str(), kLevels[i]);
+      hgp::WsTransport::silence_request_log();  // `log * ...` sets every tag
       ESP_LOGI(TAG, "log level of %s: %s", tag.c_str(), level.c_str());
       return true;
     }

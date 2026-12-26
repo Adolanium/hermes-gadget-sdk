@@ -124,6 +124,12 @@ class Transport {
  public:
   virtual ~Transport() = default;
   virtual void connect(const std::string& url, const std::string& subprotocol) = 0;
+  // The Cloudflare Access service token for the next connect(), as the request headers
+  // CF-Access-Client-Id and CF-Access-Client-Secret; empty: none. Never log it.
+  virtual void set_cf_access(const std::string& id, const std::string& secret) {
+    (void)id;
+    (void)secret;
+  }
   virtual bool send_text(std::string_view text) = 0;
   virtual bool send_binary(const uint8_t* data, size_t len) = 0;
   virtual void close() = 0;
