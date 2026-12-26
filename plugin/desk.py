@@ -5,7 +5,7 @@ which holds the device connections. It writes a request file to ``desk/inbox/``;
 watcher sends it to the device and writes the outcome to ``desk/done/``, which the backend reads
 back. The same file-based handoff the firmware update queue and the dashboard tiles use.
 ``hermes gadget diag`` and the dashboard tab's diagnostics button post ``diag`` requests here too,
-and ``hermes gadget interpret`` posts ``interpret`` ones.
+``hermes gadget interpret`` posts ``interpret`` ones and ``hermes gadget wifi`` ``wifi`` ones.
 
 Requests are small JSON objects, bounded in size and number, and expire if no gateway picks them
 up: a page never waits on a gateway that is not running.
@@ -24,7 +24,7 @@ from typing import Any
 
 from . import interpret
 
-KINDS = ("card", "action", "diag", "interpret")
+KINDS = ("card", "action", "diag", "interpret", "wifi")
 MAX_PENDING = 32
 EXPIRE_S = 30.0  # a request no gateway picked up in this long is dropped
 RESULT_KEEP_S = 120.0
@@ -88,6 +88,15 @@ class Desk:
             if not isinstance(args, dict) or len(json.dumps(args)) > 2000:
                 raise ValueError("action arguments must be a small object")
             req.update(action=action, args=args)
+        elif kind == "wifi":
+            op, ssid, to = fields.get("op"), str(fields.get("ssid") or ""), fields.get("to")
+            if op not in ("list", "move", "forget"):
+                raise ValueError("unknown change")
+            if op != "list" and not 1 <= len(ssid.encode()) <= 32:
+                raise ValueError("a network name has 1 to 32 bytes")
+            if op == "move" and (type(to) is not int or not 1 <= to <= 5):
+                raise ValueError("the position is a number from 1 to 5")
+            req.update(op=op, ssid=ssid, to=to if op == "move" else None)
         elif kind == "interpret":
             if fields.get("off"):
                 req.update(off=True)

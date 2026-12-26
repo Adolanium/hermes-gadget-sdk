@@ -5625,6 +5625,119 @@ TEST("app: wifi hex takes a network name the USB console can't") {
   CHECK_EQ(r.app.console("wifi hex forget 486f6d65", false, 1), std::string("@error Wi-Fi configuration requires USB"));
 }
 
+namespace {
+// A paired device with three networks, on Home; `ask` sends a message and returns the answer.
+struct WifiRig : Rig {
+  WifiRig() {
+    app.wifi_view = [](const std::vector<std::string>& names) { return hg::WifiView{false, std::vector<hg::WifiPlace>(names.size())}; };
+    app.current_wifi = [] { return std::string("Home"); };
+    for (const char* ssid : {"Home", "Work", "a|b"}) app.console(std::string("wifi add ") + ssid + " secret-pass");
+  }
+  Value ask(const std::string& json) {
+    fake.sent.clear();
+    server(json);
+    const Value* got = fake.last("wifi");
+    CHECK(got != nullptr);
+    return got ? *got : Value();
+  }
+  std::string nonce() { return ask(R"({"type":"wifi","id":"n"})")["nonce"].as_string(); }
+  std::string edit(const std::string& nonce, const std::string& op, const std::string& ssid, const std::string& to,
+                   const std::string& signed_to) {
+    const std::string stored = fake.kv["device_key"];
+    std::vector<uint8_t> key;
+    CHECK(hg::crypto::base64_decode(stored, key));
+    return R"({"type":"wifi.edit","id":"e","op":")" + op + R"(","ssid":")" + ssid + "\"" + (to.empty() ? "" : ",\"to\":" + to) +
+           R"(,"mac":")" + hg::proto::wifi_mac(key.data(), key.size(), app.device_id(), nonce, op, signed_to, ssid) + "\"}";
+  }
+  std::string order() {
+    std::string out;
+    const Value v = ask(R"({"type":"wifi"})");
+    for (const auto& n : v["networks"].elements()) out += n["ssid"].as_string() + " ";
+    return out;
+  }
+};
+}  // namespace
+
+TEST("wifi.edit: Hermes lists, reorders and forgets networks, and never sees a password") {
+  WifiRig r;
+  r.bring_online(true);
+  CHECK_EQ(r.fake.last("hello") ? (*r.fake.last("hello"))["caps"]["wifi"].as_int() : 0, int64_t(1));
+  Value got = r.ask(R"({"type":"wifi","id":"w1"})");
+  CHECK(got["ok"].as_bool());
+  CHECK_EQ(got["id"].as_string(), std::string("w1"));
+  CHECK_EQ(got["current"].as_string(), std::string("Home"));
+  CHECK(got.dump().find("secret") == std::string::npos);
+  int changes = 0;
+  r.app.on_setting_changed = [&](std::string_view key) { CHECK_EQ(std::string(key), std::string("wifi_nets")); ++changes; };
+  got = r.ask(r.edit(got["nonce"].as_string(), "move", "a|b", "1", "1"));
+  CHECK(got["ok"].as_bool());
+  CHECK_EQ(got["networks"][0]["ssid"].as_string(), std::string("a|b"));
+  CHECK(got.dump().find("secret") == std::string::npos);
+  got = r.ask(r.edit(r.nonce(), "forget", "Work", "", ""));
+  CHECK(got["ok"].as_bool());
+  CHECK_EQ(r.order(), std::string("a|b Home "));
+  CHECK_EQ(changes, 2);
+}
+
+TEST("wifi.edit: refused without fresh proof of the device key, for exactly this change") {
+  WifiRig r;
+  r.bring_online(true);
+  const std::string denied = "the change isn't authorized with this device's key";
+  auto refused = [&](const std::string& json) {
+    const Value got = r.ask(json);
+    CHECK(!got["ok"].as_bool());
+    return got["error"].as_string();
+  };
+  CHECK_EQ(refused(R"({"type":"wifi.edit","op":"forget","ssid":"Work","mac":""})"), denied);  // never asked
+  CHECK_EQ(refused(r.edit(r.nonce(), "move", "Work", "1", "2")), denied);                       // another position
+  const std::string nonce = r.nonce();
+  const std::string good = r.edit(nonce, "move", "Work", "1", "1");
+  CHECK(r.ask(good)["ok"].as_bool());
+  CHECK_EQ(refused(good), denied);  // sent again
+  const std::string late = r.edit(r.nonce(), "move", "Work", "3", "3");
+  r.advance(31000);
+  r.server(R"({"type":"ping"})");
+  CHECK_EQ(refused(late), denied);
+  // A wrong try uses the nonce up.
+  const std::string once = r.nonce();
+  CHECK_EQ(refused(R"({"type":"wifi.edit","op":"forget","ssid":"Work","mac":"AAAA"})"), denied);
+  CHECK_EQ(refused(r.edit(once, "forget", "Work", "", "")), denied);
+  // Authorized, but not a change the device makes.
+  CHECK(refused(r.edit(r.nonce(), "forget", "Home", "", "")).find("is on this network") != std::string::npos);
+  CHECK_EQ(refused(r.edit(r.nonce(), "add", "New", "", "")), std::string("unknown change"));
+  CHECK_EQ(refused(r.edit(r.nonce(), "join", "Work", "", "")), std::string("unknown change"));
+  CHECK_EQ(refused(r.edit(r.nonce(), "move", "Work", "9", "9")), std::string("position must be 1..3"));
+  CHECK_EQ(refused(r.edit(r.nonce(), "forget", "Elsewhere", "", "")), std::string("no saved network Elsewhere"));
+  CHECK_EQ(r.order(), std::string("Work Home a|b "));
+}
+
+TEST("wifi.edit: refused while a firmware update runs") {
+  FakeUpdater upd;
+  WifiRig r;
+  r.hal.updater = &upd;
+  r.bring_online(true);
+  const std::string nonce = r.nonce();
+  OtaServer update(r, 40000);
+  CHECK(!update.offer().empty());
+  const Value got = r.ask(r.edit(nonce, "forget", "Work", "", ""));
+  CHECK_EQ(got["error"].as_string(), std::string("a firmware update is running"));
+}
+
+TEST("wifi.edit: nothing for a device that isn't paired, and read-only through the phone") {
+  WifiRig r;
+  r.bring_online(false);
+  const Value got = r.ask(R"({"type":"wifi","id":"w1"})");
+  CHECK(!got["ok"].as_bool());
+  CHECK(got["networks"].is_null());
+  WifiRig p;
+  p.bring_online(true);
+  const std::string nonce = p.nonce();
+  p.fake.via_phone = true;
+  CHECK(!p.ask(p.edit(nonce, "forget", "Work", "", ""))["ok"].as_bool());  // with a nonce that was still good
+  CHECK(p.ask(R"({"type":"wifi"})")["nonce"].is_null());
+  CHECK_EQ(p.order(), std::string("Home Work a|b "));
+}
+
 TEST("app: wifi refuses bad networks, a sixth network and malformed commands") {
   Rig r;
   CHECK(r.app.console("wifi add Home short").rfind("@error Use an 8..63", 0) == 0);

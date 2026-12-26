@@ -14,6 +14,10 @@ def test_device_id_and_mac_match_firmware_vectors():
     empty_sha = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
     assert (protocol.ota_mac(KEY, device_id, "AAECAwQFBgcICQoLDA0ODw==", empty_sha, 1234)
             == "ieymn+y1CMEJ5uX8yGz8VrXxT2KKjSOnzJC5qagTTwk=")
+    assert (protocol.wifi_mac(KEY, device_id, "AAECAwQFBgcICQoLDA0ODw==", "move", 2, "Shaun\u2019s iPhone")
+            == "ah3IjhhLyvM9uLyyJ+E3ti6thnHK+BTtmPjKZBupf30=")
+    assert (protocol.wifi_mac(KEY, device_id, "AAECAwQFBgcICQoLDA0ODw==", "forget", None, "a|b")
+            == "lLqk5PDiWbP2zUnU3Av4E10ciEFiBMCmxz++w4tkg4A=")
 
 
 def test_mac_verification_rejects_wrong_key_nonce_or_device():

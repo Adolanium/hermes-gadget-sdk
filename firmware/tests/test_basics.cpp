@@ -117,6 +117,10 @@ TEST("protocol: identity and auth mac match the host implementation") {
   CHECK_EQ(id, std::string("hg-630dcd2966c43366"));
   CHECK_EQ(hg::proto::auth_mac(key, sizeof(key), id, "bm9uY2Utbm9uY2Utbm9uY2U="),
            std::string("AMUEF53Phk8+1vHw7R8PgiDwlPd8rXUx+cgyYv1YJX0="));
+  CHECK_EQ(hg::proto::wifi_mac(key, sizeof(key), id, "AAECAwQFBgcICQoLDA0ODw==", "move", "2", "Shaun\xE2\x80\x99s iPhone"),
+           std::string("ah3IjhhLyvM9uLyyJ+E3ti6thnHK+BTtmPjKZBupf30="));
+  CHECK_EQ(hg::proto::wifi_mac(key, sizeof(key), id, "AAECAwQFBgcICQoLDA0ODw==", "forget", "", "a|b"),
+           std::string("lLqk5PDiWbP2zUnU3Av4E10ciEFiBMCmxz++w4tkg4A="));
   CHECK_EQ(hg::proto::ota_mac(key, sizeof(key), id, "AAECAwQFBgcICQoLDA0ODw==",
                               "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", 1234),
            std::string("ieymn+y1CMEJ5uX8yGz8VrXxT2KKjSOnzJC5qagTTwk="));

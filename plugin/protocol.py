@@ -19,6 +19,7 @@ VERSION = 1
 SUBPROTOCOL = "hermes-gadget.v1"
 AUTH_CONTEXT = b"hermes-gadget/v1|"
 OTA_CONTEXT = b"hermes-gadget/v1|ota|"
+WIFI_CONTEXT = b"hermes-gadget/v1|wifi|"
 DEVICE_ID_PREFIX = "hg-"
 DEVICE_ID_RE = re.compile(r"^hg-[0-9a-f]{16}$")
 KEY_BYTES = 32
@@ -65,6 +66,12 @@ def verify_mac(key: bytes, device_id: str, nonce: str, mac: str) -> bool:
 def ota_mac(key: bytes, device_id: str, nonce: str, sha256_hex: str, size: int) -> str:
     """Authorizes one firmware image (lowercase hex SHA-256 and size) against the device's nonce."""
     msg = OTA_CONTEXT + f"{device_id}|{nonce}|{sha256_hex}|{size}".encode()
+    return base64.b64encode(hmac.new(key, msg, hashlib.sha256).digest()).decode()
+
+
+def wifi_mac(key: bytes, device_id: str, nonce: str, op: str, to: int | None, ssid: str) -> str:
+    """Authorizes one edit of the device's saved Wi-Fi networks against the nonce that came with its list."""
+    msg = WIFI_CONTEXT + f"{device_id}|{nonce}|{op}|{'' if to is None else to}|{ssid}".encode()
     return base64.b64encode(hmac.new(key, msg, hashlib.sha256).digest()).decode()
 
 

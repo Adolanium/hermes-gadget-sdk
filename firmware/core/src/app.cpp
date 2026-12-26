@@ -1,4 +1,5 @@
 #include "hg/app.hpp"
+#include "hg/console_args.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -209,6 +210,7 @@ const App::Route App::kRoutes[] = {
     {"face.start", &App::h_face_start},   {"face.end", &App::h_face_end},
     {"face.thumb", &App::h_face_thumb},   {"face.thumb.start", &App::h_face_thumb_start},
     {"face.thumb.end", &App::h_face_thumb_end}, {"diag", &App::h_diag},
+    {"wifi", &App::h_wifi},               {"wifi.edit", &App::h_wifi_edit},
 };
 
 App::App(Hal& hal, DeviceProfile profile) : hal_(hal), profile_(std::move(profile)) {}
@@ -704,6 +706,7 @@ void App::send_hello() {
     }
   }
   caps.set("profiles", true);
+  if (wifi_view && hal_.storage) caps.set("wifi", 1);
   if (ui_) caps.set("interpret", 1);  // it draws the mode; a device without a screen has nothing to draw
   if (ui_ && profile_.faces) {
     json::Value colour = json::Value::object().set("v", 2).set("px", colour_px_);
@@ -1893,6 +1896,56 @@ void App::h_diag(const json::Value& m) {
   }
   out.set("log", text);
   send(out);
+}
+
+// The saved Wi-Fi networks, with a nonce that authorizes one edit of them.
+void App::h_wifi(const json::Value& m) {
+  json::Value out = proto::message("wifi");
+  if (m["id"].is_string()) out.set("id", m["id"]);
+  wifi_nonce_.clear();
+  if (!paired_ || !hal_.storage) {
+    send(out.set("ok", false).set("error", paired_ ? "this device keeps no Wi-Fi networks" : "pair the device first"));
+    return;
+  }
+  add_wifi_networks(out);
+  if (!hal_.transport->relayed()) {  // through the phone the list is read-only, as its console is
+    uint8_t nonce[16];
+    hal_.system->random_bytes(nonce, sizeof(nonce));
+    wifi_nonce_ = crypto::base64_encode(nonce, sizeof(nonce));
+    wifi_nonce_at_ = now();
+    out.set("nonce", wifi_nonce_);
+  }
+  send(out.set("ok", true));
+}
+
+// Changes the order, or forgets a network the device isn't on. Networks are added over USB or
+// by phone setup only, so no password ever travels here.
+void App::h_wifi_edit(const json::Value& m) {
+  json::Value out = proto::message("wifi");
+  if (m["id"].is_string()) out.set("id", m["id"]);
+  const std::string op = m["op"].as_string(), ssid = m["ssid"].as_string();
+  const std::string to = m["to"].is_number() ? std::to_string(m["to"].as_int()) : std::string();
+  const std::string nonce = wifi_nonce_;
+  wifi_nonce_.clear();  // good for one try
+  std::string error;
+  if (!paired_ || hal_.transport->relayed() || nonce.empty() || elapsed(now(), wifi_nonce_at_) > kWifiNonceMs ||
+      !same_secret(proto::wifi_mac(key_.data(), key_.size(), device_id_, nonce, op, to, ssid), m["mac"].as_string()))
+    error = "the change isn't authorized with this device's key";
+  else if (ota_ != Ota::Idle) error = "a firmware update is running";
+  else if (op != "move" && op != "forget") error = "unknown change";
+  else if (op == "forget" && current_wifi && current_wifi() == ssid) error = "the device is on this network; it can't be forgotten from here";
+  else {
+    const std::string reply = wifi_command(op + " " + quote_arg(ssid) + (op == "move" ? " " + to : std::string()));
+    if (reply.rfind("@ok", 0) != 0) error = reply.substr(reply.find(' ') + 1);
+  }
+  if (error.empty()) {
+    add_wifi_networks(out);
+    log(LogLevel::Info, "Wi-Fi networks changed by Hermes: " + op);
+  } else {
+    log(LogLevel::Warn, "Wi-Fi change refused: " + error);
+    out.set("error", error);
+  }
+  send(out.set("ok", error.empty()));
 }
 
 void App::h_notice(const json::Value& m) {

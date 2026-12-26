@@ -793,6 +793,32 @@ static bool is_utf8(std::string_view s) {
   return true;
 }
 
+void App::add_wifi_networks(json::Value& out) const {
+  const WifiNetworks networks = WifiNetworks::load(*hal_.storage);
+  json::Value list = json::Value::array();
+  std::vector<std::string> names;
+  for (const auto& w : networks.all()) names.push_back(w.ssid);
+  const WifiView view = wifi_view ? wifi_view(names) : WifiView{};
+  for (size_t i = 0; i < names.size(); ++i) {
+    const WifiNetwork& w = networks.all()[i];
+    json::Value e = json::Value::object();
+    e.set("ssid", w.ssid).set("tested", w.tested).set("open", w.password.empty());
+    if (i < view.places.size()) {
+      using State = WifiPlace::State;
+      static constexpr const char* kStates[] = {"unknown", "connected", "in_range", "away", "passed_over"};
+      const WifiPlace& place = view.places[i];
+      e.set("state", kStates[static_cast<int>(place.state)]);
+      if (place.state == State::Connected || place.state == State::InRange) e.set("rssi", place.rssi);
+    }
+    list.push(std::move(e));
+  }
+  out.set("networks", list).set("max", static_cast<unsigned>(WifiNetworks::kMax));
+  if (current_wifi) {
+    const std::string current = current_wifi();
+    if (!current.empty()) out.set("current", current);
+  }
+}
+
 // `wifi [list | add <ssid> [password] | join <ssid> | move <ssid> <position> | forget <ssid>]`. Arguments
 // with spaces or quotes go in double quotes (hg/console_args.hpp). `wifi hex <command>
 // <name in hex> ...` takes a name the USB console can't: it drops what isn't ASCII.
@@ -819,29 +845,8 @@ std::string App::wifi_command(std::string_view line) {
   WifiNetworks networks = WifiNetworks::load(*hal_.storage);
   if (sub == "list") {
     if (args.size() > 1) return kUsage;
-    json::Value list = json::Value::array();
-    std::vector<std::string> names;
-    for (const auto& w : networks.all()) names.push_back(w.ssid);
-    const WifiView view = wifi_view ? wifi_view(names) : WifiView{};
-    for (size_t i = 0; i < names.size(); ++i) {
-      const WifiNetwork& w = networks.all()[i];
-      json::Value e = json::Value::object();
-      e.set("ssid", w.ssid).set("tested", w.tested).set("open", w.password.empty());
-      if (i < view.places.size()) {
-        using State = WifiPlace::State;
-        static constexpr const char* kStates[] = {"unknown", "connected", "in_range", "away", "passed_over"};
-        const WifiPlace& place = view.places[i];
-        e.set("state", kStates[static_cast<int>(place.state)]);
-        if (place.state == State::Connected || place.state == State::InRange) e.set("rssi", place.rssi);
-      }
-      list.push(std::move(e));
-    }
     json::Value out = json::Value::object();
-    out.set("networks", list).set("max", static_cast<unsigned>(WifiNetworks::kMax));
-    if (current_wifi) {
-      const std::string current = current_wifi();
-      if (!current.empty()) out.set("current", current);
-    }
+    add_wifi_networks(out);
     return "@wifi " + out.dump();
   }
   if (args.size() < 2 || args.size() > (sub == "add" || sub == "move" ? 3u : 2u)) return kUsage;

@@ -1813,6 +1813,7 @@ gadget> wifi
 ```
 
 - From a computer, `hermes-gadget wifi add "Shaun’s iPhone" --port <port>` does the same: it asks for the password without showing it (a paste works) and takes names the console can't. `list`, `move`, `forget` and `join` work the same way. An iPhone's hotspot name has a curly apostrophe (`’`), which is a different name from one with a straight `'`; copy it from the phone.
+- Without a cable, `hermes gadget wifi list | move | forget <device> ...` on the Hermes computer shows and changes the order of a paired gadget's networks. It can't add one or forget the one in use.
 - The console itself takes printable ASCII only. `wifi hex <command> <name in hex> ...` takes any name, as UTF-8 bytes in lower-case hex.
 - Put a name or password with spaces in double quotes. Inside quotes, `\"` is a quote and `\\` a backslash.
 - `state` is `connected`, `in_range`, `away` or `passed_over`, or `unknown` without a scan in the last five minutes; `rssi` is the signal in dBm. **Wi-Fi networks** in the [settings menu](using-gadget.md#device-settings-and-hardware-checks) shows the same on the screen.

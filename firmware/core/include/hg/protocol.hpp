@@ -17,6 +17,7 @@ constexpr const char* kSubprotocol = "hermes-gadget.v1";
 constexpr const char* kAuthContext = "hermes-gadget/v1|";
 // ...and for firmware updates: HMAC(key, prefix + device_id + "|" + nonce + "|" + sha256 + "|" + size).
 constexpr const char* kOtaContext = "hermes-gadget/v1|ota|";
+constexpr const char* kWifiContext = "hermes-gadget/v1|wifi|";
 constexpr const char* kDeviceIdPrefix = "hg-";
 
 // Binary frame layout: [channel u8][stream u8][seq u16 LE][payload ...]
@@ -42,6 +43,12 @@ std::string auth_mac(const uint8_t* key, size_t key_len, std::string_view device
 // lowercase hex SHA-256 and size) against the device's update nonce.
 std::string ota_mac(const uint8_t* key, size_t key_len, std::string_view device_id, std::string_view nonce,
                     std::string_view sha256_hex, size_t size);
+
+// Base64 HMAC with which the server authorizes one edit of the saved Wi-Fi networks
+// against the nonce the device sent with its list. `to` is the position as decimal
+// digits, empty for an edit without one; the name comes last, as it may hold a '|'.
+std::string wifi_mac(const uint8_t* key, size_t key_len, std::string_view device_id, std::string_view nonce,
+                     std::string_view op, std::string_view to, std::string_view ssid);
 
 json::Value message(std::string_view type);
 

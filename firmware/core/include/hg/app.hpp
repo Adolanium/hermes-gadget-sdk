@@ -480,6 +480,8 @@ class App {
   void h_action(const json::Value& m);
   void h_ping(const json::Value& m);
   void h_diag(const json::Value& m);
+  void h_wifi(const json::Value& m);
+  void h_wifi_edit(const json::Value& m);
   void h_notice(const json::Value& m);
   void h_error(const json::Value& m);
   void h_prompt(const json::Value& m);
@@ -883,6 +885,10 @@ class App {
   int attempts_ = 0;
   std::string fatal_;   // unrecoverable until reconfigured
   uint32_t server_answers_ = 0;
+  static constexpr uint32_t kWifiNonceMs = 30000;
+  std::string wifi_nonce_;  // authorizes one wifi.edit (docs/protocol.md#saved-wi-fi-networks); empty: none
+  uint32_t wifi_nonce_at_ = 0;
+  void add_wifi_networks(json::Value& out) const;  // the saved networks, without passwords
   std::string wifi_wait_ssid_;  // set_wifi_wait
   int wifi_wait_s_ = -1;
   bool wifi_wait_showing() const { return wifi_wait_s_ >= 0 && phase_ == Phase::Connecting && !recording_held(); }

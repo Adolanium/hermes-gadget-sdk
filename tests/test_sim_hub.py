@@ -223,6 +223,45 @@ def test_the_hub_takes_a_diagnostics_report_without_a_cable(loop_thread, devserv
     assert isinstance(got.result()["log"], str)
 
 
+def test_the_hub_reorders_and_forgets_wifi_networks(loop_thread, devserver, make_sim):
+    import asyncio
+
+    from hermes_gadget_plugin.hub import ActionError
+
+    hub, _brain, url = devserver()
+    sim = make_sim(url)
+    phone = "Shaun\u2019s iPhone"
+    for name in ("Home", "Work", phone):
+        assert sim.console(f'wifi add "{name}" secret-pass') == "@ok wifi add"
+    assert sim.wait_screen("ready", timeout=10)
+    session = next(iter(hub.sessions.values()))
+
+    def ask(*args):
+        got = asyncio.run_coroutine_threadsafe(session.wifi(*args), loop_thread.loop)
+        assert sim.wait_for(got.done, timeout=5)
+        return got.result()
+
+    with pytest.raises(ActionError, match="too old"):  # no radio, so no caps.wifi
+        ask()
+    sim.set_wifi({"current": "Home", "seen": {"Home": -52}})
+    session = _reconnected(hub, sim, session)
+    assert [n["ssid"] for n in ask()["networks"]] == ["Home", "Work", phone]
+    assert [n["ssid"] for n in ask("move", phone, 1)["networks"]] == [phone, "Home", "Work"]
+    assert sim.storage.get("wifi_ssid") == phone and sim.storage.get("wifi_pass") == "secret-pass"
+    with pytest.raises(ActionError, match="is on this network"):
+        ask("forget", "Home")
+    with pytest.raises(ActionError, match="no saved network Shaun's iPhone; saved: .*Home, Work"):
+        ask("forget", "Shaun's iPhone")
+    assert [n["ssid"] for n in ask("forget", "Work")["networks"]] == [phone, "Home"]
+    assert "secret-pass" not in json.dumps([sim.sent, sim.received])
+
+
+def _reconnected(hub, sim, old):
+    assert sim.console("reconnect").startswith("@ok")
+    assert sim.wait_for(lambda: any(s is not old and s.paired for s in hub.sessions.values()), timeout=10)
+    return next(s for s in hub.sessions.values() if s is not old)
+
+
 def test_cards_and_images_take_over_the_screen(loop_thread, devserver, make_sim):
     hub, _brain, url = devserver()
     sim = make_sim(url)

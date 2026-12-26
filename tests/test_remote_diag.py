@@ -126,3 +126,49 @@ def test_hermes_gadget_diag_saves_the_gateways_report(tmp_path, monkeypatch, cap
     with pytest.raises(SystemExit, match="Can't save the report to .*no-such-dir"):
         plugin_cli.handle(argparse.Namespace(gadget_command="diag", device=DEVICE, out=str(unwritable)))
     thread.join()
+
+
+def test_hermes_gadget_wifi_goes_through_the_gateway(tmp_path, monkeypatch, capsys):
+    store = DeviceStore(tmp_path)
+    store.enroll(DEVICE, b"k" * 32, name="Kitchen", board="test", address="127.0.0.1")
+    monkeypatch.setattr(plugin_cli, "_store", lambda: DeviceStore(tmp_path))
+    asked = []
+
+    def reply(req):
+        asked.append((req["op"], req["ssid"], req["to"]))
+        return {"ok": True, "networks": [{"ssid": "Work", "state": "connected", "rssi": -60}, {"ssid": "Home", "state": "away"}]}
+
+    thread = _gateway_answers(tmp_path, reply)
+    plugin_cli.handle(argparse.Namespace(gadget_command="wifi", wifi_command="move", device="kitchen", ssid="Work", position=1))
+    thread.join()
+    assert asked == [("move", "Work", 1)]
+    assert capsys.readouterr().out == "1. Work  (connected, -60 dBm)\n2. Home  (away)\n"
+
+    thread = _gateway_answers(tmp_path, lambda req: {"ok": False, "error": "no saved network X"})
+    with pytest.raises(SystemExit, match="no saved network X"):
+        plugin_cli.handle(argparse.Namespace(gadget_command="wifi", wifi_command="forget", device="kitchen", ssid="X"))
+    thread.join()
+    # Refused before anything is queued.
+    for bad in ({"wifi_command": "move", "ssid": "X", "position": 0}, {"wifi_command": "forget", "ssid": "\u2615" * 11}):
+        with pytest.raises(SystemExit, match="Can't do that"):
+            plugin_cli.handle(argparse.Namespace(gadget_command="wifi", device="kitchen", **bad))
+    assert not Desk(tmp_path).pending()
+
+
+def test_hermes_gadget_wifi_prints_nothing_a_terminal_acts_on(tmp_path, monkeypatch, capsys):
+    store = DeviceStore(tmp_path)
+    store.enroll(DEVICE, b"k" * 32, name="Kitchen", board="test", address="127.0.0.1")
+    monkeypatch.setattr(plugin_cli, "_store", lambda: DeviceStore(tmp_path))
+    args = argparse.Namespace(gadget_command="wifi", wifi_command="list", device="kitchen")
+    answers = [[{"ssid": "\x1b[2JHome", "state": {}, "rssi": "\x1b[31m"}, "junk", None], 7]
+    for networks in answers:
+        thread = _gateway_answers(tmp_path, lambda req, n=networks: {"ok": True, "networks": n})
+        plugin_cli.handle(args)
+        thread.join()
+    out = capsys.readouterr().out
+    assert "1. ?[2JHome\n" in out and "No saved networks." in out and "\x1b" not in out
+    thread = _gateway_answers(tmp_path, lambda req: {"ok": False, "error": "\x1b]0;x"})
+    with pytest.raises(SystemExit) as stopped:
+        plugin_cli.handle(args)
+    thread.join()
+    assert "\x1b" not in str(stopped.value)

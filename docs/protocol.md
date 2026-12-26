@@ -526,6 +526,24 @@ For both kinds, the plugin refuses an image that names another board than the de
 - The device echoes `id` when the request has one. It answers whether or not it is paired.
 - The server waits about 8 s. Firmware from before this message ignores it, so no answer means the report has to come over USB.
 
+### Saved Wi-Fi networks
+
+A device that keeps several Wi-Fi networks says `"wifi": 1` in `hello.caps`. Hermes can list them, change their order and forget one:
+
+| Message | Direction |
+|---|---|
+| `{"type": "wifi", "id": "w1"}` | server → device |
+| `{"type": "wifi", "id": "w1", "ok": true, "networks": [{"ssid": "Home", "tested": true, "open": false, "state": "connected", "rssi": -52}], "max": 5, "current": "Home", "nonce": "<base64, 16 random bytes>"}` | device → server |
+| `{"type": "wifi.edit", "id": "w2", "op": "move", "ssid": "Home", "to": 1, "mac": "<base64>"}` | server → device |
+| `{"type": "wifi.edit", "id": "w3", "op": "forget", "ssid": "Old", "mac": "<base64>"}` | server → device |
+| `{"type": "wifi", "id": "w2", "ok": true, "networks": [...], "max": 5, "current": "Home"}` or `"ok": false, "error": "..."` | device → server |
+
+- `networks` is in the order the device tries them, and `to` is a position in it from 1. `state` is `connected`, `in_range`, `away`, `passed_over` or `unknown`.
+- `mac` authorizes the edit, as in a [firmware update](#firmware-update): HMAC-SHA256 with the device key over `hermes-gadget/v1|wifi|<device_id>|<nonce>|<op>|<to>|<ssid>`, in Base64. `to` is decimal digits, empty for `forget`. The nonce is good for one edit within 30 s, whether or not that edit is accepted.
+- No message carries a password, in either direction, and none adds a network. That takes the USB console or phone setup.
+- The device refuses to forget the network it is on, and every edit while it isn't paired, during a firmware update, and over the [phone relay](#relay-over-bluetooth), where the list comes without a nonce.
+- An edit doesn't interrupt the connection. A new order applies the next time the device looks for a network.
+
 ### Heartbeat
 
 - The server sends `{"type": "ping", "ts": 1727950000000}` every `heartbeat_s`, and the device answers `{"type": "pong", "ts": ...}`.

@@ -1205,6 +1205,8 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         if not session.paired:
             return {"ok": False, "error": f"{session.name} is waiting for pairing approval."}
         try:
+            if req["kind"] == "wifi":
+                return {"ok": True, **await session.wifi(req["op"], req.get("ssid") or "", req.get("to"))}
             if req["kind"] == "interpret":
                 state = await self.interpret_start(session, req.get("a"), req.get("b"))
                 return {"ok": True, "label": state.label, "draws": session.caps.get("interpret") is not None,
