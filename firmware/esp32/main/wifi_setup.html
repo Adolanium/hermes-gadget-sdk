@@ -89,6 +89,7 @@ async function readState(current, attempt = 0) {
     }
     if (data.state === 'connected') {
       waiting = false; button.disabled = true;
+      cfId.value = ''; cfSecret.value = '';  // not before: a retry without them would save the address untested
       status.textContent = testsAddress
         ? 'Wi-Fi connected and saved. The gadget now tests the Cloudflare address, for up to a minute. Watch its screen: if the test fails, it says why and keeps the old address. Reconnect your phone to your usual network.'
         : 'Wi-Fi connected and settings saved. Reconnect your phone to your usual network. The gadget will now contact Hermes.';
@@ -123,7 +124,7 @@ form.addEventListener('submit', async event => {
     const data = await response.json();
     if (!response.ok) { status.textContent = data.error; button.disabled = false; return; }
     testsAddress = hadServer && !!cfSecret.value;
-    password.value = ''; tsKey.value = ''; cfId.value = ''; cfSecret.value = '';
+    password.value = ''; tsKey.value = '';
     if (!Number.isInteger(data.attempt) || data.attempt <= 0) throw new Error();
     await readState(current, data.attempt);
   } catch { status.textContent = 'Connection interrupted. Rejoin the gadget network and reload this page.'; button.disabled = false; }
