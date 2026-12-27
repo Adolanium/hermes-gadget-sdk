@@ -97,6 +97,18 @@ class HubDelegate:
     async def on_utterance(self, session: "DeviceSession", msg_id: str, wav: bytes, seconds: float) -> None:
         pass
 
+    # A recording as it arrives, for a delegate that listens along (live voice). Called on the receive
+    # loop, so these return at once. on_utterance follows a recording that was not dropped.
+
+    def on_recording_start(self, session: "DeviceSession", rate: int, direct: bool) -> None:
+        """``direct`` is False for one made in interpreter mode, or sent whole after a lost connection."""
+
+    def on_recording_audio(self, session: "DeviceSession", pcm: bytes) -> None:
+        pass
+
+    def on_recording_drop(self, session: "DeviceSession") -> None:
+        """It was cancelled, or was too short."""
+
     async def on_cancel(self, session: "DeviceSession") -> None:
         pass
 
@@ -1498,6 +1510,7 @@ class DeviceHub:
             # Recorded through a lost connection and sent whole now, as fast as the link takes it.
             log.info("device %s: recording %s sent again after a lost connection (%s ms after it began)",
                      session.device_id, session._upload.id, msg.get("age_ms"))
+        self.delegate.on_recording_start(session, rate, not (session._upload.interpret or session._upload.resent))
 
     def _on_binary(self, session: DeviceSession, data: bytes) -> None:
         frame = protocol.parse_binary(data)
@@ -1520,6 +1533,7 @@ class DeviceHub:
                 up.undecoded += 1
                 return
         up.pcm += payload[:room]
+        self.delegate.on_recording_audio(session, payload[:room])
 
     async def _h_audio_end(self, session: DeviceSession, msg: dict) -> None:
         up = session._upload
@@ -1532,6 +1546,7 @@ class DeviceHub:
             log.warning("device %s: %d frames of recording %s were not Opus", session.device_id, up.undecoded, up.id)
         seconds = audio.duration_s(bytes(up.pcm), up.rate) if up is not None else 0.0
         if up is None or seconds < MIN_UTTERANCE_S:
+            self.delegate.on_recording_drop(session)
             # An empty-id turn.end settles the device; without it the device waits on "Sending..." for minutes.
             await session.send_notice(short_utterance_notice(session))
             await session.turn_end("", outcome="cancelled")
@@ -1546,6 +1561,7 @@ class DeviceHub:
 
     async def _h_audio_cancel(self, session: DeviceSession, msg: dict) -> None:
         session._upload = None
+        self.delegate.on_recording_drop(session)
         _note(session, state="ready")
 
     async def _h_cancel(self, session: DeviceSession, msg: dict) -> None:

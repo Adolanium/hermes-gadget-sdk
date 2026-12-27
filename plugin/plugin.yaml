@@ -33,6 +33,10 @@ provides_hooks:  # session state for the device's dashboard (dashboard.SessionBo
   - on_session_reset
   - pre_transcription  # the language gadget speech is transcribed in (stt.py, stt_language)
 optional_env:
+  - name: OPENAI_API_KEY
+    description: "OpenAI API key for live voice, used only when platforms.gadget.extra.live is set"
+    prompt: "OpenAI API key for live voice (or empty)"
+    password: true
   - name: GADGET_ACCESS_TOKEN
     description: "Optional shared token every gadget must present (configure the same value on the device)"
     prompt: "Gadget access token (or empty)"

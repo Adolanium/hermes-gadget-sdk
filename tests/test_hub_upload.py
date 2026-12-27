@@ -8,6 +8,7 @@ import logging
 
 from hermes_gadget_plugin import hub as hubmod
 from hermes_gadget_plugin import protocol
+from hermes_gadget_plugin.hub import HubDelegate
 
 RATE = 16000
 FRAME_SAMPLES = 640
@@ -37,7 +38,7 @@ class FakeSession:
         pass
 
 
-class Delegate:
+class Delegate(HubDelegate):
     def __init__(self):
         self.utterances: list[tuple[str, bytes, float]] = []
 

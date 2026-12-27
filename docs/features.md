@@ -17,6 +17,7 @@ The screenshots come from the desktop simulator, which runs the same device core
 - **Read a reply before the speech ends.** Tap the screen, or press Up or Down, to see the whole text at once. [Talk, type, and interrupt](using-gadget.md)
 - **A reply you missed comes back.** If the screen went dark before you read a reply, the next wake shows it again from the top. [Device settings](using-gadget.md#device-settings-and-hardware-checks)
 - **Long tasks.** Once Hermes starts a turn, the device waits up to 30 minutes for it to end, with the screen lit. [Device settings](using-gadget.md#device-settings-and-hardware-checks)
+- **Live voice.** Opt in to have a speech-to-speech model listen and talk, for faster and more natural replies. Requests still go to Hermes, with its memory and tools. [Live voice](live-voice.md)
 - **Interpreter.** Two people who speak different languages pass the gadget back and forth: it says each thing in the other language and shows the translation in large text. [Interpreter mode](using-gadget.md#interpreter-mode)
 - **Confirmation questions.** Hermes asks before risky commands; TALK or a tap means yes, CANCEL or a swipe down means no. [Confirmations](hermes-integration.md#confirmations)
 - **Cards and pictures.** The agent can put a reminder, a note or a picture on the screen. A card that arrives while the screen is dark waits for it to light. [Talk, type, and interrupt](using-gadget.md)

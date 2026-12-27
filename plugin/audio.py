@@ -10,6 +10,7 @@ present.
 from __future__ import annotations
 
 import io
+import math
 import os
 import shutil
 import subprocess
@@ -45,6 +46,12 @@ def _to_bytes(a: array) -> bytes:
         a = array("h", a)
         a.byteswap()
     return a.tobytes()
+
+
+def rms(pcm: bytes) -> float:
+    """How loud PCM16 is: 0 for silence, 32768 at full scale."""
+    samples = _samples(pcm)
+    return math.sqrt(sum(s * s for s in samples) / len(samples)) if samples else 0.0
 
 
 def downmix(samples: array, channels: int) -> array:
