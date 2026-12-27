@@ -107,7 +107,7 @@ It needs nothing beyond the plugin: the tab appears once the plugin is enabled (
 | File | Written by | The tab reads |
 |---|---|---|
 | `devices.json` | the gateway, `hermes gadget pair` and `forget` | name, board, firmware, last seen, pending pairing. Device keys are never returned |
-| `status.json` | the running gateway | which devices are connected now, since when, and their battery readings (`battery_percent`, `battery_mv`, `charging`, `external_power`, `battery_present`); for the Desktop page, whether each is paired, its action names, and what its screen shows |
+| `status.json` | the running gateway | which devices are connected now, since when, and their battery readings (`battery_percent`, `battery_mv`, `charging`, `external_power`, `battery_present`); for the Desktop page, whether each is paired, its action names, and what its screen shows; how long the stages of its last turns took (`timing`, for [`hermes gadget timing`](troubleshooting.md#find-what-makes-a-reply-slow)) |
 | `dashboard.json` | the tab and `hermes gadget tile` | the status tiles. The running gateway sends a change to the devices within a few seconds |
 | `desk/inbox/`, `desk/done/` | the Desktop page's routes, the tab's diagnostics route and `hermes gadget diag`, then the running gateway | the outcome of a card or action the page sent (see [The Gadgets page in Hermes Desktop](#the-gadgets-page-in-hermes-desktop)), or a diagnostics report |
 
