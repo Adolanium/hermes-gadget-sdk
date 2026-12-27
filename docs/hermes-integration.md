@@ -14,6 +14,7 @@ Hermes's gateway runs "platform adapters": Telegram, Slack and about twenty othe
 | `hub.py` | WebSocket server, auth, audio, images, actions (no Hermes imports) |
 | `tools.py` | `gadget_devices`, `gadget_display`, `gadget_ask`, `gadget_action`, `gadget_speak`, `gadget_play`, `gadget_widget`, `gadget_interpret` |
 | `playback.py` | What `gadget_play` may open, decoding a chunk at a time, and the playback task (see [Playing audio](#playing-audio)) |
+| `live.py` | [Live voice](live-voice.md): the connection to the voice service and a device's conversation over it (no Hermes imports) |
 | `interpret.py` | [Interpreter mode](#interpreter-mode): its state, the translation request and the device message (no Hermes imports) |
 | `store.py`, `status.py`, `protocol.py`, `audio.py`, `textfmt.py`, `imaging.py` | Support modules (no Hermes imports) |
 | `dashboard/` | The **Gadgets** tab of the Hermes web dashboard: `manifest.json`, the backend routes in `plugin_api.py`, and the tab's bundle in `dist/`, built from `src/` (see [The Gadgets tab](#the-gadgets-tab-in-the-hermes-dashboard)) |
@@ -43,6 +44,8 @@ platforms:
       # heartbeat_s: 20
       # max_utterance_s: 60
       # opus_bitrate: 24000    # Opus speaker audio for devices that decode it; 0 = PCM16 only
+      # mic_opus: true         # recordings as Opus from devices that offer it; false = PCM16 only
+      # live: {provider: openai}  # answer voice with a live voice model; off without it (docs/live-voice.md)
       # play_dirs: [~/Music]   # folders gadget_play may read sound files from (see Playing audio)
       # play_max_minutes: 60   # the longest one gadget_play playback runs
       # dashboard: true        # Hermes's sessions and status tiles on devices that draw them
@@ -57,7 +60,7 @@ platforms:
 
 `battery_log: true` writes each paired device's battery readings to `<hermes home>/plugin-data/gadget/battery/<device id>.csv`: a row every 30 seconds, and at once when the power source changes, with the time, `battery_mv`, `battery_percent`, `charging`, `external_power` and `battery_present`. Devices that report no battery voltage or percentage add nothing. A file that reaches 8 MB moves to `<device id>.1.csv`, replacing the previous one. Use a log of a full discharge, from a full charge to shutdown with USB unplugged, to check or fit a board's voltage-to-percent estimate. It is off by default and the gateway needs a restart after changing it.
 
-`opus_bitrate` (24000 by default) sends spoken replies as Opus to devices whose firmware decodes it (`caps.speaker.formats`). It needs libopus on the Hermes host (`libopus0` on Debian and Ubuntu, `opus` on Arch and Homebrew), loaded through ctypes with no Python package; without it, or with `opus_bitrate: 0`, replies go out as PCM16 as before. On macOS, if the loader cannot find libopus by name, the plugin also checks the Homebrew library directories under `/opt/homebrew` and `/usr/local`. At 24 kbps a reply takes about a tenth of PCM16's 256 kbps, which keeps playback smooth on a phone hotspot or a slow Wi-Fi link.
+`opus_bitrate` (24000 by default) sends spoken replies as Opus to devices whose firmware decodes it (`caps.speaker.formats`). It needs libopus on the Hermes host (`libopus0` on Debian and Ubuntu, `opus` on Arch and Homebrew), loaded through ctypes with no Python package; without it, or with `opus_bitrate: 0`, replies go out as PCM16 as before. On macOS, if the loader cannot find libopus by name, the plugin also checks the Homebrew library directories under `/opt/homebrew` and `/usr/local`. At 24 kbps a reply takes about a tenth of PCM16's 256 kbps, which keeps playback smooth on a phone hotspot or a slow Wi-Fi link. With libopus, devices whose firmware offers it (`caps.mic.formats`) also send recordings as Opus, which the plugin decodes before speech-to-text; `mic_opus: false` keeps those as PCM16. [Which boards offer it](protocol.md#audio-from-the-device)
 
 Secrets go in `~/.hermes/.env`, following Hermes's rule that `.env` is only for secrets:
 
@@ -106,7 +109,7 @@ It needs nothing beyond the plugin: the tab appears once the plugin is enabled (
 | File | Written by | The tab reads |
 |---|---|---|
 | `devices.json` | the gateway, `hermes gadget pair` and `forget` | name, board, firmware, last seen, pending pairing. Device keys are never returned |
-| `status.json` | the running gateway | which devices are connected now, since when, and their battery readings (`battery_percent`, `battery_mv`, `charging`, `external_power`, `battery_present`); for the Desktop page, whether each is paired, its action names, and what its screen shows |
+| `status.json` | the running gateway | which devices are connected now, since when, and their battery readings (`battery_percent`, `battery_mv`, `charging`, `external_power`, `battery_present`); for the Desktop page, whether each is paired, its action names, and what its screen shows; how long the stages of its last turns took (`timing`, for [`hermes gadget timing`](troubleshooting.md#find-what-makes-a-reply-slow)) |
 | `dashboard.json` | the tab and `hermes gadget tile` | the status tiles. The running gateway sends a change to the devices within a few seconds |
 | `desk/inbox/`, `desk/done/` | the Desktop page's routes, the tab's diagnostics route and `hermes gadget diag`, then the running gateway | the outcome of a card or action the page sent (see [The Gadgets page in Hermes Desktop](#the-gadgets-page-in-hermes-desktop)), or a diagnostics report |
 

@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
-from . import audio, opus, protocol
+from . import audio, opus, protocol, timing
 from .face import ColourFace, ProfileFace
 from .store import DeviceStore
 
@@ -97,6 +97,18 @@ class HubDelegate:
     async def on_utterance(self, session: "DeviceSession", msg_id: str, wav: bytes, seconds: float) -> None:
         pass
 
+    # A recording as it arrives, for a delegate that listens along (live voice). Called on the receive
+    # loop, so these return at once. on_utterance follows a recording that was not dropped.
+
+    def on_recording_start(self, session: "DeviceSession", rate: int, direct: bool) -> None:
+        """``direct`` is False for one made in interpreter mode, or sent whole after a lost connection."""
+
+    def on_recording_audio(self, session: "DeviceSession", pcm: bytes) -> None:
+        pass
+
+    def on_recording_drop(self, session: "DeviceSession") -> None:
+        """It was cancelled, or was too short."""
+
     async def on_cancel(self, session: "DeviceSession") -> None:
         pass
 
@@ -166,6 +178,12 @@ class ActionError(RuntimeError):
     pass
 
 
+def _formats(cap: Any) -> list[str]:
+    formats = cap.get("formats") if isinstance(cap, dict) else None
+    names = [f for f in formats if isinstance(f, str)] if isinstance(formats, list) else []
+    return names if "pcm16" in names else ["pcm16", *names]
+
+
 @dataclass
 class _Upload:
     id: str
@@ -177,6 +195,9 @@ class _Upload:
     gaps: int = 0
     truncated: bool = False
     interpret: bool = False  # recorded in interpreter mode: never an utterance to answer
+    decoder: opus.Decoder | None = None  # the frames are Opus packets
+    undecoded: int = 0
+    resent: bool = False  # recorded through a lost connection: it arrives faster than it was spoken
 
 
 @dataclass
@@ -211,6 +232,7 @@ class AudioOut:
         self._resampler = audio.Resampler(src_rate, self.rate, channels)
         self._frame_bytes = max(2, self.rate * 2 * AUDIO_FRAME_MS // 1000)
         # Opus when the device decodes it and the host has libopus: one packet per frame.
+        self._turn: str | None = None  # the turn it speaks for; None for a gadget_play sound
         self._encoder: opus.Encoder | None = None
         bitrate = session.hub.opus_bitrate
         if bitrate > 0 and "opus" in session.speaker_formats and opus.available():
@@ -230,6 +252,7 @@ class AudioOut:
         self._played_at = 0.0  # loop time at which the device has played what was sent
 
     async def start(self, *, turn: str | None = None) -> None:
+        self._turn = turn
         _note(self._session, state="speaking")
         await self._session.send_json(
             protocol.message("audio.start", stream=self.stream, rate=self.rate, format=self.format, turn=turn))
@@ -315,6 +338,8 @@ class AudioOut:
                     # Opus takes whole frames: pad the last one with silence.
                     payload = self._encoder.encode(frame.ljust(self._frame_bytes, b"\0"))
                 await self._session.send_binary(protocol.binary(protocol.CHANNEL_AUDIO, self.stream, seq, payload))
+                if seq == 0 and self._turn:
+                    _timer(self._session).mark("first_audio", self._turn)
                 seq += 1
                 self.sent_seconds += len(frame) / 2 / self.rate  # paced by audio time, not bytes
             await self._session.send_json(protocol.message("audio.end", stream=self.stream))
@@ -339,6 +364,11 @@ def _note(session, **changes) -> None:
     note = getattr(session, "note", None)
     if callable(note):
         note(**changes)
+
+
+def _timer(session) -> timing.TurnTimer:
+    """The session's turn timer; a stand-in session without one gets one nobody reads."""
+    return getattr(session, "timer", None) or timing.TurnTimer()
 
 
 class DeviceSession:
@@ -379,6 +409,7 @@ class DeviceSession:
         self.activity: dict = {"state": "ready", "heard": "", "reply": "", "status": "", "at": time.time()}
         # In interpreter mode what is heard and replied may be a stranger's words: the mirror gets none.
         self.private = False
+        self.timer = timing.TurnTimer()  # how long each stage of a turn takes (plugin/timing.py)
         self.closed = False
         self._send_lock = asyncio.Lock()
         self._upload: _Upload | None = None
@@ -434,10 +465,12 @@ class DeviceSession:
     @property
     def speaker_formats(self) -> list[str]:
         """Speaker audio formats the device decodes; PCM16 always."""
-        spk = self.caps.get("speaker") or {}
-        formats = spk.get("formats") if isinstance(spk, dict) else None
-        names = [str(f) for f in formats if isinstance(f, str)] if isinstance(formats, list) else []
-        return names if "pcm16" in names else ["pcm16", *names]
+        return _formats(self.caps.get("speaker"))
+
+    @property
+    def mic_formats(self) -> list[str]:
+        """Microphone audio formats the device can send; PCM16 always."""
+        return _formats(self.caps.get("mic"))
 
     @property
     def speaker_rate(self) -> int:
@@ -559,14 +592,17 @@ class DeviceSession:
     async def send_reply(self, text: str, *, turn: str | None = None, interim: bool = False) -> None:
         if not interim:
             self.note(reply=text)
+            self.timer.mark("first_text", turn)
         await self.send_json(protocol.message("reply", text=text, turn=turn, interim=interim or None))
 
     async def send_delta(self, text: str, *, turn: str | None = None) -> None:
         self.note(reply=text)
+        self.timer.mark("first_text", turn)
         await self.send_json(protocol.message("reply.delta", text=text, turn=turn))
 
     async def send_transcript(self, text: str) -> None:
         self.note(heard=text)
+        self.timer.mark("transcript")
         await self.send_json(protocol.message("transcript", text=text))
 
     async def send_status(self, text: str) -> bool:
@@ -604,6 +640,7 @@ class DeviceSession:
     async def turn_start(self, turn: str) -> None:
         if self.activity.get("state") != "thinking":
             self.note(state="thinking", reply="", status="")
+        self.timer.started(turn)
         await self.send_json(protocol.message("turn.start", turn=turn))
 
     async def turn_end(self, turn: str, outcome: str = "success") -> None:
@@ -613,6 +650,8 @@ class DeviceSession:
         out = self._audio_out
         self.note(state="speaking" if out is not None and not out.done.is_set() else "ready", status="")
         await self.send_json(protocol.message("turn.end", turn=turn, outcome=outcome))
+        if done := self.timer.ended(turn, outcome):
+            log.info("device %s: %s", self.device_id, timing.line(done))
 
     async def send_pairing(self, code: str, command: str) -> None:
         await self.send_json(protocol.message("pairing", code=code, command=command))
@@ -1156,6 +1195,7 @@ class DeviceHub:
         ssl_context=None,
         max_utterance_s: float = 60.0,
         opus_bitrate: int = 24000,
+        mic_opus: bool = True,
     ):
         self.store = store
         self.delegate = delegate
@@ -1165,6 +1205,7 @@ class DeviceHub:
         self.ssl_context = ssl_context
         self.max_utterance_s = max_utterance_s
         self.opus_bitrate = max(0, int(opus_bitrate))  # 0 = always PCM16
+        self.mic_opus = mic_opus  # recordings as Opus from devices that offer it
         self.sessions: dict[str, DeviceSession] = {}
         self.loop: asyncio.AbstractEventLoop | None = None
         self._server = None
@@ -1356,6 +1397,8 @@ class DeviceHub:
             if (isinstance(face, ProfileFace) and session.paired and hello.get("face") == face.hash
                     and session.device_profile == named and face.valid()):
                 welcome["face"] = face.hash
+            if self.mic_opus and "opus" in session.mic_formats and opus.available():
+                welcome["mic"] = {"format": "opus"}
             await session.send_json(protocol.message("welcome", **welcome))
             session.welcomed = True
             session.unpaired_reason = None  # the welcome clears it on the device; on_ready sends it again
@@ -1433,6 +1476,8 @@ class DeviceHub:
             session.spawn(self.delegate.on_interpret_text(session, str(msg.get("id") or ""), text[:4000]))
         elif text:
             _note(session, state="thinking", heard=text[:4000], reply="", status="")
+            if not text.startswith("/"):  # a command isn't a turn worth timing
+                _timer(session).request("text")
             session.spawn(self.delegate.on_text(session, str(msg.get("id") or ""), text[:4000]))
 
     async def _h_audio_start(self, session: DeviceSession, msg: dict) -> None:
@@ -1440,23 +1485,32 @@ class DeviceHub:
         # it a stream it no longer plays.
         session.end_playback("interrupted")
         await session.stop_audio()
+        _timer(session).drop()  # the turn before is being talked over
         fmt = msg.get("format", "pcm16")
-        if fmt != "pcm16":
-            await session.send_notice(f"Unsupported audio format {fmt!r}")
-            return
         rate = int(msg.get("rate") or 16000)
         if not 4000 <= rate <= 48000:
             await session.send_notice(f"Unsupported sample rate {rate}")
             return
+        decoder = None
+        if fmt == "opus" and opus.available():
+            try:
+                decoder = opus.Decoder(rate)
+            except (RuntimeError, ValueError) as exc:
+                log.warning("device %s: %s", session.device_id, exc)
+        if fmt != "pcm16" and decoder is None:
+            await session.send_notice(f"Unsupported audio format {fmt!r}")
+            return
         session._upload = _Upload(
             id=str(msg.get("id") or ""), stream=int(msg.get("stream") or 0), rate=rate, started=time.monotonic(),
-            interpret=msg.get("interpret") is True)
+            decoder=decoder, interpret=msg.get("interpret") is True)
         _note(session, state="listening", heard="", reply="", status="")
         resent = msg.get("resent")
         if isinstance(resent, int) and resent > 0:
+            session._upload.resent = True
             # Recorded through a lost connection and sent whole now, as fast as the link takes it.
             log.info("device %s: recording %s sent again after a lost connection (%s ms after it began)",
                      session.device_id, session._upload.id, msg.get("age_ms"))
+        self.delegate.on_recording_start(session, rate, not (session._upload.interpret or session._upload.resent))
 
     def _on_binary(self, session: DeviceSession, data: bytes) -> None:
         frame = protocol.parse_binary(data)
@@ -1471,7 +1525,15 @@ class DeviceHub:
         if room <= 0:
             up.truncated = True
             return
-        up.pcm += frame.payload[:room]
+        payload = frame.payload
+        if up.decoder is not None:
+            try:
+                payload = up.decoder.decode(payload)
+            except ValueError:
+                up.undecoded += 1
+                return
+        up.pcm += payload[:room]
+        self.delegate.on_recording_audio(session, payload[:room])
 
     async def _h_audio_end(self, session: DeviceSession, msg: dict) -> None:
         up = session._upload
@@ -1480,19 +1542,26 @@ class DeviceHub:
             up = None  # an end for a stream this session never started still settles the device
         if up is not None and up.gaps:
             log.debug("[%s] utterance had %d sequence gaps", session.device_id, up.gaps)
+        if up is not None and up.undecoded:
+            log.warning("device %s: %d frames of recording %s were not Opus", session.device_id, up.undecoded, up.id)
         seconds = audio.duration_s(bytes(up.pcm), up.rate) if up is not None else 0.0
         if up is None or seconds < MIN_UTTERANCE_S:
+            self.delegate.on_recording_drop(session)
             # An empty-id turn.end settles the device; without it the device waits on "Sending..." for minutes.
             await session.send_notice(short_utterance_notice(session))
             await session.turn_end("", outcome="cancelled")
             return
         wav = audio.wav_bytes(bytes(up.pcm), up.rate)
         _note(session, state="thinking")
+        if not up.interpret:
+            upload = None if up.resent else time.monotonic() - up.started
+            _timer(session).request("voice", spoke=seconds, upload=upload)
         handler = self.delegate.on_interpret_utterance if up.interpret else self.delegate.on_utterance
         session.spawn(handler(session, up.id, wav, seconds))
 
     async def _h_audio_cancel(self, session: DeviceSession, msg: dict) -> None:
         session._upload = None
+        self.delegate.on_recording_drop(session)
         _note(session, state="ready")
 
     async def _h_cancel(self, session: DeviceSession, msg: dict) -> None:

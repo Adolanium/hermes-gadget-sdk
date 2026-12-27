@@ -68,7 +68,7 @@ from gateway.platforms.base import (
 from gateway.platforms.event import MessageEvent, MessageType
 
 from . import audio as gaudio
-from . import botchat, compat, dashboard, imaging, interpret, ota, runtime, stt, textfmt
+from . import botchat, compat, dashboard, imaging, interpret, live, ota, runtime, stt, textfmt
 from . import diag as gdiag
 from .desk import Desk
 from . import status as live_status
@@ -106,6 +106,10 @@ SPEECH_QUEUE_WAIT_S = 600.0
 # The device whose turn the current task runs: what that task sends is the turn's reply, which Hermes
 # speaks itself. Set in on_processing_start; cron, send_message and other turns run in other tasks.
 _TURN_DEVICE: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("gadget_turn_device", default=None)
+# The live-voice request the current task answers (its message id): what that task sends goes to the
+# voice model, not to the device.
+_LIVE_TURN: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("gadget_live_turn", default=None)
+LIVE_REDIRECT_S = 3.0  # a request Hermes folded into the turn before gets no turn of its own
 _NOT_SPOKEN = "_gadget_not_spoken"  # metadata: this text is played or spoken another way (a caption, a question)
 # The gateway echoes speech-to-text results with this translated line: a microphone emoji and the
 # quoted transcript, quoted per language (Ukrainian uses «»). Patterns are built from the line itself.
@@ -258,6 +262,24 @@ def _profile_label(info: Any) -> str:
     return name[:1].upper() + name[1:]
 
 
+@dataclass
+class _LiveAsk:
+    """A request the live voice made of Hermes (live_ask), until its turn is over."""
+    id: str  # the message id of its Hermes turn
+    answer: "asyncio.Future[Optional[str]]"
+    parts: Dict[str, str] = field(default_factory=dict)  # message id -> text Hermes sent
+    started: bool = False
+    question: bool = False  # the turn waits for the user's answer (clarify)
+
+    def settle(self, text: Optional[str]) -> None:
+        if not self.answer.done():
+            self.answer.set_result(text)
+
+    @property
+    def text(self) -> str:
+        return "\n\n".join(p for p in self.parts.values() if p.strip())
+
+
 class GadgetAdapter(BasePlatformAdapter, HubDelegate):
     MAX_MESSAGE_LENGTH = MAX_MESSAGE_LENGTH
     supports_status_text = True
@@ -275,6 +297,8 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         # Speaker audio as Opus at this bitrate for devices that decode it; 0 keeps PCM16.
         opus_bitrate = extra.get("opus_bitrate")
         self._opus_bitrate = 24000 if opus_bitrate in (None, "") else int(opus_bitrate)
+        # Recordings as Opus from devices that can send it; false keeps PCM16.
+        self._mic_opus = _flag(extra.get("mic_opus"), True)
         self._speak_replies = _flag(extra.get("speak_replies"), True)
         # False: whole-file speech only. Hermes gives streamed speech 10 s after the reply's text to finish,
         # then aborts it, which cuts off a long reply from a provider that synthesizes slower than that.
@@ -291,6 +315,11 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         self._offer_all = isinstance(offered, str) and offered.strip().lower() == "all"
         self._offered: Optional[set] = None if offered is None or self._offer_all else {
             str(p).strip() for p in (offered if isinstance(offered, list) else []) if str(p).strip()}
+        self._live: Dict[str, live.Conversation] = {}  # device id -> its live conversation
+        self._live_asks: Dict[str, _LiveAsk] = {}
+        self._live_adopted: set = set()  # message ids of live requests that became ordinary turns
+        self._live_closing: set = set()  # sessions with the voice service being closed
+        self._live_config = self._read_live(extra.get("live"))
         # The language `welcome` names for devices left on auto: Hermes's own unless set here.
         self._language = str(extra.get("language") or "auto").strip().lower() or "auto"
         # The language gadget recordings are transcribed in, whichever profile answers; None = its STT settings.
@@ -341,6 +370,172 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         self._owner_check = None  # tests may stand in for the default profile's verdict; None = this adapter's own check
         self._routed_refused: set = set()  # owner-bound devices a route sends elsewhere, warned about once
 
+    # -- live voice (docs/live-voice.md) ----------------------------------------------
+
+    def _read_live(self, raw: Any) -> Optional[live.Config]:
+        """The ``live`` setting; None, with a warning, when it can't work: gadgets then talk as usual."""
+        try:
+            config = live.parse(raw, _get_scoped_secret)
+        except ValueError as exc:
+            logger.warning("[%s] live voice is off: %s", self.name, exc)
+            return None
+        if config is not None and not config.api_key:
+            logger.warning("[%s] live voice is off: %s is not set in this profile's .env", self.name, config.key_name)
+            return None
+        return config
+
+    def _live_allowed(self, session: DeviceSession) -> bool:
+        """Whether this recording may go to the voice service: only a paired device's own user, on a
+        device that speaks its replies."""
+        config = self._live_config
+        if config is None or not session.paired or not session.has_speaker:
+            return False
+        if config.devices and not config.devices & {session.device_id.lower(), session.name.strip().lower()}:
+            return False
+        if session.device_id in self._interpreting or not self._should_auto_tts_for_chat(session.device_id):
+            return False
+        return not self._owner_bound(session) or self._still_trusted(session)
+
+    def _live_of(self, session: DeviceSession) -> Optional[live.Conversation]:
+        conversation = self._live.get(session.device_id)
+        return conversation if conversation is not None and conversation.session is session else None
+
+    def _live_drop(self, device_id: str, reason: str) -> None:
+        """End a device's live conversation and forget it. The service takes a while to say goodbye, so
+        that happens in the background."""
+        self._live_asks.pop(device_id, None)  # what its Hermes turn still sends goes to the device
+        conversation = self._live.pop(device_id, None)
+        if conversation is not None:
+            task = asyncio.ensure_future(conversation.close(reason))
+            self._live_closing.add(task)
+            task.add_done_callback(self._live_closing.discard)
+
+    def on_recording_start(self, session: DeviceSession, rate: int, direct: bool) -> None:
+        conversation = self._live_of(session)
+        if not direct or not self._live_allowed(session):
+            if conversation is not None:
+                self._live_drop(session.device_id, "not for this recording")
+            return
+        if conversation is None:
+            self._live_drop(session.device_id, "the device reconnected")
+            conversation = self._live[session.device_id] = self._new_conversation(session)
+        conversation.begin(rate)
+
+    def _new_conversation(self, session: DeviceSession) -> live.Conversation:
+        return live.Conversation(session, self._live_config, self)
+
+    def on_recording_audio(self, session: DeviceSession, pcm: bytes) -> None:
+        if (conversation := self._live_of(session)) is not None:
+            conversation.feed(pcm)
+
+    def on_recording_drop(self, session: DeviceSession) -> None:
+        if (conversation := self._live_of(session)) is not None:
+            conversation.drop()
+
+    async def _live_utterance(self, session: DeviceSession, msg_id: str, wav: bytes, seconds: float) -> bool:
+        """Give a finished recording to the live voice; False when Hermes has to answer it as usual."""
+        conversation = self._live_of(session)
+        if conversation is None:
+            return False
+        if not self._live_allowed(session):  # unpaired or voice turned off while they spoke
+            self._live_drop(session.device_id, "no longer allowed")
+            return False
+        if await conversation.finish(live.Recording(msg_id, wav, seconds), self._message_id(session, msg_id)):
+            return True
+        if conversation.error and conversation.error != conversation.told:
+            conversation.told = conversation.error
+            await session.send_notice("Live voice isn't available. Using the usual voice.", ttl_s=8)
+        return False
+
+    async def live_fallback(self, session: DeviceSession, recording: live.Recording) -> None:
+        if self._live_allowed(session):  # else it is no longer this user's gadget to answer
+            await self._forward_utterance(session, recording.id, recording.wav, recording.seconds)
+
+    async def live_speak(self, session: DeviceSession, text: str) -> None:
+        if self._session(session.device_id) is session:
+            session.spawn(self.speak_queued(session.device_id, spoken_message(text), shown=text))
+
+    async def live_ask(self, session: DeviceSession, words: str, context: List[Tuple[str, str]]) -> Optional[str]:
+        """Run what the user said as an ordinary Hermes turn, and return its answer instead of sending it."""
+        device_id = session.device_id
+        before = self._live_asks.get(device_id)
+        answer: "asyncio.Future[Optional[str]]" = asyncio.get_running_loop().create_future()
+        if before is not None and before.question:
+            # The turn waits for this answer and goes on with it.
+            ask = _LiveAsk(before.id, answer, started=True)
+            text = words
+        else:
+            if before is not None:
+                before.settle(None)
+            ask = _LiveAsk(self._message_id(session, f"live-{uuid.uuid4().hex[:8]}"), answer)
+            text = live.request_text(words, context)
+        self._live_asks[device_id] = ask
+        event = self._event(session, "", text, message_type=MessageType.TEXT, allow_gateway_control=ask.started)
+        event.message_id = f"{ask.id}-a" if ask.started else ask.id
+        if not await self._forward(session, event):
+            if self._live_asks.get(device_id) is ask:
+                del self._live_asks[device_id]
+            return None
+        return await answer
+
+    def _live_capture(self, device_id: str) -> Optional[_LiveAsk]:
+        """The request whose Hermes turn the current task runs, whose output the voice model speaks. What
+        the turn before still sends while a request waits for its own goes with that request's answer."""
+        ask, turn = self._live_asks.get(device_id), _LIVE_TURN.get()
+        return ask if ask is not None and turn is not None and (turn == ask.id or not ask.started) else None
+
+    def _live_started(self, session: DeviceSession, turn: str) -> None:
+        _LIVE_TURN.set(turn)
+        ask = self._live_asks.get(session.device_id)
+        if ask is not None and (not ask.started or turn == f"{ask.id}-a"):
+            ask.id, ask.started = turn, True  # requests that waited together run as the first one's turn
+        conversation = self._live_of(session)
+        self._turns[session.device_id] = (conversation.turn_id if conversation else None) or turn
+
+    async def _live_complete(self, session: DeviceSession, event: MessageEvent, outcome: str) -> None:
+        """A live request's Hermes turn is over: its answer goes to the voice model."""
+        device_id = session.device_id
+        ask = self._live_asks.get(device_id)
+        if ask is None:
+            self._turns.pop(device_id, None)
+            return
+        if event.message_id != ask.id and event.reply_anchor_override != ask.id:
+            return  # an earlier one, replaced by a request that has its own turn
+        del self._live_asks[device_id]
+        self._turns.pop(device_id, None)
+        if ask.answer.done():
+            if ask.question and not ask.answer.cancelled() and ask.text:
+                # Nobody answered its question and it went on alone: say how it ended.
+                await session.send_reply(textfmt.for_device(ask.text, session.charset))
+                await self.live_speak(session, ask.text)
+        elif outcome == "cancelled":
+            ask.settle(None)
+        elif outcome == "failure" and not ask.text:
+            ask.settle("Something went wrong and the request did not finish.")
+        else:
+            ask.settle(ask.text)
+
+    async def _live_redirected(self, device_id: str, ask: _LiveAsk) -> None:
+        """The turn before ended and ``ask`` has not started: Hermes may have folded it into that turn."""
+        await asyncio.sleep(LIVE_REDIRECT_S)
+        if self._live_asks.get(device_id) is ask and not ask.started:
+            del self._live_asks[device_id]
+            ask.settle(ask.text or "Hermes took this up in its previous answer.")
+
+    async def _live_interrupt(self, session: DeviceSession) -> None:
+        """A typed message: Hermes answers it as usual, and the live voice stops. When Hermes was waiting
+        for an answer, its turn goes on as one the device sees."""
+        conversation = self._live_of(session)
+        if conversation is None:
+            return
+        ask = self._live_asks.get(session.device_id)
+        await conversation.cancel()
+        if ask is not None and ask.question and self._live_asks.get(session.device_id) is ask:
+            del self._live_asks[session.device_id]
+            self._live_adopted.add(ask.id)
+            self._turns[session.device_id] = ask.id
+            await session.turn_start(ask.id)
+
     # -- lifecycle ------------------------------------------------------------------
 
     def _ssl_context(self) -> Optional[ssl.SSLContext]:
@@ -367,7 +562,8 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         self._hub = DeviceHub(
             self._store, self, host=self._host, port=self._port, path=self._path,
             access_token=self._access_token, heartbeat_s=self._heartbeat_s, ssl_context=ssl_ctx,
-            max_utterance_s=self._max_utterance_s, opus_bitrate=self._opus_bitrate)
+            max_utterance_s=self._max_utterance_s, opus_bitrate=self._opus_bitrate,
+            mic_opus=self._mic_opus)
         try:
             await self._hub.start()
         except OSError as exc:
@@ -406,6 +602,10 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         if self._hub:
             await self._hub.stop()
             self._hub = None
+        for device_id in list(self._live):
+            self._live_drop(device_id, "the gateway stopped")
+        if self._live_closing:
+            await asyncio.wait(set(self._live_closing), timeout=5)
         if self._status_dir is not None:
             self._write_status({}, running=False)  # stopped on purpose: no device is online
         self._pushed_seq.clear()  # after the stop: a push still finishing while it ran may add one
@@ -495,7 +695,9 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         a reply already on its way from the old profile may still arrive after a switch."""
         prompts = [p for p in self._prompts.get(device_id) or [] if not p.expired()]
         self._prompts[device_id] = prompts
-        return device_id in self._turns or device_id in self._interpret_tasks or bool(prompts)
+        conversation = self._live.get(device_id)
+        return (device_id in self._turns or device_id in self._interpret_tasks or bool(prompts)
+                or (conversation is not None and conversation.busy))
 
     def validate_native_profile_route(self, source) -> bool:
         """Revalidate device-selected routing at native admission and durable replay.
@@ -600,6 +802,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
                 return "unpaired"
         if not self._still_trusted(session):  # revoked or replaced meanwhile
             return "unpaired"
+        self._live_drop(session.device_id, "another profile")  # what was said was said to the other one
         session.profile = profile
         logger.info("[%s] %s now talks to profile %s", self.name, session.device_id, profile)
         return None
@@ -607,6 +810,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
     async def _reset_profile(self, session: DeviceSession) -> None:
         """Back to the default profile; questions from the old one go (Hermes times them out as denied)."""
         session.profile = "default"  # every state change happens before the first await
+        self._live_drop(session.device_id, "another profile")
         prompts = self._prompts.pop(session.device_id, [])
         self._turns.pop(session.device_id, None)
         self._new_requested.pop(session.device_id, None)
@@ -862,6 +1066,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             refusal = self._refusal(session)
             if session.paired or refusal != session.unpaired_reason:
                 self._prompts.pop(session.device_id, None)
+                self._live_drop(session.device_id, "no longer paired")
                 # Leaving the mode delivers what was held for the owner, and the device is still
                 # paired at that point: a revoked device gets none of it.
                 self._held_pushes.pop(session.device_id, None)
@@ -1122,6 +1327,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
                 "connected_at": session.connected_at,
                 "battery": live_status.battery(session.sensors),
                 "sensors_at": session.sensors_at or None,
+                "timing": session.timer.summary(),
             }
         return devices
 
@@ -1380,6 +1586,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         # A choice the agent asked (gadget_ask) cannot wait: its tool call fails, unanswered. First, and
         # with no await since the mode was set: no answer to it is taken in between.
         await session.withdraw_choice(f"{session.name} now interprets, and takes no questions")
+        self._live_drop(session.device_id, "interpreter mode")
         # The owner's audio stops: a gadget_play playback, and speech still being sent.
         session.end_playback("interrupted")
         await session.stop_audio()
@@ -1642,12 +1849,18 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         self._new_requested.pop(session.device_id, None)  # see AUTO_CONFIRM_NEW_S
         if await self._interpret_content(session, msg_id, text=text, marked=False):
             return  # firmware that does not mark what it sends, on a device this side knows interprets
+        await self._live_interrupt(session)
         await self._forward(session, self._event(session, msg_id, text, message_type=MessageType.TEXT))
 
     async def on_utterance(self, session: DeviceSession, msg_id: str, wav: bytes, seconds: float) -> None:
-        """Cache a finished recording and hand it to Hermes as a voice message, noting its STT language."""
         if await self._interpret_content(session, msg_id, wav=wav, marked=False):
             return
+        if await self._live_utterance(session, msg_id, wav, seconds):
+            return
+        await self._forward_utterance(session, msg_id, wav, seconds)
+
+    async def _forward_utterance(self, session: DeviceSession, msg_id: str, wav: bytes, seconds: float) -> None:
+        """Cache a finished recording and hand it to Hermes as a voice message, noting its STT language."""
         path = await cache_audio_from_bytes_async(wav, ".wav")
         if self._stt_language:
             runtime.note_clip(path, self._stt_language)
@@ -1658,6 +1871,8 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
     async def on_cancel(self, session: DeviceSession) -> None:
         if await self._interpret_cancel(session.device_id):
             return  # the turn was a translation: it is stopped here, and Hermes has no turn to stop
+        if (conversation := self._live_of(session)) is not None:
+            await conversation.cancel()  # and the Hermes turn it asked for, if any, below
         if session.device_id not in self._turns:
             # No turn is running (the reply may still be playing after turn.end): the hub
             # already stopped the audio, and a "/stop" now would start a turn of its own.
@@ -1670,6 +1885,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             # and is never a new conversation.
             await self.on_interpret_stop(session)
             return
+        self._live_drop(session.device_id, "a new conversation")
         self._new_requested[session.device_id] = time.monotonic()
         await self._forward(session, self._event(session, "new", "/new", message_type=MessageType.TEXT))
 
@@ -1694,6 +1910,8 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             logger.warning("[%s] could not write the battery log for %s: %s", self.name, session.device_id, exc)
 
     async def on_disconnect(self, session: DeviceSession) -> None:
+        if self._live_of(session) is not None:
+            self._live_drop(session.device_id, "the device disconnected")
         # A hub already cleared by disconnect() holds no session: the device left all the same.
         if self._hub is None or session.device_id not in self._hub.sessions:
             await self._interpret_cancel(session.device_id)  # nobody is left to hear it
@@ -1713,11 +1931,24 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         if session is None or not session.paired:
             return
         turn = event.message_id or uuid.uuid4().hex[:12]
+        if ":live-" in turn:  # the live voice asked: the device is already in its turn
+            self._live_started(session, turn)
+            return
+        _LIVE_TURN.set(None)  # this task may have been started by a live request's
         self._turns[session.device_id] = turn
         await session.turn_start(turn)
 
     async def on_processing_complete(self, event: MessageEvent, outcome) -> None:
         device_id = self._device_id(event.source.chat_id)
+        live_session = self._session(event.source.chat_id)
+        if (ask := self._live_asks.get(device_id)) is not None and not ask.started and live_session is not None:
+            live_session.spawn(self._live_redirected(device_id, ask))
+        message_id = event.message_id or ""
+        if message_id in self._live_adopted:
+            self._live_adopted.discard(message_id)
+        elif ":live-" in message_id and live_session is not None and device_id not in self._interpreting:
+            await self._live_complete(live_session, event, getattr(outcome, "value", str(outcome)))
+            return
         turn = self._turns.pop(device_id, None) or event.message_id or ""
         if self._interpret_asker.get(device_id) == turn:
             del self._interpret_asker[device_id]  # its reply is out: the next turn is let through no more
@@ -1760,6 +1991,8 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         if session.profile != "default" and (match := _PAIRING_CMD.search(content or "")):
             # The profile it switched to doesn't know this device yet: Hermes offered that profile's own
             # pairing code. Show the command to approve it there; no turn runs, so settle the device.
+            if (ask := self._live_capture(session.device_id)) is not None:
+                ask.parts["pairing"] = "This gadget is not approved for that profile yet. The screen says how."
             await session.turn_end("", outcome="cancelled")
             await session.send_reply(textfmt.for_device(
                 f"Not approved for the {session.profile} profile yet. On the Hermes host run:\n{match.group(1)}",
@@ -1770,6 +2003,12 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             # Outside the turn that started the mode here (another turn, send_message, cron): it waits
             # until the mode ends.
             return self._hold_push(chat_id, content, metadata)
+        meta = metadata or {}
+        if (ask := self._live_capture(session.device_id)) is not None and not (
+                meta.get("_interim_send") or meta.get(_NOT_SPOKEN)):
+            sent = uuid.uuid4().hex[:12]
+            ask.parts[sent] = content or ""
+            return SendResult(success=True, message_id=sent)
         heard = transcript_echo(content or "")
         if heard is not None:
             # Show what speech-to-text heard as the user's line, not as a reply.
@@ -1784,7 +2023,6 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         # Only the task running this device's turn sends the turn's own reply, which Hermes speaks itself
         # when the turn was spoken. Anything else that arrives during a turn (cron output, send_message
         # from another chat) is queued to follow it.
-        meta = metadata or {}
         if (_TURN_DEVICE.get() != session.device_id and not meta.get("_interim_send")
                 and not meta.get(_NOT_SPOKEN) and session.has_speaker and self._should_auto_tts_for_chat(chat_id)
                 and (spoken := spoken_message(content, meta))):
@@ -1863,7 +2101,9 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             if time.monotonic() >= deadline:  # before idle: a device free only after the deadline is too late
                 return False
             session = self._session(chat_id)
-            if session is None or (device_id not in self._turns and not session.audio_playing):
+            talking = self._live.get(device_id)
+            if session is None or (device_id not in self._turns and not session.audio_playing
+                                   and not (talking is not None and talking.busy)):
                 return True
             await asyncio.sleep(0.2)
 
@@ -1882,6 +2122,8 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             return SendResult(success=False, error="gadget not connected")
         if self._owner_output_held(session.device_id):
             return SendResult(success=False, error="the gadget is in interpreter mode")
+        if self._live_capture(session.device_id) is not None:
+            return SendResult(success=True)  # the voice model says the finished answer
         await session.send_delta(textfmt.for_device(content, session.charset), turn=self._turns.get(session.device_id))
         return SendResult(success=True)
 
@@ -1900,6 +2142,10 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
             # A turn's streamed reply: the finished text waits like a pushed message, a draft is dropped.
             return self._hold_push(chat_id, content, None) if finalize else SendResult(
                 success=False, error="the gadget is in interpreter mode")
+        ask = self._live_capture(session.device_id)
+        if ask is not None:
+            ask.parts[str(message_id)] = content or ""
+            return SendResult(success=True, message_id=message_id)
         turn = self._turns.get(session.device_id)
         if finalize:
             await session.send_reply(text, turn=turn)
@@ -2024,6 +2270,11 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
                                             clarify_id=clarify_id, session_key=session_key,
                                             metadata={**(metadata or {}), _NOT_SPOKEN: True})
         session = self._session(chat_id)
+        ask = self._live_asks.get(self._device_id(chat_id))
+        if result.success and ask is not None and ask.started and not ask.answer.done():
+            ask.question = True  # the voice model asks it; the user's answer is its next request
+            ask.settle(f"Before going on, the user has to answer this: {spoken_question(question, choices)}")
+            return result
         if result.success and session is not None and session.paired and self._should_auto_tts_for_chat(chat_id):
             session.spawn(self._speak(chat_id, spoken_question(question, choices)))
         return result
@@ -2153,6 +2404,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         session = self._session(chat_id)
         return bool(self._stream_speech and session and session.paired and session.has_speaker
                     and not self._owner_output_held(session.device_id)
+                    and session.device_id not in self._live_asks  # the voice model speaks its answer
                     and audio_format.sample_width == 2 and audio_format.channels in (1, 2))
 
     async def begin_streaming_tts(self, chat_id: str, audio_format: AudioFormat,
