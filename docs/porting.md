@@ -80,7 +80,7 @@ For an active-low GPIO backlight driven by `SpiDisplay`, set `b.lcd.backlight_in
 
 ## Network buffers
 
-lwIP's default TCP window and send buffer are 5,760 bytes. One connection can't move more than that per round trip, so on a link with a long round trip, such as a phone hotspot (120 to 175 ms), the gadget's WebSocket tops out between about 33 and 48 KB/s. Microphone audio at 24 kHz needs 48 KB/s, so the device drops recording frames (`hg: recording: N of M audio frames not sent`). Replies sent as Opus need only about 3 KB/s and aren't affected.
+lwIP's default TCP window and send buffer are 5,760 bytes. One connection can't move more than that per round trip, so on a link with a long round trip, such as a phone hotspot (120 to 175 ms), the gadget's WebSocket tops out between about 33 and 48 KB/s. Microphone audio at 24 kHz needs 48 KB/s, so the device drops recording frames (`hg: recording: N of M audio frames not sent`). Replies sent as Opus need only about 3 KB/s and aren't affected, and neither are recordings from a build with `CONFIG_HG_MIC_OPUS`.
 
 Every board with PSRAM therefore sets, in its `sdkconfig.defaults`:
 

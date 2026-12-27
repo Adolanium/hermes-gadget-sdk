@@ -105,8 +105,9 @@ class AudioDecoder {
   virtual int decode(const uint8_t* packet, size_t len, int16_t* pcm, size_t max_samples) = 0;
 };
 
-// Encodes mono PCM16 into compressed packets. Optional: the phone relay uses
-// one to shrink mic audio on the Bluetooth hop. One frame in, one packet out.
+// Encodes mono PCM16 into compressed packets. Optional: the app sends its mic audio
+// through one when Hermes takes the format, and the phone relay uses one to shrink it
+// on the Bluetooth hop. One frame in, one packet out.
 class AudioEncoder {
  public:
   virtual ~AudioEncoder() = default;
@@ -228,6 +229,7 @@ struct Hal {
   AudioIn* mic = nullptr;
   AudioOut* speaker = nullptr;
   AudioDecoder* speaker_decoder = nullptr;  // optional compressed speaker audio
+  AudioEncoder* mic_encoder = nullptr;      // optional compressed mic audio, on a direct connection
   Updater* updater = nullptr;
   Power* power = nullptr;
   Camera* camera = nullptr;  // optional; only camera-capable boards set it

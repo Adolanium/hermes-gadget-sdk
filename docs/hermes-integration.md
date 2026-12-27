@@ -43,6 +43,7 @@ platforms:
       # heartbeat_s: 20
       # max_utterance_s: 60
       # opus_bitrate: 24000    # Opus speaker audio for devices that decode it; 0 = PCM16 only
+      # mic_opus: true         # recordings as Opus from devices that offer it; false = PCM16 only
       # play_dirs: [~/Music]   # folders gadget_play may read sound files from (see Playing audio)
       # play_max_minutes: 60   # the longest one gadget_play playback runs
       # dashboard: true        # Hermes's sessions and status tiles on devices that draw them
@@ -57,7 +58,7 @@ platforms:
 
 `battery_log: true` writes each paired device's battery readings to `<hermes home>/plugin-data/gadget/battery/<device id>.csv`: a row every 30 seconds, and at once when the power source changes, with the time, `battery_mv`, `battery_percent`, `charging`, `external_power` and `battery_present`. Devices that report no battery voltage or percentage add nothing. A file that reaches 8 MB moves to `<device id>.1.csv`, replacing the previous one. Use a log of a full discharge, from a full charge to shutdown with USB unplugged, to check or fit a board's voltage-to-percent estimate. It is off by default and the gateway needs a restart after changing it.
 
-`opus_bitrate` (24000 by default) sends spoken replies as Opus to devices whose firmware decodes it (`caps.speaker.formats`). It needs libopus on the Hermes host (`libopus0` on Debian and Ubuntu, `opus` on Arch and Homebrew), loaded through ctypes with no Python package; without it, or with `opus_bitrate: 0`, replies go out as PCM16 as before. On macOS, if the loader cannot find libopus by name, the plugin also checks the Homebrew library directories under `/opt/homebrew` and `/usr/local`. At 24 kbps a reply takes about a tenth of PCM16's 256 kbps, which keeps playback smooth on a phone hotspot or a slow Wi-Fi link.
+`opus_bitrate` (24000 by default) sends spoken replies as Opus to devices whose firmware decodes it (`caps.speaker.formats`). It needs libopus on the Hermes host (`libopus0` on Debian and Ubuntu, `opus` on Arch and Homebrew), loaded through ctypes with no Python package; without it, or with `opus_bitrate: 0`, replies go out as PCM16 as before. On macOS, if the loader cannot find libopus by name, the plugin also checks the Homebrew library directories under `/opt/homebrew` and `/usr/local`. At 24 kbps a reply takes about a tenth of PCM16's 256 kbps, which keeps playback smooth on a phone hotspot or a slow Wi-Fi link. With libopus, devices whose firmware offers it (`caps.mic.formats`) also send recordings as Opus, which the plugin decodes before speech-to-text; `mic_opus: false` keeps those as PCM16. [Which boards offer it](protocol.md#audio-from-the-device)
 
 Secrets go in `~/.hermes/.env`, following Hermes's rule that `.env` is only for secrets:
 

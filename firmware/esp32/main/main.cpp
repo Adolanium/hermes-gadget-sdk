@@ -91,9 +91,10 @@ hgp::StopWatchBoard g_stopwatch;
 hgp::PhoneLink g_phone;
 hgp::TailnetLink g_tailnet;
 hgp::BleRelayTransport g_relay;
-#if CONFIG_BT_NIMBLE_ENABLED && CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM > 0
-// Only where the relay can run (port_ble_relay.cpp's condition): the encoder
-// links libopus's encoder, about 100 KB a build without the relay can't spare.
+#if CONFIG_HG_MIC_OPUS || (CONFIG_BT_NIMBLE_ENABLED && CONFIG_BT_NIMBLE_L2CAP_COC_MAX_NUM > 0)
+// Only with HG_MIC_OPUS, or where the relay can run (port_ble_relay.cpp's condition): the encoder
+// links libopus's encoder, about 100 KB other builds can't spare. The app and the relay share it:
+// the app encodes only on a direct connection.
 hgp::OpusMicEncoder g_mic_opus;
 hg::AudioEncoder* relay_encoder() { return &g_mic_opus; }
 uint32_t relay_encode_max_us() { return g_mic_opus.max_encode_us(); }
@@ -775,6 +776,9 @@ extern "C" void app_main(void) {
     if (board.light_sleep && g_codec.mic_link().switchable) g_codec_speaker.allow_power_down(g_codec.out_format());
   }
   if (hal.speaker) hal.speaker_decoder = &g_opus;  // Opus replies when Hermes offers them
+#if CONFIG_HG_MIC_OPUS
+  if (hal.mic) hal.mic_encoder = &g_mic_opus;  // Opus recordings when Hermes takes them
+#endif
   const bool imu = peripherals_ready && board.imu.enabled && g_motion.begin(board.imu, i2c_bus);
   g_time.begin(board.rtc, i2c_bus, g_storage);
   const bool touch = peripherals_ready && (board.touch.enabled || board.pwr_key.enabled || board.encoder.a >= 0) &&

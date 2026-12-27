@@ -83,7 +83,7 @@ bool OpusMicEncoder::start_worker() {
   if (!done_) done_ = xSemaphoreCreateBinary();
   if (!start_ || !done_) return false;
   // The stack lives in PSRAM where a board has it; internal RAM otherwise. A
-  // board with room for neither sends the relay plain PCM instead.
+  // board with room for neither sends plain PCM instead.
   const UBaseType_t prio = uxTaskPriorityGet(nullptr);
   if (xTaskCreateWithCaps(&OpusMicEncoder::task, "hg-opus", kEncodeStack, this, prio, &task_,
                           MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS &&

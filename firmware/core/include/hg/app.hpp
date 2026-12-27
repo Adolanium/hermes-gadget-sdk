@@ -905,6 +905,15 @@ class App {
   std::vector<int16_t> mic_pending_;  // the frame being built (mic_frame_samples())
   size_t mic_frame_samples() const;
   void send_mic_frame();
+  // Mic audio goes through hal_.mic_encoder when the welcome asked for its format (mic_encode_ok_),
+  // on a direct connection: the relay encodes for its own hop. mic_encoded_ is this stream's choice,
+  // made with its audio.start.
+  bool mic_encode_ok_ = false, mic_encoded_ = false;
+  // Builds the next binary message in frame_buf_ from up to a frame of samples, a short one padded
+  // with silence when encoded. False when they could not be encoded: that frame is lost.
+  bool build_mic_frame(const uint8_t* pcm, size_t bytes);
+  std::vector<int16_t> encode_buf_;
+  size_t frame_ready_ = 0;  // recording bytes in frame_buf_, encoded and refused by the link: sent as it is next time
   uint16_t mic_seq_ = 0;
   std::string request_id_;
   std::string active_turn_;

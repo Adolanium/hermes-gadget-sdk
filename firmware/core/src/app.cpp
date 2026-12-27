@@ -660,6 +660,12 @@ void App::send_hello() {
   if (hal_.mic) {
     json::Value m = json::Value::object();
     m.set("rate", profile_.mic_rate).set("format", "pcm16");
+    if (hal_.mic_encoder && !hal_.transport->relayed()) {  // as for the speaker below
+      json::Value formats = json::Value::array();
+      formats.push("pcm16");
+      formats.push(hal_.mic_encoder->format());
+      m.set("formats", formats);
+    }
     caps.set("mic", m);
   }
   if (hal_.speaker) {
@@ -795,6 +801,8 @@ void App::h_welcome(const json::Value& m) {
   online_since_ = now();
   attempts_ = 0;
   paired_ = m["paired"].as_bool();
+  mic_encode_ok_ = hal_.mic_encoder && !hal_.transport->relayed() &&
+                   m["mic"]["format"].as_string() == hal_.mic_encoder->format();
   unpaired_reason_.clear();  // the server says it again on this connection if it still holds
   // Hermes's language, for a device whose `language` is auto (docs/protocol.md#welcome-server--device).
   hermes_lang_ = hermes_language(m["language"].str_or(""));
@@ -2146,13 +2154,31 @@ size_t App::mic_frame_samples() const {
   return std::max<size_t>(1, static_cast<size_t>(profile_.mic_rate) * kMicFrameMs / 1000);
 }
 
+bool App::build_mic_frame(const uint8_t* pcm, size_t bytes) {
+  constexpr size_t kMaxPacket = 1275;  // the largest Opus frame
+  if (!mic_encoded_) {
+    frame_buf_.resize(proto::kBinaryHeader + bytes);
+    std::memcpy(frame_buf_.data() + proto::kBinaryHeader, pcm, bytes);
+  } else {
+    encode_buf_.assign(mic_frame_samples(), 0);  // an encoder takes whole frames
+    std::memcpy(encode_buf_.data(), pcm, std::min(bytes, encode_buf_.size() * 2));
+    frame_buf_.resize(proto::kBinaryHeader + kMaxPacket);
+    const int n = hal_.mic_encoder->encode(encode_buf_.data(), encode_buf_.size(),
+                                           frame_buf_.data() + proto::kBinaryHeader, kMaxPacket);
+    if (n <= 0) return false;
+    frame_buf_.resize(proto::kBinaryHeader + static_cast<size_t>(n));
+  }
+  proto::write_binary_header(frame_buf_.data(), proto::Channel::Audio, mic_stream_, mic_seq_);
+  return true;
+}
+
 // The frame built so far (all of it, or the part left at the end) as one binary message.
 void App::send_mic_frame() {
   if (mic_pending_.empty()) return;
-  frame_buf_.resize(proto::kBinaryHeader + mic_pending_.size() * 2);
-  proto::write_binary_header(frame_buf_.data(), proto::Channel::Audio, mic_stream_, mic_seq_++);
-  std::memcpy(frame_buf_.data() + proto::kBinaryHeader, mic_pending_.data(), mic_pending_.size() * 2);
-  if (!hal_.transport->send_binary(frame_buf_.data(), frame_buf_.size())) ++mic_unsent_;
+  if (!build_mic_frame(reinterpret_cast<const uint8_t*>(mic_pending_.data()), mic_pending_.size() * 2) ||
+      !hal_.transport->send_binary(frame_buf_.data(), frame_buf_.size()))
+    ++mic_unsent_;
+  ++mic_seq_;
   mic_pending_.clear();
 }
 
@@ -2268,11 +2294,15 @@ void App::go_home() {
 // The recording buffer (docs/architecture.md#the-recording-buffer)
 
 bool App::send_audio_start() {
+  // Every stream starts its encoder afresh, as Hermes starts a decoder. One that can't start
+  // (no memory) leaves this recording as PCM16, which Hermes always takes.
+  mic_encoded_ = mic_encode_ok_ && hal_.mic_encoder->begin(profile_.mic_rate);
+  frame_ready_ = 0;
   json::Value start = proto::message("audio.start");
   start.set("id", request_id_)
       .set("stream", mic_stream_)
       .set("rate", profile_.mic_rate)
-      .set("format", "pcm16")
+      .set("format", mic_encoded_ ? hal_.mic_encoder->format() : "pcm16")
       .set("mode", hands_free_ ? "tap" : "hold");
   // Sent again after a lost connection: how long ago it began. Hermes may ignore it.
   if (rec_resends_) start.set("resent", rec_resends_).set("age_ms", now() - rec_started_at_);
@@ -2286,12 +2316,25 @@ bool App::send_audio_start() {
 void App::pump_recording() {
   if (!rec_on_ || !rec_live_ || !transport_active_) return;
   const size_t chunk = mic_frame_samples() * 2;
+  // Encoding takes a few milliseconds a frame: a long recording sent again goes a few frames a
+  // tick, so the screen and the buttons keep up.
+  constexpr int kMaxEncodes = 4;
+  int encodes = 0;
   while (rec_.unsent() >= chunk || (rec_done_ && rec_.unsent())) {
-    const size_t n = std::min(chunk, rec_.unsent());
-    frame_buf_.resize(proto::kBinaryHeader + n);
-    proto::write_binary_header(frame_buf_.data(), proto::Channel::Audio, mic_stream_, mic_seq_);
-    std::memcpy(frame_buf_.data() + proto::kBinaryHeader, rec_.next(), n);
-    if (!hal_.transport->send_binary(frame_buf_.data(), frame_buf_.size())) return;  // full: next tick
+    size_t n = std::min(chunk, rec_.unsent());
+    bool built = true;
+    if (frame_ready_) {
+      n = frame_ready_;  // encoding it again would put the encoder one frame ahead of Hermes's decoder
+    } else {
+      if (mic_encoded_ && ++encodes > kMaxEncodes) return;
+      built = build_mic_frame(rec_.next(), n);
+    }
+    if (built && !hal_.transport->send_binary(frame_buf_.data(), frame_buf_.size())) {  // full: next tick
+      if (mic_encoded_) frame_ready_ = n;
+      return;
+    }
+    if (!built) ++mic_unsent_;
+    frame_ready_ = 0;
     ++mic_seq_;
     rec_.advance(n);
   }
