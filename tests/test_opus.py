@@ -15,6 +15,7 @@ import pytest
 
 from hermes_gadget_plugin import hub as hubmod
 from hermes_gadget_plugin import opus, protocol
+from hermes_gadget_plugin.hub import HubDelegate
 
 RATE = 16000
 FRAME_BYTES = RATE * 2 * hubmod.AUDIO_FRAME_MS // 1000
@@ -164,7 +165,7 @@ class MicSession:
 def _record(packets, *, rate=RATE, **hub_args):
     heard = []
 
-    class Delegate:
+    class Delegate(HubDelegate):
         async def on_utterance(self, session, msg_id, wav, seconds):
             heard.append((wav, seconds))
 

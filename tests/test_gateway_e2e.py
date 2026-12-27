@@ -75,15 +75,25 @@ def _hermes(home: Path, *args: str, **kw) -> subprocess.CompletedProcess:
 
 
 @pytest.fixture
-def gateway(tmp_path):
+def gateway(tmp_path, request):
     from fakes import fake_openai
+
+    live = getattr(request, "param", "")  # the url of a live voice service, for the test that uses one
+    if live:
+        live = request.getfixturevalue(live)
 
     api_server, api_port = fake_openai.start(0)
     gadget_port = _free_port()
     home = tmp_path / "hermes-home"
     (home / "plugins").mkdir(parents=True)
     shutil.copytree(REPO / "plugin", home / "plugins" / "gadget", ignore=shutil.ignore_patterns("__pycache__"))
-    (home / "config.yaml").write_text(CONFIG.format(api=api_port, gadget=gadget_port), encoding="utf-8")
+    config = CONFIG.format(api=api_port, gadget=gadget_port)
+    if live:
+        config = config.replace("      unauthorized_dm_behavior: pair\n",
+                                "      unauthorized_dm_behavior: pair\n"
+                                f"      live: {{api_key_env: GADGET_TEST_LIVE_KEY, url: \"{live}\"}}\n")
+        (home / ".env").write_text("GADGET_TEST_LIVE_KEY=test-key\n", encoding="utf-8")
+    (home / "config.yaml").write_text(config, encoding="utf-8")
     env = {**os.environ, "HERMES_HOME": str(home), "PYTHONUTF8": "1"}
     log = open(tmp_path / "gateway.out", "w", encoding="utf-8")
     proc = subprocess.Popen([str(VENV_PY), "-m", "hermes_cli.main", "gateway", "run"], cwd=AGENT_DIR, env=env,
@@ -443,3 +453,42 @@ def test_bot_chat_moves_a_profiles_bot_chat_onto_the_gadget_through_hermes(two_p
     assert "now talks in ops's Bot Chat" in moved.stdout
     assert bot_chat_row() == ("gadget", ADMIN_DEVICE)
     assert sim.status().get("profile") == "ops"
+
+
+@pytest.fixture
+def live_service(loop_thread):
+    from fakes.fake_live import FakeLive
+
+    async def script(s):
+        await s.heard()
+        await s.transcript("hello there")
+        await s.ask("d1")
+        result = await s.result()
+        assert "Something went wrong" not in result["content"], result
+        await s.say("That was the answer.")
+
+    server = FakeLive(script)
+    live_service.server = server
+    yield loop_thread.run(server.start())
+    loop_thread.run(server.stop())
+    assert server.failed == []
+
+
+@pytest.mark.parametrize("gateway", ["live_service"], indirect=True)
+def test_the_live_voice_asks_the_agent(gateway, make_sim):
+    from fakes.fake_live import tone
+
+    sim = make_sim(gateway["url"], name="Live Gadget")
+    assert sim.wait_for(lambda: sim.status().get("pairing_code"), timeout=60)
+    approved = _hermes(gateway["home"], "pairing", "approve", "gadget", sim.status()["pairing_code"])
+    assert approved.returncode == 0, approved.stdout + approved.stderr
+    assert sim.wait_screen("ready", timeout=30)
+    sim.speak_pcm(tone(700))
+    assert sim.wait_for(lambda: any(m.get("type") == "turn.end" and m.get("turn") for m in sim.received), timeout=60)
+    assert live_service.server.sessions, (gateway["home"] / "logs" / "gateway.log").read_text(errors="replace")[-3000:]
+    session = live_service.server.sessions[0]
+    answer, = [m["content"] for m in session.messages if m["type"] == "session.commentary.append"]
+    assert answer.strip()
+    assert sim.last_received("turn.end")["outcome"] == "success"
+    assert sim.last_received("audio.start") is not None
+    assert answer.split()[0] in sim.last_received("reply")["text"]

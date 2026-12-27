@@ -14,6 +14,7 @@ Hermes's gateway runs "platform adapters": Telegram, Slack and about twenty othe
 | `hub.py` | WebSocket server, auth, audio, images, actions (no Hermes imports) |
 | `tools.py` | `gadget_devices`, `gadget_display`, `gadget_ask`, `gadget_action`, `gadget_speak`, `gadget_play`, `gadget_widget`, `gadget_interpret` |
 | `playback.py` | What `gadget_play` may open, decoding a chunk at a time, and the playback task (see [Playing audio](#playing-audio)) |
+| `live.py` | [Live voice](live-voice.md): the connection to the voice service and a device's conversation over it (no Hermes imports) |
 | `interpret.py` | [Interpreter mode](#interpreter-mode): its state, the translation request and the device message (no Hermes imports) |
 | `store.py`, `status.py`, `protocol.py`, `audio.py`, `textfmt.py`, `imaging.py` | Support modules (no Hermes imports) |
 | `dashboard/` | The **Gadgets** tab of the Hermes web dashboard: `manifest.json`, the backend routes in `plugin_api.py`, and the tab's bundle in `dist/`, built from `src/` (see [The Gadgets tab](#the-gadgets-tab-in-the-hermes-dashboard)) |
@@ -44,6 +45,7 @@ platforms:
       # max_utterance_s: 60
       # opus_bitrate: 24000    # Opus speaker audio for devices that decode it; 0 = PCM16 only
       # mic_opus: true         # recordings as Opus from devices that offer it; false = PCM16 only
+      # live: {provider: openai}  # answer voice with a live voice model; off without it (docs/live-voice.md)
       # play_dirs: [~/Music]   # folders gadget_play may read sound files from (see Playing audio)
       # play_max_minutes: 60   # the longest one gadget_play playback runs
       # dashboard: true        # Hermes's sessions and status tiles on devices that draw them
