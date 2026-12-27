@@ -47,6 +47,17 @@ menu "Hermes Gadget"
             Adds about 108 KB of flash on the AMOLED-1.75C. Off on every
             board and in release images. docs/tailnet.md
 
+    config HG_MIC_OPUS
+        bool "Send microphone audio as Opus"
+        depends on SPIRAM
+        default y if PARTITION_TABLE_CUSTOM_FILENAME = "partitions-16mb.csv"
+        help
+            Sends recordings to Hermes as Opus at 24 kbps, about a tenth of
+            PCM16 at 16 kHz, when the Hermes computer has libopus. Adds
+            libopus's encoder, about 100 KB of flash, so it is on only for
+            boards with 4 MB app slots. The encoder's 48 KB stack is in PSRAM.
+            docs/protocol.md#audio-from-the-device
+
     config HG_FRAME_STATS
         bool "Time every frame from boot"
         default n

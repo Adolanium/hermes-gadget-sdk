@@ -12612,3 +12612,181 @@ TEST("app: link_busy is false online and idle, true while recording") {
   r.advance(100);
   CHECK(!r.app.link_busy());
 }
+
+namespace {
+
+// One packet per frame: its number since begin(), then its first sample, so a test sees what was
+// encoded, in which order, and whether anything was encoded twice.
+struct FakeMicEncoder : hg::AudioEncoder {
+  int begins = 0, encodes = 0;
+  size_t samples = 0;
+  bool refuse = false, fail = false;
+  uint8_t n = 0;
+  const char* format() const override { return "opus"; }
+  bool begin(uint32_t) override {
+    if (refuse) return false;
+    ++begins;
+    n = 0;
+    return true;
+  }
+  int encode(const int16_t* pcm, size_t count, uint8_t* out, size_t) override {
+    ++encodes;
+    samples = count;
+    if (fail) return -1;
+    out[0] = n++;
+    out[1] = static_cast<uint8_t>(pcm[0]);
+    out[2] = static_cast<uint8_t>(pcm[count - 1]);
+    return 3;
+  }
+};
+
+struct OpusRig {
+  FakeMicEncoder enc;
+  Rig r;
+  explicit OpusRig(bool buffered) : r(profile(buffered)) { r.hal.mic_encoder = &enc; }
+  static hg::DeviceProfile profile(bool buffered) {
+    auto p = Rig::profile("ws://hermes.local:8765/gadget");
+    if (buffered) p.recording_alloc = std::malloc;
+    return p;
+  }
+  void online() { r.bring_online_with(true, R"(,"mic":{"format":"opus"})"); }
+  void reconnect() {
+    r.app.on_transport_closed("lost");
+    r.advance(3000);
+    r.app.on_transport_open();
+    r.server(R"({"type":"challenge","nonce":"bm9uY2U=","enrolled":true})");
+    r.server(R"({"type":"welcome","session":"s2","heartbeat_s":20,"paired":true,"mic":{"format":"opus"}})");
+  }
+  // `frames` frames of 40 ms, each with its own number as every sample.
+  void talk(int frames, int first = 1) {
+    for (int i = 0; i < frames; ++i) {
+      std::vector<int16_t> s(640, static_cast<int16_t>(first + i));
+      r.app.on_mic_samples(s.data(), s.size());
+      r.advance(40);
+    }
+  }
+};
+
+}  // namespace
+
+TEST("mic opus: offered with an encoder, on a direct connection only") {
+  for (int c = 0; c < 3; ++c) {
+    OpusRig o(false);
+    if (c == 1) o.r.hal.mic_encoder = nullptr;
+    if (c == 2) o.r.fake.via_phone = true;  // the relay encodes for its own hop
+    o.r.app.begin();
+    o.r.app.on_network(true);
+    o.r.advance(1000);
+    o.r.app.on_transport_open();
+    const Value* hello = o.r.fake.last("hello");
+    CHECK(hello != nullptr);
+    if (!hello) return;
+    const Value& mic = (*hello)["caps"]["mic"];
+    CHECK_EQ(mic["format"].as_string(), std::string("pcm16"));  // what an older server reads
+    CHECK_EQ(mic["formats"].size(), size_t(c == 0 ? 2 : 0));
+  }
+}
+
+TEST("mic opus: a recording goes as one packet per frame once Hermes asks for it") {
+  for (bool buffered : {false, true}) {
+    OpusRig o(buffered);
+    o.online();
+    o.r.app.on_button(hg::Button::Talk, true);
+    o.talk(12);
+    std::vector<int16_t> part(100, 99);
+    o.r.app.on_mic_samples(part.data(), part.size());
+    o.r.app.on_button(hg::Button::Talk, false);
+    o.r.advance(20);
+    const Value* start = o.r.fake.last("audio.start");
+    CHECK(start && (*start)["format"].as_string() == "opus");
+    CHECK(o.r.fake.last("audio.end") != nullptr);
+    CHECK_EQ(o.r.fake.sent_binary.size(), size_t(13));
+    CHECK_EQ(o.enc.samples, size_t(640));  // the last, part frame is whole too
+    for (size_t i = 0; i < o.r.fake.sent_binary.size(); ++i) {
+      const auto& f = o.r.fake.sent_binary[i];
+      CHECK_EQ(f.size(), size_t(7));
+      CHECK_EQ(int(f[2]), int(i));  // sequence
+      CHECK_EQ(int(f[4]), int(i));  // packet
+      CHECK_EQ(int(f[5]), i < 12 ? int(i) + 1 : 99);
+      CHECK_EQ(int(f[6]), i < 12 ? int(i) + 1 : 0);  // padded with silence
+    }
+  }
+}
+
+TEST("mic opus: PCM16 without the server's word, or when the encoder can't start") {
+  for (bool refuse : {false, true}) {
+    OpusRig o(true);
+    o.enc.refuse = refuse;
+    if (refuse) o.online();
+    else o.r.bring_online(true);
+    o.r.app.on_button(hg::Button::Talk, true);
+    o.talk(3);
+    CHECK_EQ((*o.r.fake.last("audio.start"))["format"].as_string(), std::string("pcm16"));
+    CHECK_EQ(o.r.fake.sent_binary.size(), size_t(3));
+    CHECK_EQ(o.r.fake.sent_binary[0].size(), size_t(4 + 1280));
+    CHECK_EQ(o.enc.encodes, 0);
+  }
+}
+
+TEST("mic opus: a packet the link refuses is sent again as it was, not encoded twice") {
+  OpusRig o(true);
+  o.online();
+  o.r.app.on_button(hg::Button::Talk, true);
+  o.talk(2);
+  o.r.fake.refuse_binary = true;
+  o.talk(5, 3);
+  CHECK_EQ(o.enc.encodes, 3);  // one waits; the rest stay in the recording
+  o.r.fake.refuse_binary = false;
+  o.talk(3, 8);
+  o.r.app.on_button(hg::Button::Talk, false);
+  o.r.advance(50);
+  CHECK_EQ(o.r.fake.sent_binary.size(), size_t(10));
+  for (size_t i = 0; i < o.r.fake.sent_binary.size(); ++i) {
+    CHECK_EQ(int(o.r.fake.sent_binary[i][4]), int(i));
+    CHECK_EQ(int(o.r.fake.sent_binary[i][5]), int(i) + 1);
+  }
+  CHECK(o.r.fake.last("audio.end") != nullptr);
+}
+
+TEST("mic opus: a recording held through a lost connection is encoded afresh, a few frames a tick") {
+  OpusRig o(true);
+  o.online();
+  o.r.app.on_button(hg::Button::Talk, true);
+  o.talk(20);
+  o.r.fake.refuse_binary = true;
+  o.talk(1, 21);  // its packet waits when the connection goes
+  o.r.fake.refuse_binary = false;
+  o.r.fake.sent_binary.clear();
+  o.reconnect();
+  o.r.app.tick();
+  CHECK_EQ(o.enc.begins, 2);
+  CHECK(o.r.fake.sent_binary.size() > 0 && o.r.fake.sent_binary.size() <= 8);
+  o.r.app.on_button(hg::Button::Talk, false);
+  CHECK(!o.r.fake.last("audio.end"));  // not before the rest of it
+  o.r.advance(100);
+  CHECK_EQ(o.r.fake.sent_binary.size(), size_t(21));
+  for (size_t i = 0; i < o.r.fake.sent_binary.size(); ++i) {
+    CHECK_EQ(int(o.r.fake.sent_binary[i][4]), int(i));
+    CHECK_EQ(int(o.r.fake.sent_binary[i][5]), int(i) + 1);
+  }
+  CHECK(o.r.fake.last("audio.end") != nullptr);
+}
+
+TEST("mic opus: a frame that can't be encoded is skipped and counted") {
+  for (bool buffered : {false, true}) {
+    OpusRig o(buffered);
+    o.online();
+    o.r.app.on_button(hg::Button::Talk, true);
+    o.talk(10);
+    o.enc.fail = true;
+    o.talk(1, 11);
+    o.enc.fail = false;
+    o.talk(2, 12);
+    CHECK_EQ(o.r.fake.sent_binary.size(), size_t(12));
+    CHECK_EQ(int(o.r.fake.sent_binary[9][2]), 9);
+    CHECK_EQ(int(o.r.fake.sent_binary[10][2]), 11);  // the server sees the gap
+    o.r.app.on_button(hg::Button::Talk, false);
+    o.r.advance(20);
+    CHECK(o.r.fake.last("audio.end") != nullptr);
+  }
+}

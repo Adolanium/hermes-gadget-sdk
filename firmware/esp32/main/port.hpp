@@ -879,7 +879,7 @@ class OpusSpeakerDecoder final : public hg::AudioDecoder {
   uint32_t rate_ = 0;
 };
 
-// Opus mic audio for the phone relay (port_opus.cpp): mono, VoIP, 24 kbps VBR.
+// Opus mic audio for the app and the phone relay (port_opus.cpp): mono, VoIP, 24 kbps VBR.
 // The app task waits for the hg-opus worker, whose stack holds libopus's alloca scratch.
 class OpusMicEncoder final : public hg::AudioEncoder {
  public:

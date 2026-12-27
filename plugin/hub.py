@@ -166,6 +166,12 @@ class ActionError(RuntimeError):
     pass
 
 
+def _formats(cap: Any) -> list[str]:
+    formats = cap.get("formats") if isinstance(cap, dict) else None
+    names = [f for f in formats if isinstance(f, str)] if isinstance(formats, list) else []
+    return names if "pcm16" in names else ["pcm16", *names]
+
+
 @dataclass
 class _Upload:
     id: str
@@ -177,6 +183,8 @@ class _Upload:
     gaps: int = 0
     truncated: bool = False
     interpret: bool = False  # recorded in interpreter mode: never an utterance to answer
+    decoder: opus.Decoder | None = None  # the frames are Opus packets
+    undecoded: int = 0
 
 
 @dataclass
@@ -434,10 +442,12 @@ class DeviceSession:
     @property
     def speaker_formats(self) -> list[str]:
         """Speaker audio formats the device decodes; PCM16 always."""
-        spk = self.caps.get("speaker") or {}
-        formats = spk.get("formats") if isinstance(spk, dict) else None
-        names = [str(f) for f in formats if isinstance(f, str)] if isinstance(formats, list) else []
-        return names if "pcm16" in names else ["pcm16", *names]
+        return _formats(self.caps.get("speaker"))
+
+    @property
+    def mic_formats(self) -> list[str]:
+        """Microphone audio formats the device can send; PCM16 always."""
+        return _formats(self.caps.get("mic"))
 
     @property
     def speaker_rate(self) -> int:
@@ -1156,6 +1166,7 @@ class DeviceHub:
         ssl_context=None,
         max_utterance_s: float = 60.0,
         opus_bitrate: int = 24000,
+        mic_opus: bool = True,
     ):
         self.store = store
         self.delegate = delegate
@@ -1165,6 +1176,7 @@ class DeviceHub:
         self.ssl_context = ssl_context
         self.max_utterance_s = max_utterance_s
         self.opus_bitrate = max(0, int(opus_bitrate))  # 0 = always PCM16
+        self.mic_opus = mic_opus  # recordings as Opus from devices that offer it
         self.sessions: dict[str, DeviceSession] = {}
         self.loop: asyncio.AbstractEventLoop | None = None
         self._server = None
@@ -1356,6 +1368,8 @@ class DeviceHub:
             if (isinstance(face, ProfileFace) and session.paired and hello.get("face") == face.hash
                     and session.device_profile == named and face.valid()):
                 welcome["face"] = face.hash
+            if self.mic_opus and "opus" in session.mic_formats and opus.available():
+                welcome["mic"] = {"format": "opus"}
             await session.send_json(protocol.message("welcome", **welcome))
             session.welcomed = True
             session.unpaired_reason = None  # the welcome clears it on the device; on_ready sends it again
@@ -1441,16 +1455,22 @@ class DeviceHub:
         session.end_playback("interrupted")
         await session.stop_audio()
         fmt = msg.get("format", "pcm16")
-        if fmt != "pcm16":
-            await session.send_notice(f"Unsupported audio format {fmt!r}")
-            return
         rate = int(msg.get("rate") or 16000)
         if not 4000 <= rate <= 48000:
             await session.send_notice(f"Unsupported sample rate {rate}")
             return
+        decoder = None
+        if fmt == "opus" and opus.available():
+            try:
+                decoder = opus.Decoder(rate)
+            except (RuntimeError, ValueError) as exc:
+                log.warning("device %s: %s", session.device_id, exc)
+        if fmt != "pcm16" and decoder is None:
+            await session.send_notice(f"Unsupported audio format {fmt!r}")
+            return
         session._upload = _Upload(
             id=str(msg.get("id") or ""), stream=int(msg.get("stream") or 0), rate=rate, started=time.monotonic(),
-            interpret=msg.get("interpret") is True)
+            decoder=decoder, interpret=msg.get("interpret") is True)
         _note(session, state="listening", heard="", reply="", status="")
         resent = msg.get("resent")
         if isinstance(resent, int) and resent > 0:
@@ -1471,7 +1491,14 @@ class DeviceHub:
         if room <= 0:
             up.truncated = True
             return
-        up.pcm += frame.payload[:room]
+        payload = frame.payload
+        if up.decoder is not None:
+            try:
+                payload = up.decoder.decode(payload)
+            except ValueError:
+                up.undecoded += 1
+                return
+        up.pcm += payload[:room]
 
     async def _h_audio_end(self, session: DeviceSession, msg: dict) -> None:
         up = session._upload
@@ -1480,6 +1507,8 @@ class DeviceHub:
             up = None  # an end for a stream this session never started still settles the device
         if up is not None and up.gaps:
             log.debug("[%s] utterance had %d sequence gaps", session.device_id, up.gaps)
+        if up is not None and up.undecoded:
+            log.warning("device %s: %d frames of recording %s were not Opus", session.device_id, up.undecoded, up.id)
         seconds = audio.duration_s(bytes(up.pcm), up.rate) if up is not None else 0.0
         if up is None or seconds < MIN_UTTERANCE_S:
             # An empty-id turn.end settles the device; without it the device waits on "Sending..." for minutes.

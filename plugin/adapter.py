@@ -275,6 +275,8 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         # Speaker audio as Opus at this bitrate for devices that decode it; 0 keeps PCM16.
         opus_bitrate = extra.get("opus_bitrate")
         self._opus_bitrate = 24000 if opus_bitrate in (None, "") else int(opus_bitrate)
+        # Recordings as Opus from devices that can send it; false keeps PCM16.
+        self._mic_opus = _flag(extra.get("mic_opus"), True)
         self._speak_replies = _flag(extra.get("speak_replies"), True)
         # False: whole-file speech only. Hermes gives streamed speech 10 s after the reply's text to finish,
         # then aborts it, which cuts off a long reply from a provider that synthesizes slower than that.
@@ -367,7 +369,8 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
         self._hub = DeviceHub(
             self._store, self, host=self._host, port=self._port, path=self._path,
             access_token=self._access_token, heartbeat_s=self._heartbeat_s, ssl_context=ssl_ctx,
-            max_utterance_s=self._max_utterance_s, opus_bitrate=self._opus_bitrate)
+            max_utterance_s=self._max_utterance_s, opus_bitrate=self._opus_bitrate,
+            mic_opus=self._mic_opus)
         try:
             await self._hub.start()
         except OSError as exc:

@@ -17,7 +17,7 @@ This is the contract between a device and the gadget plugin running inside the H
   | 2      | u16 LE | sequence number (wraps)             |
   | 4      | ...  | payload                               |
 
-  - Audio payload: mono PCM16, little-endian, at the rate announced by `audio.start`.
+  - Audio payload: mono PCM16, little-endian, at the rate announced by `audio.start`, or one Opus packet when its `format` is `opus`.
   - Image payload: RGB565, little-endian, row-major. Each chunk continues where the previous one stopped.
   - Firmware payload: the next bytes of the image; see [Firmware updates](#firmware-updates).
   - Face payload: a colour face's RGB565, as for images; see [Faces](#faces).
@@ -67,6 +67,7 @@ Because the id is derived from the key, nobody can claim another device's id wit
 ```
 
 - Every `caps` member is optional. A device without a speaker omits `speaker`, and the server then never sends it audio.
+- `caps.mic.formats` (`["pcm16", "opus"]`) lists the formats the device can send recordings in. `format` stays `"pcm16"` for servers that predate the list. The device sends PCM16 unless the `welcome` asks for another. See [Audio from the device](#audio-from-the-device).
 - `caps.speaker.formats` (`["pcm16", "opus"]`) lists the speaker audio formats the device decodes. `format` stays `"pcm16"` for servers that predate the list, and PCM16 is always accepted. See [Audio to the device](#audio-to-the-device).
 - `caps.speaker.buffer_ms` (`4096`) is how much reply audio, in milliseconds, the device can hold before it plays it. The server then sends audio further ahead of real time, which keeps playback smooth on a link whose delay varies, such as a phone hotspot. It is optional: without it the server keeps its default lead. See [Audio to the device](#audio-to-the-device).
 - `caps.ota` (`{"max_size": 2031616}`) means the device installs firmware updates over this connection, up to `max_size` bytes.
@@ -123,6 +124,8 @@ If authentication fails, the server sends `{"type": "error", "code": "auth_faile
 ```
 
 `name` is optional and goes only to a paired device: the name the device greets with in place of "Hermes" ("Hi, I'm Fuchur"). The Hermes plugin sends the display name of the default profile, else its Desktop Bots title (`ui_meta['hermes-bots'].title` in `profile.yaml`), normalized to NFC, adapted to the advertised display charset and limited to 24 characters. If neither name is available or the lookup takes longer than 200 ms, the device keeps its built-in greeting. For a device a gadget route sends to another profile, it is that profile's name, once that profile has approved the device. A device that switches profiles still gets the default profile's name here and greets another profile by its name in `profiles`. The device drops the name on `unpaired` and on a welcome without it; `paired` carries it again (see [Pairing](#pairing)). A renamed profile shows at the device's next connection. Older firmware ignores it.
+
+`mic` is optional and goes only to a device that sent `caps.mic.formats`: the format the server would like recordings in, such as `{"format": "opus"}`. Without it the device sends PCM16; older firmware ignores it. See [Audio from the device](#audio-from-the-device).
 
 ### Pairing
 
@@ -226,6 +229,17 @@ The Hermes plugin makes a profile's thumbnail from its `gadget-face.bin` (the id
 - Utterances shorter than 0.25 s are dropped with a `notice`, and the server then sends a `turn.end` with an empty `turn` and outcome `cancelled`, so the device stops waiting.
 - A device may send a recording again after a lost connection, on the new connection and on a new `stream`, with the same `id`. Its `audio.start` then carries `"resent": 1` (how many times it was sent again) and `"age_ms"` (how long ago the recording began). Its frames arrive faster than real time. A server assembles an utterance by stream whatever the pace, so these fields are informational: the reference hub logs them, and older hubs ignore them.
 - The server caps an utterance at `max_utterance_s` (60 s by default).
+
+### Audio from the device
+
+A recording is `audio.start`, binary frames on channel 1 with its `stream`, then `audio.end`. Its `format` is `"pcm16"` (little-endian mono samples) or, when the device lists `"opus"` in `caps.mic.formats` and this connection's `welcome` carried `"mic": {"format": "opus"}`, `"opus"`: each binary frame is then one Opus packet, mono, at `rate`, holding 40 ms. The last packet is padded with silence. At 24 kbps that is about a tenth of PCM16 at 16 kHz.
+
+- The device may still send any recording as PCM16, for example when its encoder can't start. The server reads the format from each `audio.start`.
+- A recording sent again after a lost connection is encoded from the start, on its new stream. Each stream needs a new decoder.
+- The server drops a packet it can't decode and keeps the rest.
+- Over the [phone relay](#relay-over-bluetooth) the device doesn't offer `formats`: the relay carries Opus on the Bluetooth hop, and the phone passes PCM16 on.
+
+The plugin asks for Opus when the host has libopus, unless `mic_opus: false` is set. The reference firmware offers it on builds with `CONFIG_HG_MIC_OPUS`: by default the boards with PSRAM and 4 MB app slots (`partitions-16mb.csv`), because libopus's encoder takes about 100 KB of flash.
 
 ### Server → device
 
