@@ -22,6 +22,15 @@ int64_t whole_in(const json::Value& v, int64_t lo, int64_t hi) {
   return static_cast<double>(n) == d ? n : -1;
 }
 
+// The time `seconds` after `t`, for a deadline compared as a signed difference: one further off than
+// half the clock's range would read as past, so a server's longer time counts as about 23 days.
+// Never 0, which means no deadline.
+uint32_t after_seconds(uint32_t t, double seconds) {
+  constexpr double kMost = 2000000;
+  const uint32_t at = t + static_cast<uint32_t>(std::min(seconds, kMost) * 1000);
+  return at ? at : 1;
+}
+
 // A face.start band, [first row, rows], into `out`; absent leaves it with no rows. False when it is not
 // two whole numbers inside a px-row face.
 bool band_in(const json::Value& v, int px, mascot::Band& out) {
@@ -1384,7 +1393,12 @@ void App::h_audio_start(const json::Value& m) {
   wake_display();
   if (settings_open()) close_settings();
   if (!hal_.speaker || recording_unsent()) return;
-  uint32_t rate = static_cast<uint32_t>(m["rate"].as_int(profile_.speaker_rate));
+  const int64_t rate_in = m["rate"].as_int(profile_.speaker_rate);
+  if (rate_in < 8000 || rate_in > 48000) {  // a speaker's clock can't be set to it
+    log(LogLevel::Warn, "unsupported audio rate");
+    return;
+  }
+  const auto rate = static_cast<uint32_t>(rate_in);
   const std::string_view format = m["format"].str_or("pcm16");
   const bool decoded = hal_.speaker_decoder && format == hal_.speaker_decoder->format();
   if (format != "pcm16" && !decoded) {
@@ -1517,7 +1531,7 @@ void App::h_display(const json::Value& m) {
   }
   double ttl = m["ttl_s"].as_number(kDefaultCardMs / 1000.0);
   overlay_ = Overlay::Card;
-  overlay_until_ = ttl <= 0 ? 0 : now() + static_cast<uint32_t>(ttl * 1000);
+  overlay_until_ = ttl <= 0 ? 0 : after_seconds(now(), ttl);
 }
 
 // A full snapshot: it replaces what the dashboard showed. Unlike a card it doesn't
@@ -1645,7 +1659,7 @@ void App::h_image_start(const json::Value& m) {
   ui_->flush(l.main_y, l.main_y + l.main_h);
   overlay_ = Overlay::Image;
   double ttl = m["ttl_s"].as_number(30);
-  overlay_until_ = ttl <= 0 ? 0 : now() + static_cast<uint32_t>(ttl * 1000);
+  overlay_until_ = ttl <= 0 ? 0 : after_seconds(now(), ttl);
 }
 
 void App::h_image_end(const json::Value& m) {
@@ -1665,7 +1679,7 @@ void App::h_prompt(const json::Value& m) {
   prompt_text_ = m["text"].as_string();
   prompt_since_ = now();
   double ttl = m["ttl_s"].as_number(0);
-  prompt_until_ = ttl <= 0 ? 0 : now() + static_cast<uint32_t>(ttl * 1000);
+  prompt_until_ = ttl <= 0 ? 0 : after_seconds(now(), ttl);
   // The question goes first: a showing alarm steps back and rings again once the question is gone.
   if (alarm_) {
     dismiss_alarm();
@@ -1738,7 +1752,7 @@ void App::h_choice(const json::Value& m) {
   choice_drag_first_ = -1;  // a drag of the choice before moves nothing here
   choice_front_ = false;  // update_model starts the press guard when it shows
   double ttl = m["ttl_s"].as_number(0);
-  choice_until_ = ttl <= 0 ? 0 : now() + static_cast<uint32_t>(ttl * 1000);
+  choice_until_ = ttl <= 0 ? 0 : after_seconds(now(), ttl);
   if (alarm_) {  // as for a question: the alarm rings again once the choice is gone
     dismiss_alarm();
     timer_due_ = true;
@@ -1880,7 +1894,7 @@ void App::h_diag(const json::Value& m) {
 void App::h_notice(const json::Value& m) {
   notice_ = m["text"].as_string();
   double ttl = m["ttl_s"].as_number(8);
-  notice_until_ = now() + static_cast<uint32_t>(std::max(1.0, ttl) * 1000);
+  notice_until_ = after_seconds(now(), std::max(1.0, ttl));
 }
 
 void App::h_error(const json::Value& m) {

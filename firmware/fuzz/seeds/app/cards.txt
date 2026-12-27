@@ -1,0 +1,9 @@
+{"type":"challenge","nonce":"bm9uY2U=","enrolled":false}
+{"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"language":"en","profile":"default","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]}
+{"type":"display","id":"build","title":"Build","body":"Compiling","ttl_s":0,"items":["core","simulator"],"progress":40}
+t20
+{"type":"notice","text":"Saved"}
+{"type":"error","code":"busy","message":"Try again"}
+t20
+{"type":"display","title":"Shopping","body":"Milk, eggs, bread","ttl_s":2}
+t300

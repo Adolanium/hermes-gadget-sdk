@@ -1,0 +1,13 @@
+{"type":"challenge","nonce":"bm9uY2U=","enrolled":false}
+{"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"language":"en","profile":"default","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]}
+{"type":"prompt","id":"p1","title":"Run command?","text":"rm -rf build","ttl_s":60}
+t150
+kTt
+{"type":"prompt.close","id":"p1"}
+{"type":"choice","id":"c1","title":"Which list?","options":["Groceries","Hardware","Pharmacy"],"ttl_s":60}
+t150
+kDd
+t5
+kTt
+{"type":"choice.close","id":"c1"}
+t20

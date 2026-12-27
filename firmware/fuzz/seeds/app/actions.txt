@@ -1,0 +1,14 @@
+{"type":"challenge","nonce":"bm9uY2U=","enrolled":false}
+{"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"language":"en","profile":"default","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]}
+{"type":"action","id":"x1","name":"speaker.volume","args":{"percent":40}}
+{"type":"action","id":"x2","name":"face.set","args":{"expression":"happy","seconds":10}}
+{"type":"action","id":"x3","name":"timer.set","args":{"seconds":1,"label":"Tea"}}
+{"type":"action","id":"x4","name":"screen.brightness","args":{"percent":50}}
+{"type":"action","id":"x5","name":"missing","args":{}}
+{"type":"ping"}
+{"type":"diag","id":"d1"}
+{"type":"interpret","on":true,"a":"en","b":"es"}
+t200
+kCc
+{"type":"interpret","on":false}
+t20

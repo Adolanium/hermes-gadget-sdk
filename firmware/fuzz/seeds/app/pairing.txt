@@ -1,0 +1,8 @@
+{"type":"challenge","nonce":"bm9uY2U=","enrolled":false}
+{"type":"welcome","session":"s1","heartbeat_s":20,"paired":false}
+{"type":"pairing","code":"ABCD2345","command":"hermes pairing approve gadget ABCD2345"}
+t20
+{"type":"unpaired","reason":"routed"}
+t20
+{"type":"paired","name":"Hermes"}
+t50
