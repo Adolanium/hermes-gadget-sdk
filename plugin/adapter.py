@@ -1125,6 +1125,7 @@ class GadgetAdapter(BasePlatformAdapter, HubDelegate):
                 "connected_at": session.connected_at,
                 "battery": live_status.battery(session.sensors),
                 "sensors_at": session.sensors_at or None,
+                "timing": session.timer.summary(),
             }
         return devices
 

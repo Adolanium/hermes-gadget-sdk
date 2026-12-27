@@ -299,6 +299,33 @@ def _cmd_diag(args) -> None:
     print(f"Saved the report to {path}. Attach it when you open an issue.")
 
 
+def _cmd_timing(args) -> None:
+    from . import status, timing
+
+    store = _store()
+    live = status.read(store.path.parent)
+    if not live["running"]:
+        sys.exit("The gateway isn't running, or hasn't written its status yet. Start it with: hermes gateway run")
+    wanted = None
+    if args.device:
+        wanted = _match(store, args.device)
+        if wanted is None:
+            sys.exit(1)
+    shown = 0
+    for device_id, rec in sorted(live["devices"].items()):
+        if wanted not in (None, device_id):
+            continue
+        shown += 1
+        got = rec.get("timing")
+        turns = [t for t in got.get("turns") or [] if isinstance(t, dict)] if isinstance(got, dict) else []
+        print(f"{rec.get('name') or device_id} ({device_id})")
+        print(timing.table(turns) if turns else "No turns since it connected.")
+        print()
+    if not shown:
+        sys.exit("No gadget is connected." if wanted is None else "That gadget isn't connected right now.")
+    print("Seconds. All but recording and upload lag count from the end of the recording.")
+
+
 def _cmd_interpret(args) -> None:
     """Turn a connected gadget into an interpreter between two languages, or back."""
     from .desk import Desk
@@ -527,6 +554,8 @@ def setup_argparse(parser) -> None:
     diag = subs.add_parser("diag", help="Save a connected gadget's diagnostics report, without a USB cable")
     diag.add_argument("device", help="Device id or name")
     diag.add_argument("--out", help="Where to save it (default: hermes-gadget-diag-<device>-<time>.txt here)")
+    timed = subs.add_parser("timing", help="Show how long each stage of a gadget's last turns took")
+    timed.add_argument("device", nargs="?", help="Device id or name (default: every connected gadget)")
     interp = subs.add_parser("interpret", help="Make a gadget interpret between two languages: it says and shows "
                                                "each thing said to it in the other one")
     interp.add_argument("device", help="Device id or name")
@@ -569,7 +598,7 @@ def setup_argparse(parser) -> None:
 
 
 _COMMANDS = {"devices": _cmd_devices, "ls": _cmd_devices, "forget": _cmd_forget, "info": _cmd_info,
-             "pair": _cmd_pair, "update": _cmd_update, "diag": _cmd_diag, "tile": _cmd_tile, "widget": _cmd_widget, "interpret": _cmd_interpret, "bot-chat": _cmd_bot_chat}
+             "pair": _cmd_pair, "update": _cmd_update, "diag": _cmd_diag, "timing": _cmd_timing, "tile": _cmd_tile, "widget": _cmd_widget, "interpret": _cmd_interpret, "bot-chat": _cmd_bot_chat}
 
 
 def handle(args) -> None:

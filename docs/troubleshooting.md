@@ -42,6 +42,27 @@
 | Screen freezes while voice, Wi-Fi and touch keep working | [Save a board report](#save-a-board-report). `LCD transfer timed out` in its log means the panel's SPI transfer did not finish; the screen resumes by itself if it does. `LCD transfer failed` stops the screen until the board restarts. Restart the board and send the report with a bug report |
 | Touch stops responding | [Save a board report](#save-a-board-report) while touch is still dead. Its `touch` section tells the causes apart. A `task_ms_ago` above about 1000 means the touch task stopped running. A growing `error_streak` and an old `last_read_ms_ago` mean the touch controller stopped answering. `events_dropped`, or `events.dropped`, means the touches were read but the app's event queue was full. In `stacks`, a task's `cpu_pct` is its share of one core since the previous `diag`, so run `diag` once before you reproduce the problem and once after |
 
+## Find what makes a reply slow
+
+On the computer that runs the Hermes gateway:
+
+```bash
+hermes gadget timing kitchen
+```
+
+It lists the gadget's last 20 turns since it connected, one per row, and the median of the ones that succeeded. Leave the name out for every connected gadget. The gateway's log has the same line after each turn. Only times are kept, not what was said.
+
+| Column | Seconds | When it is high |
+|---|---|---|
+| recording | How long you spoke | |
+| upload lag | How much longer the recording took to arrive than to speak | The gadget's link: Wi-Fi signal, a phone hotspot. Empty for a recording sent again after a lost connection |
+| transcript | Until speech-to-text was done | The speech-to-text provider or model |
+| first text | Until the first words of the reply | The model, or tools it ran first |
+| first audio | Until the first sound left for the gadget | The text-to-speech provider. With `stream_speech: false` it waits for the whole reply |
+| done | Until the turn ended | |
+
+All but the first two count from the end of the recording, or from when typed text arrived, so the difference between two columns is what the later stage took.
+
 ## Save a board report
 
 Save the report while the problem is happening, before you turn the board off. A restart keeps the log, but losing power clears it.
