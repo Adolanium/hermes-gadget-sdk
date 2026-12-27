@@ -9,6 +9,7 @@ firmware/core/          Portable device core (C++17), shared by the ESP32 and th
 firmware/sim/           C ABI wrapper the simulator loads (hgsim.dll / libhgsim.so)
 firmware/esp32/         ESP-IDF application and board configurations
 firmware/tests/         Core unit tests (no dependencies)
+firmware/fuzz/          Fuzz targets for the core's parsers and message handling, with their seeds
 site/                   Product homepage, hosted guides, and browser installer (GitHub Pages)
 tests/                  Python tests: plugin units, simulator ↔ hub, adapter on Hermes, gateway E2E
 docs/                   Architecture, protocol, integration, guides
@@ -21,6 +22,7 @@ assets/mascot/          The mascot master image and its attribution
 | Suite | Command | Needs |
 |---|---|---|
 | Core (C++) | `hermes-gadget build-sim --test`, or `ctest --test-dir build/host -C Release` | CMake + compiler |
+| Core with memory-error and undefined-behaviour checks, and fuzzing | `cmake -S firmware -B build/fuzz -DHG_FUZZ=ON` and more: [Sanitizers and fuzzing](#sanitizers-and-fuzzing) | Clang with libFuzzer, or GCC without the fuzzing |
 | Plugin units, simulator ↔ hub, desktop controls | `pytest`, or `pytest -n auto` to run the tests in parallel (pytest-xdist, in the `dev` extra) | Built simulator library; a desktop or Xvfb for window tests; `ffmpeg` for the `gadget_play` decoding tests, which skip without it unless `HG_REQUIRE_FFMPEG=1` |
 | Adapter on real Hermes classes | `HERMES_AGENT_DIR=../hermes-agent ../hermes-agent/.venv/bin/python -m pytest tests/test_adapter_hermes.py tests/test_profile_select_hermes.py tests/test_profile_gateway_hermes.py` | A Hermes checkout and its virtualenv |
 | Full gateway end to end | `HERMES_GADGET_E2E=1 pytest tests/test_gateway_e2e.py` | The above; spawns `hermes gateway run` with a temporary `HERMES_HOME` |
@@ -33,7 +35,7 @@ The Python jobs in `.github/workflows/ci.yml` run under `xvfb-run` so the deskto
 
 A pull request runs only the CI jobs its files can affect. The **Changed areas** job compares the pull request with its base:
 
-- A change under `firmware/` runs the host core tests and builds the boards the diff can affect. `firmware/esp32/tools/ci_boards.py` picks them:
+- A change under `firmware/` runs the host core tests, with and without sanitizers, fuzzes the core for a minute, and builds the boards the diff can affect. `firmware/esp32/tools/ci_boards.py` picks them:
   - a file under `boards/<board>/` selects that board;
   - a changed line inside `#if CONFIG_HG_BOARD_...`, or a line in `Kconfig.projbuild` or an environment in `platformio.ini` that names a board, selects the boards named;
   - any other change to `firmware/core/`, `firmware/drivers/` or `firmware/esp32/main/` is shared code. It selects eight boards: `esp32s3-breadboard`, `esp32s3-touch-amoled-175`, `esp32s3-lcd-154`, `esp32-2432s028-cyd`, `ai-passport`, `crowpanel-p4-101`, `esp-mosaico` and `waveshare-esp32-s31-touch-lcd-4.3c`;
@@ -114,6 +116,32 @@ Almost everything in `firmware/core` can be developed with the simulator and the
 2. Run `hermes-gadget build-sim --test`.
 3. Run `hermes-gadget sim`.
 4. Flash hardware only for driver work in `firmware/esp32/main/port_*.cpp`.
+
+### Sanitizers and fuzzing
+
+The core parses JSON, binary frames and form data that arrive over the network. On a device a read past a buffer or an overflowing conversion often shows as nothing at all, or as a crash far from its cause. Two host builds catch them where they happen:
+
+```bash
+# The core tests with AddressSanitizer and UndefinedBehaviorSanitizer (GCC or Clang)
+cmake -S firmware -B build/san -DHG_SANITIZE=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build/san --parallel && ctest --test-dir build/san --output-on-failure
+
+# The same, and the fuzz targets, for 60 seconds each (Clang with libFuzzer)
+cmake -S firmware -B build/fuzz -DHG_FUZZ=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER=clang
+cmake --build build/fuzz --parallel && firmware/fuzz/run.sh build/fuzz 60
+```
+
+Apple's Clang has the sanitizers but not libFuzzer. On a Mac, use Homebrew's (`brew install llvm`): `-DCMAKE_CXX_COMPILER=/opt/homebrew/opt/llvm/bin/clang++`, and the same for C.
+
+| Target | What it feeds |
+|---|---|
+| `hg_fuzz_json` | The JSON parser. Whatever it accepts must survive being written and read again |
+| `hg_fuzz_frames` | Binary WebSocket frames, the Bluetooth relay's byte stream (split at different places, with the same result), and the Wi-Fi setup form |
+| `hg_fuzz_app` | The whole app against a hostile server: a script of messages, binary frames, key presses, microphone sound, lost connections and passing time. The format is at the top of `firmware/fuzz/fuzz_app.cpp` |
+
+An input that breaks something is saved in `build/fuzz/findings/`; CI keeps it as the `fuzz-findings` artifact. Run it alone with `build/fuzz/hg_replay_<target> <file>`. After the fix, add the file to `firmware/fuzz/seeds/<target>/`: every host build, on every compiler, runs the seeds as part of `ctest`. A new message type needs a line in a seed and in `app.dict`.
+
+These builds check the portable core. Drivers and the ESP-IDF port run only on a board.
 
 ### Measure frame timing
 

@@ -55,9 +55,21 @@ TEST("json: malformed input and excessive nesting are rejected") {
   CHECK(!hg::json::parse("\"unterminated", v));
   CHECK(!hg::json::parse("{} extra", v));
   CHECK(!hg::json::parse("\"\\ud800\"", v));
+  CHECK(!hg::json::parse("1e999", v));  // would be infinity
   std::string deep(40, '[');
   deep += std::string(40, ']');
   CHECK(!hg::json::parse(deep, v));
+}
+
+TEST("json: a number no integer can hold falls back instead of converting") {
+  Value v;
+  CHECK(hg::json::parse(R"([1e300,-1e300,9223372036854775808,-9223372036854775808,4611686018427387904,2.9])", v));
+  CHECK_EQ(v[0].as_int(7), int64_t(7));
+  CHECK_EQ(v[1].as_int(7), int64_t(7));
+  CHECK_EQ(v[2].as_int(7), int64_t(7));  // 2^63: one past the largest
+  CHECK_EQ(v[3].as_int(7), INT64_MIN);
+  CHECK_EQ(v[4].as_int(7), int64_t(4611686018427387904));
+  CHECK_EQ(v[5].as_int(7), int64_t(2));
 }
 
 TEST("json: missing keys and wrong types fall back safely") {

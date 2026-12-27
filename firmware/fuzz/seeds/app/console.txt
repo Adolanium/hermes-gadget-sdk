@@ -1,0 +1,17 @@
+p17
+{"type":"challenge","nonce":"bm9uY2U=","enrolled":false}
+{"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"language":"en","profile":"default","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]}
+>status
+>get
+>set volume 40
+>set language de
+>set name Kitchen
+>settings
+t10
+kDdDdTt
+t10
+>perf on
+>diag
+t10
+kCc
+t10

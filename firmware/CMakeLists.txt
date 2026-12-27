@@ -6,6 +6,26 @@ project(hermes_gadget_firmware CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# Checks for the host build: memory errors and undefined behaviour stop the program
+# (docs/development.md#sanitizers-and-fuzzing). GCC and Clang.
+option(HG_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(HG_FUZZ "Build the libFuzzer targets (Clang with libFuzzer; turns HG_SANITIZE on)" OFF)
+if(HG_SANITIZE OR HG_FUZZ)
+  if(MSVC)
+    message(FATAL_ERROR "HG_SANITIZE and HG_FUZZ need GCC or Clang")
+  endif()
+  # float-cast-overflow is not part of "undefined": a server's number too large for an integer.
+  # The core has no RTTI, which the vptr check needs.
+  add_compile_options(-fsanitize=address,undefined,float-cast-overflow -fno-sanitize=vptr -fno-sanitize-recover=all -fno-omit-frame-pointer -g)
+  add_link_options(-fsanitize=address,undefined,float-cast-overflow)
+endif()
+if(HG_FUZZ)
+  if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+    message(FATAL_ERROR "HG_FUZZ needs Clang with libFuzzer (-DCMAKE_CXX_COMPILER=clang++); Apple's has none")
+  endif()
+  add_compile_options(-fsanitize=fuzzer-no-link)
+endif()
+
 add_subdirectory(core)
 
 # Shared library loaded by the Python simulator host (hermes-gadget sim).
@@ -69,4 +89,29 @@ if(HG_BUILD_TESTS)
     target_include_directories(hg_tailtiny_tests PRIVATE ${HG_WG_REFC} esp32/components/tailtiny/src)
     add_test(NAME hg_tailtiny_tests COMMAND hg_tailtiny_tests)
   endif()
+endif()
+
+# Fuzz targets for the code that reads bytes from outside the device. Every build with tests also
+# runs them over the committed seeds, whatever the compiler; HG_FUZZ makes hg_fuzz_<name> to fuzz.
+if(HG_BUILD_TESTS OR HG_FUZZ)
+  foreach(target json frames app)
+    add_library(hg_fuzz_${target}_code OBJECT fuzz/fuzz_${target}.cpp)
+    target_link_libraries(hg_fuzz_${target}_code PUBLIC hg_core)
+    if(MSVC)
+      target_compile_options(hg_fuzz_${target}_code PRIVATE /utf-8)
+    endif()
+    if(HG_BUILD_TESTS)
+      add_executable(hg_replay_${target} fuzz/replay.cpp $<TARGET_OBJECTS:hg_fuzz_${target}_code>)
+      target_link_libraries(hg_replay_${target} PRIVATE hg_core)
+      add_test(NAME hg_fuzz_${target}_seeds COMMAND hg_replay_${target} ${CMAKE_CURRENT_SOURCE_DIR}/fuzz/seeds/${target})
+    endif()
+    if(HG_FUZZ)
+      add_executable(hg_fuzz_${target} $<TARGET_OBJECTS:hg_fuzz_${target}_code>)
+      target_link_libraries(hg_fuzz_${target} PRIVATE hg_core)
+      target_link_options(hg_fuzz_${target} PRIVATE -fsanitize=fuzzer)
+      if(APPLE)
+        target_sources(hg_fuzz_${target} PRIVATE fuzz/mac_options.cpp)
+      endif()
+    endif()
+  endforeach()
 endif()

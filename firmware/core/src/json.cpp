@@ -108,6 +108,7 @@ class Parser {
     char* end = nullptr;
     double d = std::strtod(buf.c_str(), &end);
     if (end != buf.c_str() + buf.size()) return fail("invalid number");
+    if (!std::isfinite(d)) return fail("number out of range");  // JSON has no way to write it back
     out = Value(d);
     return true;
   }
@@ -226,7 +227,9 @@ class Parser {
 }  // namespace
 
 int64_t Value::as_int(int64_t fallback) const {
-  if (!is_number() || !std::isfinite(num_)) return fallback;
+  // Converting a double outside int64_t's range is undefined. 2^63 is exact as a double.
+  constexpr double kLimit = 9223372036854775808.0;
+  if (!is_number() || !(num_ >= -kLimit && num_ < kLimit)) return fallback;
   return static_cast<int64_t>(num_);
 }
 

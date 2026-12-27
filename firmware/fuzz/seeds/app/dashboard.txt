@@ -1,0 +1,17 @@
+p32
+{"type":"challenge","nonce":"bm9uY2U=","enrolled":false}
+{"type":"welcome","session":"s1","heartbeat_s":20,"paired":true,"language":"en","profile":"default","profiles":[{"id":"default","name":"Hermes"},{"id":"ops","name":"Ops"}]}
+{"type":"dashboard","v":1,"sessions":[{"id":"a","title":"Fix the build","state":"working","detail":"running tests"}],"tiles":[{"id":"office","label":"Office","value":"21.5 C","state":"ok"}]}
+t20
+{"type":"dashboard","v":2,"sessions":[],"tiles":[],"widgets":[{"id":"office","kind":"value","label":"Office","value":"21.5","unit":"C","state":"ok"},{"id":"backup","kind":"progress","label":"Backup","percent":62},{"id":"today","kind":"list","label":"Today","items":["09:00 Standup","11:30 Dentist"]},{"id":"playing","kind":"headline","label":"Now playing","title":"Blue in Green","text":"Miles Davis"}]}
+t20
+kDd
+t20
+kDd
+t20
+kDd
+t20
+kDd
+t20
+kUu
+t20

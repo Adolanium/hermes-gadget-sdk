@@ -12613,6 +12613,27 @@ TEST("app: link_busy is false online and idle, true while recording") {
   CHECK(!r.app.link_busy());
 }
 
+TEST("app: a question with a very long time limit stays instead of expiring at once") {
+  // 30 days in milliseconds is past half the clock's range, where a signed difference reads as past.
+  for (const char* ttl : {"2592000", "1e300"}) {
+    Rig r;
+    r.bring_online(true);
+    r.server(std::string(R"({"type":"prompt","id":"p1","title":"Run it?","text":"make","ttl_s":)") + ttl + "}");
+    r.advance(500);
+    CHECK(r.app.screen() == hg::Screen::Prompt);
+  }
+}
+
+TEST("app: a stream at a rate no speaker runs at is refused") {
+  for (const char* rate : {"0", "-1", "7999", "48001", "1e300"}) {
+    Rig r;
+    r.bring_online(true);
+    r.server(std::string(R"({"type":"audio.start","stream":7,"format":"pcm16","rate":)") + rate + "}");
+    // A number no integer can hold counts as missing: the device's own rate.
+    CHECK_EQ(r.fake.spk_open, std::string(rate) == "1e300");
+  }
+}
+
 namespace {
 
 // One packet per frame: its number since begin(), then its first sample, so a test sees what was
