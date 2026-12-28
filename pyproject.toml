@@ -12,7 +12,7 @@ license = "MIT"
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "LICENSES/*"]
 authors = [{ name = "Hermes Gadget SDK contributors" }]
 dependencies = [
-  "websockets>=13,<17",
+  "websockets>=13,<18",
 ]
 
 [project.optional-dependencies]
