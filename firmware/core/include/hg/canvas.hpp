@@ -16,15 +16,7 @@ constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
 }
 
 // Fast overflow-free RGB565 alpha blend (`alpha` in 0..255; 0 = bg, 255 = fg).
-inline uint16_t rgb565_blend(uint16_t bg, uint16_t fg, uint8_t alpha) {
-  if (alpha == 0 || bg == fg) return bg;
-  if (alpha == 255) return fg;
-  const uint32_t a = (static_cast<uint32_t>(alpha) * 32u + 127u) / 255u;
-  const uint32_t b = (bg | (static_cast<uint32_t>(bg) << 16)) & 0x07E0F81Fu;
-  const uint32_t f = (fg | (static_cast<uint32_t>(fg) << 16)) & 0x07E0F81Fu;
-  const uint32_t res = ((b * (32u - a) + f * a + 0x02008010u) >> 5) & 0x07E0F81Fu;
-  return static_cast<uint16_t>(res | (res >> 16));
-}
+uint16_t rgb565_blend(uint16_t bg, uint16_t fg, uint8_t alpha);
 
 class Canvas {
  public:
@@ -70,7 +62,7 @@ class Canvas {
   static int text_width(std::string_view s, int scale);
   static int line_height(int scale);
 
-  // Proportional 4-bit anti-aliased UI text (Plus Jakarta Sans with CJK/5x7 fallback).
+  // Proportional 2-bit anti-aliased UI text (Plus Jakarta Sans with CJK/5x7 fallback).
   int text_ui(int x, int y, std::string_view s, UiFont font, uint16_t color);
   static int text_ui_width(std::string_view s, UiFont font);
   static int line_height_ui(UiFont font);

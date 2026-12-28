@@ -337,8 +337,11 @@ class Ui {
   // the window mapped and [a, b) the panel rows of the range inside it, then
   // pushes those rows. One call for the whole range when the framebuffer holds
   // the panel.
+  void each_window_fn(int y0, int y1, void (*fn)(void*, int, int), void* ctx);
   template <typename Draw>
-  void each_window(int y0, int y1, Draw&& draw);
+  void each_window(int y0, int y1, Draw&& draw) {
+    each_window_fn(y0, y1, [](void* p, int a, int b) { (*static_cast<Draw*>(p))(a, b); }, &draw);
+  }
   // A canvas over the whole panel (not just the UI area) for the current window.
   Canvas panel_canvas();
   // Sends panel rows [y0, y1) to the display, the edge ring painted over them first.

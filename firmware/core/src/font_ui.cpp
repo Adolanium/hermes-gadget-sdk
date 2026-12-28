@@ -15,25 +15,38 @@ const Face& face(UiFont f) {
   return kFaceMd;
 }
 
-const Glyph* find(const Face& f, char32_t cp) {
-  if (cp > 0xFFFFu || f.count == 0) return nullptr;
-  const uint16_t target = static_cast<uint16_t>(cp);
-  uint16_t lo = 0, hi = f.count;
-  while (lo < hi) {
-    const uint16_t mid = static_cast<uint16_t>(lo + (hi - lo) / 2);
-    if (f.glyphs[mid].cp < target) lo = static_cast<uint16_t>(mid + 1);
-    else hi = mid;
+bool find(const Face& f, char32_t cp, Glyph& out) {
+  if (cp > 0xFFFFu) return false;
+  uint16_t off = 0;
+  if (f.ascii_off && cp >= 0x20u && cp <= 0x7Eu) {
+    off = f.ascii_off[cp - 0x20u];
+  } else {
+    const uint16_t target = static_cast<uint16_t>(cp);
+    uint16_t lo = 0, hi = f.extra_count;
+    while (lo < hi) {
+      const uint16_t mid = static_cast<uint16_t>(lo + (hi - lo) / 2);
+      if (f.extra[mid].cp < target) lo = static_cast<uint16_t>(mid + 1);
+      else hi = mid;
+    }
+    if (lo >= f.extra_count || f.extra[lo].cp != target) return false;
+    off = f.extra[lo].offset;
   }
-  if (lo < f.count && f.glyphs[lo].cp == target) return &f.glyphs[lo];
-  return nullptr;
+  const uint8_t* p = f.data + off;
+  out.w = p[0];
+  out.h = p[1];
+  out.x_off = static_cast<int8_t>(p[2]);
+  out.y_off = static_cast<int8_t>(p[3]);
+  out.x_adv = p[4];
+  out.bits = p + 5;
+  return true;
 }
 
 bool has_all(UiFont f, std::string_view s) {
   if (s.empty()) return false;
   const Face& fc = face(f);
+  Glyph g;
   for (size_t i = 0; i < s.size();) {
-    const char32_t cp = font::next(s, i);
-    if (!find(fc, cp)) return false;
+    if (!find(fc, font::next(s, i), g)) return false;
   }
   return true;
 }

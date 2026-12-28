@@ -7,7 +7,20 @@
 namespace hg::font {
 namespace {
 
-const char* const kGlyphs[95] = {
+// Packs a 35-character ASCII-art literal into 7 bytes (5 bits per row, MSB left)
+// at compile time so the source stays readable while ROM stores 7 B/glyph instead of 36 B + ptr.
+struct Glyph5x7 {
+  uint8_t row[7];
+  constexpr Glyph5x7(const char (&s)[36]) : row{} {
+    for (int r = 0; r < 7; ++r) {
+      uint8_t b = 0;
+      for (int c = 0; c < 5; ++c) b = static_cast<uint8_t>((b << 1) | (s[r * 5 + c] == '#' ? 1 : 0));
+      row[r] = b;
+    }
+  }
+};
+
+constexpr Glyph5x7 kGlyphs[95] = {
     // ' '
     "....." "....." "....." "....." "....." "....." ".....",
     // '!'
@@ -202,7 +215,7 @@ const char* const kGlyphs[95] = {
 
 // Latin-1. An accented capital is the five-row form of its letter under a
 // two-row accent; a small letter is four rows under the accent and a blank row.
-const char* const kLatin1[96] = {
+constexpr Glyph5x7 kLatin1[96] = {
     // U+00A0 no-break space
     "....." "....." "....." "....." "....." "....." ".....",
     // U+00A1 ¡
@@ -398,7 +411,7 @@ const char* const kLatin1[96] = {
 };
 
 // Cyrillic U+0410..U+044F (А..я), same 5x7 grid; letters identical to Latin ones reuse them.
-const char* const kCyrillic[64] = {
+constexpr Glyph5x7 kCyrillic[64] = {
     // U+0410 А
     ".###." "#...#" "#...#" "#####" "#...#" "#...#" "#...#",
     // U+0411 Б
@@ -529,7 +542,7 @@ const char* const kCyrillic[64] = {
     "....." "....." ".####" "#...#" ".####" ".#..#" "#...#",
 };
 // U+0401 Ё, U+0451 ё
-const char* const kYo[2] = {
+constexpr Glyph5x7 kYo[2] = {
     ".#.#." "....." "#####" "#...." "####." "#...." "#####",
     ".#.#." "....." ".###." "#...#" "#####" "#...." ".###.",
 };
@@ -541,13 +554,27 @@ bool drawable(char32_t cp) {
          cp == 0x401 || cp == 0x451 || cjk_glyph(cp) != nullptr;
 }
 
+const uint8_t* glyph_rows(char32_t cp) {
+  if (cp >= 0x20 && cp <= 0x7E) return kGlyphs[cp - 0x20].row;
+  if (cp >= 0xA0 && cp <= 0xFF) return kLatin1[cp - 0xA0].row;
+  if (cp >= 0x410 && cp <= 0x44F) return kCyrillic[cp - 0x410].row;
+  if (cp == 0x401) return kYo[0].row;
+  if (cp == 0x451) return kYo[1].row;
+  return kGlyphs['?' - 0x20].row;
+}
+
 const char* glyph(char32_t cp) {
-  if (cp >= 0x20 && cp <= 0x7E) return kGlyphs[cp - 0x20];
-  if (cp >= 0xA0 && cp <= 0xFF) return kLatin1[cp - 0xA0];
-  if (cp >= 0x410 && cp <= 0x44F) return kCyrillic[cp - 0x410];
-  if (cp == 0x401) return kYo[0];
-  if (cp == 0x451) return kYo[1];
-  return kGlyphs['?' - 0x20];
+  static char bufs[2][kGlyphWidth * kGlyphHeight + 1];
+  static uint8_t slot = 0;
+  char* out = bufs[slot ^= 1];
+  const uint8_t* rows = glyph_rows(cp);
+  for (int r = 0; r < kGlyphHeight; ++r) {
+    for (int c = 0; c < kGlyphWidth; ++c) {
+      out[r * kGlyphWidth + c] = ((rows[r] >> (kGlyphWidth - 1 - c)) & 1) ? '#' : '.';
+    }
+  }
+  out[kGlyphWidth * kGlyphHeight] = '\0';
+  return out;
 }
 
 char32_t next(std::string_view s, size_t& i) {
