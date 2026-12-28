@@ -19,14 +19,14 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 
-// The colours the ring uses (ui.cpp).
-constexpr uint16_t kBg = hg::rgb565(10, 14, 20);
-constexpr uint16_t kAccent = hg::rgb565(242, 179, 61);
-constexpr uint16_t kAccentDim = hg::rgb565(110, 82, 30);
-constexpr uint16_t kGreen = hg::rgb565(61, 214, 140);
-constexpr uint16_t kGreenDim = hg::rgb565(28, 92, 62);
-constexpr uint16_t kDim = hg::rgb565(132, 146, 160);
-constexpr uint16_t kBlue = hg::rgb565(90, 169, 242);
+// The colours the ring uses (ui.hpp hg::theme).
+using hg::theme::kAccent;
+using hg::theme::kAccentDim;
+using hg::theme::kBg;
+using hg::theme::kBlue;
+using hg::theme::kDim;
+using hg::theme::kGreen;
+using hg::theme::kGreenDim;
 
 // A round panel the test renders on, whole-panel (update_ring's path): it records each
 // flush's row range and how many rows went out. With `swap`, the framebuffer holds

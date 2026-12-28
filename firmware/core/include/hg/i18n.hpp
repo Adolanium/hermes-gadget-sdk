@@ -117,6 +117,9 @@ namespace hg::i18n {
   X(Animation,             "Animation") \
   X(AnimationOn,            "On\nThe ring and the Updating screen move.") \
   X(AnimationOff,           "Off\nThe ring and the Updating screen stand still.") \
+  X(FaceStyle,              "Face style") \
+  X(FaceStyleMascot,        "Mascot\nShows the Hermes mascot or profile face.") \
+  X(FaceStyleOrb,           "Orb\nShows a minimal breathing voice orb.") \
   X(SdLog,                  "SD card logging") \
   X(SdLogOn,                "On\nThe log is copied to hermes.log on the microSD card.") \
   X(SdLogOff,               "Off\nNothing is written to the microSD card.") \

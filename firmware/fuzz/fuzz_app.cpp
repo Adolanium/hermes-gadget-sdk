@@ -27,7 +27,7 @@ namespace {
 constexpr size_t kMaxSteps = 200;
 constexpr size_t kImageSlot = 64 * 1024;
 
-struct Device : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Storage, hg::System, hg::Updater {
+struct Device : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Storage, hg::System {
   // System
   uint32_t clock = 1000;
   uint32_t now_ms() override { return clock; }
@@ -104,32 +104,32 @@ struct Device : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stora
   bool busy() const override { return playing; }
   void set_volume(uint8_t percent) override { FUZZ_CHECK(percent <= 100); }
 
-  // The speaker and the updater both have an abort(); either ends what was going on.
-  void abort() override {
-    playing = false;
-    updating = false;
-  }
+  void abort() override { playing = false; }
 
-  // Updater
-  size_t written = 0;
-  bool updating = false;
-  size_t capacity() const override { return kImageSlot; }
-  bool begin(size_t size, std::string&) override {
-    FUZZ_CHECK(size <= kImageSlot);
-    written = 0;
-    return updating = true;
-  }
-  bool write(const uint8_t*, size_t len, std::string&) override {
-    FUZZ_CHECK(updating);
-    written += len;
-    FUZZ_CHECK(written <= kImageSlot);
-    return true;
-  }
-  bool finish(std::string&) override {
-    updating = false;
-    return true;
-  }
-  void restart() override {}
+  // Updater lives on its own subobject so speaker->abort() during OTA setup
+  // does not clear the updater's in-progress flag.
+  struct FakeUpdater : hg::Updater {
+    size_t written = 0;
+    bool updating = false;
+    size_t capacity() const override { return kImageSlot; }
+    bool begin(size_t size, std::string&) override {
+      FUZZ_CHECK(size <= kImageSlot);
+      written = 0;
+      return updating = true;
+    }
+    bool write(const uint8_t*, size_t len, std::string&) override {
+      FUZZ_CHECK(updating);
+      written += len;
+      FUZZ_CHECK(written <= kImageSlot);
+      return true;
+    }
+    bool finish(std::string&) override {
+      updating = false;
+      return true;
+    }
+    void abort() override { updating = false; }
+    void restart() override {}
+  } updater;
 
   hg::Hal hal() {
     hg::Hal h;
@@ -139,7 +139,7 @@ struct Device : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stora
     h.display = this;
     h.mic = this;
     h.speaker = this;
-    h.updater = this;
+    h.updater = &updater;
     return h;
   }
 };

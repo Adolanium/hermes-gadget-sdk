@@ -604,9 +604,9 @@ TEST("app: push-to-talk streams audio and shows the reply") {
 }
 
 TEST("ring: the listening arc grows with the seconds and turns amber in the last 5 s") {
-  constexpr uint16_t kGreen = hg::rgb565(61, 214, 140);
-  constexpr uint16_t kGreenDim = hg::rgb565(28, 92, 62);
-  constexpr uint16_t kAccent = hg::rgb565(242, 179, 61);
+  using hg::theme::kAccent;
+  using hg::theme::kGreen;
+  using hg::theme::kGreenDim;
   Rig r;
   r.fake.make_round(466);
   r.bring_online(true);
@@ -4380,7 +4380,7 @@ TEST("battery indicator: the top band shows the level, colours charging and low,
     m.link = hg::Link::Network;  // a yellow dot, so red and green below come from the battery
     ui.render(m);
     const auto none = top();
-    const uint16_t red = hg::rgb565(242, 95, 92), green = hg::rgb565(61, 214, 140);
+    const uint16_t red = hg::theme::kRed, green = hg::theme::kGreen;
     m.battery = 65;
     ui.render(m);
     CHECK(top() != none);
@@ -6145,7 +6145,7 @@ TEST("dashboard: talking or a question takes over; a lost connection forgets it"
 TEST("dashboard: a session's state shows in its colour, and long lists page") {
   Rig r;
   r.bring_online(true);
-  const uint16_t blue = hg::rgb565(90, 169, 242);
+  const uint16_t blue = hg::theme::kBlue;
   r.server(R"({"type":"dashboard","v":1,"sessions":[{"label":"telegram","state":"idle"}]})");
   tap_cancel(r);
   CHECK(r.app.screen() == hg::Screen::Dashboard);
@@ -10678,7 +10678,7 @@ TEST("camera: a card Hermes sends waits until the mode leaves, and what asks to 
 namespace {
 
 constexpr uint16_t kWhite = 0xFFFF;
-constexpr uint16_t kAccentInk = hg::rgb565(242, 179, 61);
+constexpr uint16_t kAccentInk = hg::theme::kAccent;
 
 hg::DeviceProfile scroll_profile() {
   hg::DeviceProfile p = Rig::profile("ws://hermes.local:8765/gadget");
@@ -12229,7 +12229,7 @@ TEST("interpret: an owner's notice and working-state phrase are gone when the mo
 // --- The profile grid with keys: UP, DOWN and TALK on a board without a touchscreen ----------------
 
 namespace {
-constexpr uint16_t kBarInk = hg::rgb565(24, 31, 42);  // the selected row's colour (ui.cpp kBar)
+constexpr uint16_t kBarInk = hg::theme::kSurfaceHi;  // the selected row's colour (ui.cpp kSurfaceHi)
 
 // A point just inside a grid cell's left edge, half way down it; {-1, -1} when it is not on screen.
 std::pair<int, int> cell_edge(Rig& r, int item) {
@@ -12860,4 +12860,61 @@ TEST("app: image chunks too short for a pixel or past the end are ignored") {
   hg::proto::write_binary_header(pixels.data(), hg::proto::Channel::Image, 9, 3);
   r.app.on_transport_binary(pixels.data(), pixels.size());
   CHECK_EQ(r.fake.flushes, flushes_after_draw);
+}
+
+TEST("face_style: toggles between mascot and minimal orb via console, settings and storage") {
+  Rig r;
+  r.fake.make_round(466);
+  r.bring_online(true);
+  CHECK(!r.app.model().minimal_face);
+  const std::vector<uint16_t> mascot_fb = r.fake.fb;
+
+  // Invalid values are rejected; valid values persist and update the model immediately.
+  CHECK(r.app.console("set face_style neon").rfind("@error", 0) == 0);
+  CHECK_EQ(r.app.console("set face_style orb"), std::string("@ok face_style"));
+  r.advance(120);
+  CHECK(r.app.model().minimal_face);
+  CHECK(r.fake.fb != mascot_fb);
+  CHECK(count_pixels(r.fake, hg::theme::kAccent) > 50);
+
+  // Listening, Thinking and Speaking all render distinct minimal orb frames.
+  r.app.on_button(hg::Button::Talk, true);
+  r.advance(120);
+  CHECK(r.app.screen() == hg::Screen::Listening);
+  CHECK(count_pixels(r.fake, hg::theme::kGreen) > 50);
+  r.app.on_button(hg::Button::Talk, false);
+  r.server(R"({"type":"turn.start","turn":"t1"})");
+  r.advance(120);
+  CHECK(r.app.screen() == hg::Screen::Thinking);
+  CHECK(count_pixels(r.fake, hg::theme::kBlue) > 20);
+  r.server(R"({"type":"audio.start","stream":1,"rate":16000,"format":"pcm16"})");
+  r.server(R"({"type":"turn.end","turn":"t1","outcome":"success"})");
+  r.advance(120);
+  CHECK(r.app.screen() == hg::Screen::Responding);
+  CHECK(count_pixels(r.fake, hg::theme::kAccent) > 50);
+  r.server(R"({"type":"audio.end","stream":1})");
+  r.advance(120);
+
+  // Persists across reboot and can be toggled back from the Settings menu.
+  Rig reboot;
+  reboot.fake.make_round(466);
+  reboot.fake.kv = r.fake.kv;
+  reboot.bring_online(true);
+  CHECK(reboot.app.model().minimal_face);
+  CHECK(reboot.app.open_settings());
+  bool found = false;
+  for (int step = 0; step < 40; ++step) {
+    if (reboot.app.model().detail == "Face style") {
+      found = true;
+      CHECK(reboot.app.model().body.rfind("Orb", 0) == 0);
+      reboot.app.on_button(hg::Button::Talk, true);
+      reboot.app.on_button(hg::Button::Talk, false);
+      CHECK(reboot.app.model().body.rfind("Mascot", 0) == 0);
+      CHECK(!reboot.app.model().minimal_face);
+      break;
+    }
+    reboot.app.on_button(hg::Button::Cancel, true);
+    reboot.app.on_button(hg::Button::Cancel, false);
+  }
+  CHECK(found);
 }

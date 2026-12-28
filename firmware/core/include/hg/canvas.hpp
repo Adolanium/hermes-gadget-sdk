@@ -7,11 +7,16 @@
 #include <string_view>
 #include <vector>
 
+#include "hg/font_ui.hpp"
+
 namespace hg {
 
 constexpr uint16_t rgb565(uint8_t r, uint8_t g, uint8_t b) {
   return static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
 }
+
+// Fast overflow-free RGB565 alpha blend (`alpha` in 0..255; 0 = bg, 255 = fg).
+uint16_t rgb565_blend(uint16_t bg, uint16_t fg, uint8_t alpha);
 
 class Canvas {
  public:
@@ -37,9 +42,13 @@ class Canvas {
   int clip_y1() const { return clip_y1_; }
 
   void pixel(int x, int y, uint16_t color);
+  // Alpha-blends `color` over the existing framebuffer pixel (`alpha` 0..255).
+  void blend_pixel(int x, int y, uint16_t color, uint8_t alpha);
   void fill_rect(int x, int y, int w, int h, uint16_t color);
   void rect(int x, int y, int w, int h, uint16_t color);
+  // Anti-aliased filled rounded rectangle, and 1 px anti-aliased rounded outline.
   void fill_round_rect(int x, int y, int w, int h, int r, uint16_t color);
+  void round_rect(int x, int y, int w, int h, int r, uint16_t color);
   void fill_circle(int cx, int cy, int r, uint16_t color);
   void ring(int cx, int cy, int r, int thickness, uint16_t color);
   // The part of a ring facing right (dir > 0) or left (dir < 0), about +-55 degrees.
@@ -48,10 +57,15 @@ class Canvas {
   // drawn in `color`, clear bits are left untouched.
   void bitmap1(int x, int y, int w, int h, const uint8_t* bits, uint16_t color);
 
-  // Text at an integer scale; returns the x after the last glyph.
+  // Monospace 5x7 / 12x12 CJK text at an integer scale; returns x after last glyph.
   int text(int x, int y, std::string_view s, int scale, uint16_t color);
   static int text_width(std::string_view s, int scale);
   static int line_height(int scale);
+
+  // Proportional 2-bit anti-aliased UI text (Plus Jakarta Sans with CJK/5x7 fallback).
+  int text_ui(int x, int y, std::string_view s, UiFont font, uint16_t color);
+  static int text_ui_width(std::string_view s, UiFont font);
+  static int line_height_ui(UiFont font);
 
   // Copies a w*h RGB565 block (native byte order) into the framebuffer.
   void blit(int x, int y, int w, int h, const uint16_t* src);
@@ -82,5 +96,9 @@ class Canvas {
 // Greedy word wrap to `max_chars` columns. Honours '\n'; breaks words longer
 // than a line.
 std::vector<std::string> wrap_text(std::string_view text, int max_chars);
+
+// Pixel-accurate greedy word wrap and ellipsis truncation for proportional UI text.
+std::vector<std::string> wrap_text_ui(std::string_view text, int max_px, UiFont font);
+std::string fit_ui(std::string_view s, int max_px, UiFont font);
 
 }  // namespace hg

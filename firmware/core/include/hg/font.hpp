@@ -35,6 +35,8 @@ constexpr int kTextRows = HG_CJK_FONT ? 12 : kGlyphHeight;
 // bitmap, font_cjk.hpp); any other code point draws as '?'. Widths and columns
 // count display columns: 1 for narrow code points, 2 for wide ones.
 
+// Packed 5x7 glyph bitmap: kGlyphHeight bytes (5 pixels in bits 4..0, MSB left).
+const uint8_t* glyph_rows(char32_t code_point);
 // Row-major glyph pixels: kGlyphWidth * kGlyphHeight chars, '#' = on.
 const char* glyph(char32_t code_point);
 // True for the code points the font has its own glyph for.

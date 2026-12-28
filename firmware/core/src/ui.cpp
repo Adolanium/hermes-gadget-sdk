@@ -12,21 +12,24 @@
 namespace hg {
 namespace {
 
-// The background on backlit panels; emissive panels use true black (Ui::bg_).
-constexpr uint16_t kBg = rgb565(10, 14, 20);
-constexpr uint16_t kBar = rgb565(24, 31, 42);
-constexpr uint16_t kText = rgb565(232, 238, 242);
-constexpr uint16_t kDim = rgb565(132, 146, 160);
-constexpr uint16_t kFaint = rgb565(52, 62, 76);
-constexpr uint16_t kAccent = rgb565(242, 179, 61);
-constexpr uint16_t kGreen = rgb565(61, 214, 140);
-constexpr uint16_t kBlue = rgb565(90, 169, 242);
-constexpr uint16_t kRed = rgb565(242, 95, 92);
-constexpr uint16_t kYellow = rgb565(242, 201, 76);
-constexpr uint16_t kGreenDim = rgb565(28, 92, 62);
-constexpr uint16_t kBlueDim = rgb565(52, 96, 140);
-constexpr uint16_t kAccentDim = rgb565(110, 82, 30);
-constexpr uint16_t kRedDim = rgb565(122, 44, 44);
+// Warm OLED palette aliases (single source of truth lives in hg::theme in ui.hpp).
+using theme::kAccent;
+using theme::kAccentDim;
+using theme::kAlarmInk;
+using theme::kBg;
+using theme::kBlue;
+using theme::kBlueDim;
+using theme::kBorder;
+using theme::kDim;
+using theme::kFaint;
+using theme::kGreen;
+using theme::kGreenDim;
+using theme::kRed;
+using theme::kRedDim;
+using theme::kSurface;
+using theme::kSurfaceHi;
+using theme::kText;
+using theme::kYellow;
 
 class Hash {
  public:
@@ -52,14 +55,6 @@ class Hash {
  private:
   uint32_t h_ = 2166136261u;
 };
-
-// Columns are code points (font::length), and cuts fall between them.
-std::string fit(std::string_view s, int max_chars) {
-  if (max_chars <= 0) return {};
-  if (static_cast<int>(font::length(s)) <= max_chars) return std::string(s);
-  if (max_chars <= 2) return std::string(s.substr(0, font::prefix(s, static_cast<size_t>(max_chars))));
-  return std::string(s.substr(0, font::prefix(s, static_cast<size_t>(max_chars - 2)))) + "..";
-}
 
 int cols_for(int width_px, int scale) { return width_px / (font::kCellWidth * scale); }
 
@@ -287,6 +282,29 @@ void draw_face(Canvas& c, int x, int y, const mascot::Bitmap& b, const mascot::F
 // a still mascot never triggers a redraw.
 uint32_t hero_anim_key(const UiModel& m) {
   Hash h;
+  if (m.minimal_face) {
+    h.val(true);
+    switch (m.screen) {
+      case Screen::Ready:
+        if (m.animate) h.val(tri(m.frame / 2, 16));
+        break;
+      case Screen::Listening:
+        h.val(m.frame % 12).val(m.level / 10);
+        break;
+      case Screen::Thinking:
+      case Screen::Connecting:
+        if (m.animate) h.val(m.frame % 16);
+        break;
+      case Screen::Updating:
+        if (m.animate) h.val(m.frame % 16);
+        break;
+      case Screen::Responding:
+        if (m.speaking) h.val(m.frame % 8);
+        break;
+      default: break;
+    }
+    return h.get();
+  }
   h.val(mascot_frame(m));
   const mascot::Expression e = expression(m);
   if (e != mascot::Expression::Neutral) h.val(e).val(mark_phase(m));
@@ -332,6 +350,41 @@ uint16_t caption_color(Screen s) {
     case Screen::Error: return kRed;
     default: return kText;
   }
+}
+
+void text_center(Canvas& c, int cx, int y, std::string_view s, UiFont f, uint16_t col) {
+  c.text_ui(cx - Canvas::text_ui_width(s, f) / 2, y, s, f, col);
+}
+
+void text_fit_center(Canvas& c, int cx, int y, std::string_view s, int max_w, UiFont f, uint16_t col) {
+  const std::string t = fit_ui(s, max_w, f);
+  text_center(c, cx, y, t, f, col);
+}
+
+void draw_card_box(Canvas& c, int x, int y, int w, int h, int r, uint16_t fill, uint16_t border) {
+  c.fill_round_rect(x, y, w, h, r, fill);
+  c.round_rect(x, y, w, h, r, border);
+}
+
+void draw_scroll_thumb(Canvas& c, int w, int track_y, int track_h, int rows, int total, int first, int s) {
+  const int thumb_h = std::max(4 * s, track_h * rows / total);
+  const int thumb_y = track_y + (track_h - thumb_h) * first / std::max(1, total - rows);
+  const int sw = std::max(2, s);
+  c.fill_round_rect(w - sw - s, thumb_y, sw, thumb_h, sw / 2, kFaint);
+}
+
+void draw_progress_pill(Canvas& c, int x, int y, int w, int h, int pct, uint16_t track, uint16_t fill) {
+  c.fill_round_rect(x, y, w, h, h / 2, track);
+  const int fw = w * std::clamp(pct, 0, 100) / 100;
+  if (fw > 0) c.fill_round_rect(x, y, std::max(h, fw), h, h / 2, fill);
+}
+
+void clamp_two_lines(std::vector<std::string>& lines, int max_w, UiFont f) {
+  if (lines.size() <= 2) return;
+  std::string rest = lines[1];
+  for (size_t k = 2; k < lines.size(); ++k) rest += " " + lines[k];
+  lines.resize(2);
+  lines[1] = fit_ui(rest, max_w, f);
 }
 
 }  // namespace
@@ -389,13 +442,15 @@ Ui::Ui(Display& display)
   layout_.top_h = panel_.round ? std::max(36, 2 * dot_r + 14 * s) : bar_h;
   layout_.bottom_h = bar_h;
   layout_.title_w = panel_.round ? std::min(w, 120 * s) : w;
-  layout_.header_h = Canvas::line_height(s + 1) + 4 * s;
+  layout_.header_h = std::max(Canvas::line_height(s + 1) + 4 * s, Canvas::line_height_ui(head_font()));
   layout_.main_y = layout_.top_h;
   layout_.main_h = h - layout_.top_h - layout_.bottom_h;
   int margin = 4 * s;
   int content_h = h - layout_.top_h - layout_.header_h - layout_.bottom_h;
-  layout_.body_cols = cols_for(w - 2 * margin, s);
-  layout_.body_rows = std::max(1, (content_h - margin) / Canvas::line_height(s));
+  const UiFont bf = body_font();
+  const int body_lh = Canvas::line_height_ui(bf) + (bf == UiFont::Sm ? 1 : 0);
+  layout_.body_cols = std::max(1, (w - 2 * margin) / std::max(1, Canvas::text_ui_width("m", bf)));
+  layout_.body_rows = std::max(1, (content_h - margin) / body_lh);
 
   // Hero layout: the mascot is sized per screen (see hero_geom).
   layout_.hero_cols = cols_for(w - 4 * s, s);
@@ -456,6 +511,25 @@ Ui::Ui(Display& display)
 
 void Ui::invalidate() { valid_ = false; }
 
+UiFont Ui::small_font() const { return layout_.scale <= 2 ? UiFont::Sm : UiFont::Md; }
+UiFont Ui::body_font() const {
+  if (layout_.scale >= 3) return UiFont::Lg;
+  return (layout_.scale == 2 && info_.height >= 280) ? UiFont::Md : UiFont::Sm;
+}
+UiFont Ui::head_font() const {
+  if (layout_.scale >= 3) return UiFont::Lg;
+  return (layout_.scale == 2 && info_.height >= 280) ? UiFont::Lg : UiFont::Md;
+}
+
+UiFont Ui::display_font(std::string_view text, int max_w, int max_h) const {
+  static constexpr UiFont kOrder[] = {UiFont::DisplayLg, UiFont::DisplaySm, UiFont::Lg, UiFont::Md};
+  for (UiFont f : kOrder) {
+    if ((f == UiFont::DisplayLg || f == UiFont::DisplaySm) && !ui_font::has_all(f, text)) continue;
+    if (Canvas::text_ui_width(text, f) <= max_w && Canvas::line_height_ui(f) <= max_h) return f;
+  }
+  return UiFont::Sm;
+}
+
 Canvas Ui::canvas() {
   // UI row y is panel row y + oy_. The framebuffer holds panel rows starting at
   // frame_origin_, so row y lives at buffer row y + oy_ - frame_origin_, which is
@@ -473,8 +547,7 @@ Canvas Ui::panel_canvas() {
                 rows > 0 ? rows : panel_.height);
 }
 
-template <typename Draw>
-void Ui::each_window(int y0, int y1, Draw&& draw) {
+void Ui::each_window_fn(int y0, int y1, void (*fn)(void*, int, int), void* ctx) {
   // Windows tile the panel, `step` rows at a time (the whole panel when the
   // framebuffer holds it).
   const int win = display_.framebuffer_rows();
@@ -484,7 +557,7 @@ void Ui::each_window(int y0, int y1, Draw&& draw) {
     if (a >= b) continue;
     frame_origin_ = top;
     display_.set_frame_origin(frame_origin_);
-    draw(a, b);
+    fn(ctx, a, b);
     push(a, b);
   }
 }
@@ -660,7 +733,7 @@ void Ui::draw_frame(const UiModel& m) {
       hash_[i] = hashes[i];
     }
     uint32_t stat = Hash().val(m.screen).add(m.headline).add(m.detail).add(m.yes).add(m.no).val(m.caption_lines)
-                        .val(m.name_target).add(m.face ? m.face->hash : std::string()).get();
+                        .val(m.name_target).val(m.minimal_face).add(m.face ? m.face->hash : std::string()).get();
     uint32_t anim = hero_anim_key(m);
     int y0 = y_header, y1 = y_bottom;
     bool redraw = !valid_ || !hero_valid_ || stat != hero_static_;
@@ -716,7 +789,9 @@ void Ui::draw_frame(const UiModel& m) {
 void Ui::draw_top(Canvas& c, const UiModel& m) {
   const int s = layout_.scale;
   const int w = info_.width;
-  c.fill_rect(0, 0, w, layout_.top_h, panel_.round ? bg_ : kBar);
+  const UiFont sf = small_font();
+  const int lh = Canvas::line_height_ui(sf);
+  c.fill_rect(0, 0, w, layout_.top_h, panel_.round ? bg_ : kSurface);
   uint16_t dot = kRed;
   i18n::Msg word = i18n::Msg::LinkOffline;
   switch (m.link) {
@@ -726,30 +801,31 @@ void Ui::draw_top(Canvas& c, const UiModel& m) {
     case Link::Online: dot = kGreen; word = i18n::Msg::LinkOnline; break;
   }
   const char* label = i18n::text(m.lang, word);
-  int ty = s;
+  const int ty = std::max(0, (layout_.top_h - lh) / 2);
   if (panel_.round) {
-    // The settings hold target: a dim label under the link dot, with no bar
-    // behind it. The label line (2r + 4s .. 2r + 13s) fits the band.
+    // Round header: clean AA status dot and whisper-quiet hold label (dimmer off Settings).
     int r = std::max(2, 3 * s / 2 + 1);
     if (m.settings_hold) {
-      const char* control =
-          i18n::text(m.lang, m.screen == Screen::Settings ? i18n::Msg::BackToHermesTarget : i18n::Msg::SettingsTarget);
-      c.text((w - Canvas::text_width(control, s)) / 2, 2 * r + 4 * s, control, s, kDim);
+      const bool in_set = m.screen == Screen::Settings;
+      const char* control = i18n::text(m.lang, in_set ? i18n::Msg::BackToHermesTarget : i18n::Msg::SettingsTarget);
+      text_fit_center(c, w / 2, 2 * r + 3 * s, control, w - 4 * s, sf, in_set ? kDim : rgb565_blend(bg_, kDim, 140));
     }
     c.fill_circle(w / 2, s + r, r, dot);
     return;
   }
-  // The timer's line along the bottom of the bar: the time left in kAccent, the rest dim.
+  // Subtle warm bottom divider on rectangular top bar, or active timer progress line.
   if (m.timer_permille >= 0) {
     const int t = s + 1, filled = w * m.timer_permille / 1000;
     c.fill_rect(0, layout_.top_h - t, filled, t, kAccent);
     c.fill_rect(filled, layout_.top_h - t, w - filled, t, kAccentDim);
+  } else {
+    c.fill_rect(0, layout_.top_h - 1, w, 1, kBorder);
   }
-  const int pad = 3 * s + panel_.corner_inset;
-  int label_w = Canvas::text_width(label, s);
-  int label_x = w - pad - label_w;
-  c.text(label_x, ty, label, s, kDim);
-  int r = std::max(2, 3 * s / 2 + 1);
+  const int pad = 4 * s + panel_.corner_inset;
+  const int label_w = Canvas::text_ui_width(label, sf);
+  const int label_x = w - pad - label_w;
+  c.text_ui(label_x, ty, label, sf, kDim);
+  const int r = std::max(2, s + 1);
   const int dot_x = label_x - 3 * s - r;
   c.fill_circle(dot_x, layout_.top_h / 2, r, dot);
   int title_end = dot_x - r;
@@ -757,22 +833,19 @@ void Ui::draw_top(Canvas& c, const UiModel& m) {
     title_end -= 4 * s + battery_width(m);
     draw_battery(c, m, title_end, layout_.top_h / 2);
   }
-  int title_cols = cols_for(title_end - 3 * s - pad, s);
-  c.text(pad, ty, fit(m.title, title_cols), s, kText);
+  const int max_title_w = std::max(0, title_end - 3 * s - pad);
+  c.text_ui(pad, ty, fit_ui(m.title, max_title_w, sf), sf, kText);
 }
 
 // Round panels: the battery is centred at the top of the panel, above the UI square,
 // just below the edge ring's band plus a small margin, whether a ring shows or not.
 void Ui::draw_round_battery(const UiModel& m) {
   const int s = layout_.scale;
-  const int bh = 7 * s;  // the taller of the icon (5s + 1) and the text (7s)
+  const int bh = std::max(7 * s, Canvas::line_height_ui(small_font()));
   const int hw = (m.battery >= 0 ? battery_width(m) : 0) / 2 + 2 * s;
-  // The glass centre's row, and the circle the strip's top corners must lie in: the band's
-  // inner edge, so the strip stays put as the ring comes and goes.
   const int half = panel_.width / 2;
   const int radius = band_in_;
   int y0 = 0;
-  // The first row where the strip's top corners lie inside that circle.
   while (y0 < oy_ && (half - y0) * (half - y0) + hw * hw > radius * radius) ++y0;
   y0 = std::min(y0 + 3 * s, std::max(0, oy_ - bh));
   const int y1 = std::min<int>(oy_, y0 + bh);
@@ -782,7 +855,6 @@ void Ui::draw_round_battery(const UiModel& m) {
   battery_hash_ = key;
   each_window(0, oy_, [&](int, int) {
     Canvas panel = panel_canvas();
-    // Clear the band the strip can occupy at any level, so a shorter or hidden strip leaves nothing behind.
     panel.fill_rect(0, 0, panel_.width, oy_, bg_);
     if (m.battery >= 0) draw_battery(panel, m, (panel_.width - battery_width(m)) / 2, (y0 + y1) / 2);
   });
@@ -790,22 +862,23 @@ void Ui::draw_round_battery(const UiModel& m) {
 
 int Ui::battery_width(const UiModel& m) const {
   const int s = layout_.scale;
+  const UiFont sf = small_font();
   const int icon = m.battery_icon ? 10 * s : 0;
-  const int text = m.battery_text ? Canvas::text_width(std::to_string(m.battery) + "%", s) : 0;
+  const int text = m.battery_text ? Canvas::text_ui_width(std::to_string(m.battery) + "%", sf) : 0;
   return icon + text + (icon && text ? 2 * s : 0);
 }
 
-// A battery outline with a terminal nub, filled to the level, then the percent.
+// A clean rounded battery outline with a terminal nub, filled to the level, then the percent.
 void Ui::draw_battery(Canvas& c, const UiModel& m, int x, int cy) {
   const int s = layout_.scale;
+  const UiFont sf = small_font();
   if (m.battery_icon) {
     const int bw = 9 * s, bh = 5 * s + 1, t = std::max(1, s / 2);
     const int y = cy - bh / 2;
-    // Charging: a dim green fill under a bright bolt, so it shows at any level.
     const uint16_t fill = m.battery_charging ? kGreenDim : m.battery_low ? kRed : kText;
-    c.fill_rect(x, y, bw, bh, kDim);
-    c.fill_rect(x + t, y + t, bw - 2 * t, bh - 2 * t, panel_.round ? bg_ : kBar);
-    c.fill_rect(x + bw, cy - s, s, 2 * s, kDim);
+    c.fill_round_rect(x, y, bw, bh, std::max(1, s), kDim);
+    c.fill_round_rect(x + t, y + t, bw - 2 * t, bh - 2 * t, std::max(1, s - t), panel_.round ? bg_ : kSurface);
+    c.fill_round_rect(x + bw, cy - s, s, 2 * s, 1, kDim);
     const int inner = bw - 4 * t, inner_h = bh - 4 * t;
     const int level = std::max(m.battery > 0 ? 1 : 0, inner * std::min<int>(m.battery, 100) / 100);
     c.fill_rect(x + 2 * t, y + 2 * t, level, inner_h, fill);
@@ -818,15 +891,14 @@ void Ui::draw_battery(Canvas& c, const UiModel& m, int x, int cy) {
           for (int col = 0; col < 7; ++col)
             if (kBolt[r][col] == '#') c.fill_rect(bx + col * cw, by + r * ch, cw, ch, kGreen);
       } else {
-        c.fill_rect(x + 2 * t, y + 2 * t, inner, inner_h, kGreen);  // too small for a bolt
+        c.fill_rect(x + 2 * t, y + 2 * t, inner, inner_h, kGreen);
       }
     }
     x += 12 * s;
   }
   if (m.battery_text) {
-    // Without the icon, the text itself turns green while charging.
     const uint16_t col = m.battery_charging ? (m.battery_icon ? kDim : kGreen) : m.battery_low ? kRed : kDim;
-    c.text(x, cy - (font::kTextRows * s) / 2, std::to_string(m.battery) + "%", s, col);
+    c.text_ui(x, cy - Canvas::line_height_ui(sf) / 2, std::to_string(m.battery) + "%", sf, col);
   }
 }
 
@@ -851,9 +923,9 @@ void Ui::draw_indicator(Canvas& c, const UiModel& m, int cx, int cy, int r) {
     int x0 = cx - (n * bw + (n - 1) * bw) / 2;
     for (int i = 0; i < n; ++i) {
       int jitter = static_cast<int>((m.frame * 3 + static_cast<uint32_t>(i) * 5) % 7);
-      int pct = std::max(10, level_pct * (4 + jitter) / 10);
-      int bh = std::max(2 * s, std::min(2 * r, 2 * r * pct / 100));
-      c.fill_rect(x0 + i * 2 * bw, cy - bh / 2, bw, bh, color);
+      int pct = std::max(15, level_pct * (4 + jitter) / 10);
+      int bh = std::max(bw, std::min(2 * r, 2 * r * pct / 100));
+      c.fill_round_rect(x0 + i * 2 * bw, cy - bh / 2, bw, bh, bw / 2, color);
     }
   };
 
@@ -875,8 +947,8 @@ void Ui::draw_indicator(Canvas& c, const UiModel& m, int cx, int cy, int r) {
     case Screen::Offline:
     case Screen::Error: {
       c.fill_circle(cx, cy, r, kRed);
-      int tw = Canvas::text_width("!", s);
-      c.text(cx - tw / 2, cy - (7 * s) / 2, "!", s, bg_);
+      const UiFont f = r >= 11 ? body_font() : small_font();
+      c.text_ui(cx - Canvas::text_ui_width("!", f) / 2, cy - Canvas::line_height_ui(f) / 2, "!", f, bg_);
       break;
     }
     case Screen::Pairing:
@@ -904,8 +976,8 @@ void Ui::draw_indicator(Canvas& c, const UiModel& m, int cx, int cy, int r) {
     case Screen::Choice:
     case Screen::Prompt: {
       c.fill_circle(cx, cy, r, kAccent);
-      int tw = Canvas::text_width("?", s);
-      c.text(cx - tw / 2, cy - (7 * s) / 2, "?", s, bg_);
+      const UiFont f = r >= 11 ? body_font() : small_font();
+      c.text_ui(cx - Canvas::text_ui_width("?", f) / 2, cy - Canvas::line_height_ui(f) / 2, "?", f, bg_);
       break;
     }
     case Screen::Dashboard: {
@@ -936,26 +1008,30 @@ void Ui::draw_header(Canvas& c, const UiModel& m) {
   const int s = layout_.scale;
   const int y0 = layout_.top_h;
   const int hh = layout_.header_h;
+  const UiFont hf = head_font();
   c.fill_rect(0, y0, info_.width, hh, bg_);
-  int r = hh / 2 - 2 * s;
+  int r = std::max(3, hh / 2 - 3 * s);
   int cx = 4 * s + r;
   int cy = y0 + hh / 2;
-  draw_indicator(c, m, cx, cy, r);
-  int tx = cx + r + 4 * s;
-  int hs = s + 1;
-  c.text(tx, cy - (font::kTextRows * hs) / 2, fit(m.headline, header_cols()), hs, kText);
-  c.fill_rect(4 * s, y0 + hh - 1, info_.width - 8 * s, 1, kFaint);
+  const bool has_icon = m.screen != Screen::Settings && m.screen != Screen::Setup;
+  if (has_icon) draw_indicator(c, m, cx, cy, r);
+  int tx = has_icon ? cx + r + 4 * s : 4 * s;
+  const std::string head = fit_ui(m.headline, info_.width - tx - 4 * s, hf);
+  c.text_ui(tx, cy - Canvas::line_height_ui(hf) / 2, head, hf, kText);
+  c.fill_rect(4 * s, y0 + hh - 1, info_.width - 8 * s, 1, kBorder);
 }
 
 int Ui::header_cols() const {
-  const int s = layout_.scale, r = layout_.header_h / 2 - 2 * s;
-  return cols_for(info_.width - (4 * s + r + r + 4 * s) - 2 * s, s + 1);  // as draw_header lays it out
+  const int s = layout_.scale, r = std::max(3, layout_.header_h / 2 - 3 * s);
+  const int avail_w = info_.width - (4 * s + 2 * r + 4 * s) - 4 * s;
+  return std::max(1, avail_w / std::max(1, Canvas::text_ui_width("m", head_font())));
 }
 
 int Ui::detail_rows(const UiModel& m) const {
   if (m.detail.empty()) return 0;
   const int rows = layout_.body_rows;
-  int detail = static_cast<int>(wrap_text(m.detail, layout_.body_cols).size());
+  const int avail_w = info_.width - 8 * layout_.scale;
+  int detail = static_cast<int>(wrap_text_ui(m.detail, avail_w, body_font()).size());
   int max_detail = m.body.empty() ? rows : std::min(2, rows - 1);
   return std::max(0, std::min(detail, max_detail));
 }
@@ -963,13 +1039,17 @@ int Ui::detail_rows(const UiModel& m) const {
 int Ui::body_rows(const UiModel& m) const {
   const int rows = layout_.body_rows - detail_rows(m);
   if (!m.body_scale) return rows;
-  // Larger lines share the height the base-size rows had.
-  return rows * Canvas::line_height(layout_.scale) / Canvas::line_height(layout_.scale + m.body_scale);
+  const UiFont bf = body_font();
+  const UiFont big = bf == UiFont::Sm ? UiFont::Md : UiFont::Lg;
+  const int body_lh = Canvas::line_height_ui(bf) + (bf == UiFont::Sm ? 1 : 0);
+  return std::max(1, rows * body_lh / Canvas::line_height_ui(big));
 }
 
 int Ui::body_cols(const UiModel& m) const {
   if (!m.body_scale) return layout_.body_cols;
-  return cols_for(info_.width - 8 * layout_.scale, layout_.scale + m.body_scale);
+  const UiFont bf = body_font();
+  const UiFont big = bf == UiFont::Sm ? UiFont::Md : UiFont::Lg;
+  return std::max(1, (info_.width - 8 * layout_.scale) / std::max(1, Canvas::text_ui_width("m", big)));
 }
 
 void Ui::draw_content(Canvas& c, const UiModel& m) {
@@ -978,7 +1058,9 @@ void Ui::draw_content(Canvas& c, const UiModel& m) {
   const int y0 = layout_.top_h + layout_.header_h;
   const int y1 = info_.height - layout_.bottom_h;
   const int margin = 4 * s;
-  const int lh = Canvas::line_height(s);
+  const UiFont bf = body_font();
+  const UiFont sf = small_font();
+  const int lh = Canvas::line_height_ui(bf) + (bf == UiFont::Sm ? 1 : 0);
   c.fill_rect(0, y0, w, y1 - y0, bg_);
   int y = y0 + margin;
 
@@ -1011,106 +1093,97 @@ void Ui::draw_content(Canvas& c, const UiModel& m) {
   }
 
   if (m.screen == Screen::Boot) {
-    int big = s + 2;
-    const char* name = "HERMES";
-    int cy = (y0 + y1) / 2 - Canvas::line_height(big) / 2;
-    c.text((w - Canvas::text_width(name, big)) / 2, cy, name, big, kAccent);
-    int sy = cy + Canvas::line_height(big);
-    c.text((w - Canvas::text_width("gadget", s)) / 2, sy, "gadget", s, kDim);
-    if (!m.detail.empty()) {
-      std::string d = fit(m.detail, layout_.body_cols);
-      c.text((w - Canvas::text_width(d, s)) / 2, y1 - lh, d, s, kFaint);
-    }
+    const UiFont hf = head_font();
+    int cy = (y0 + y1) / 2 - Canvas::line_height_ui(hf) / 2 - 4 * s;
+    text_center(c, w / 2, cy, "Hermes", hf, kAccent);
+    text_center(c, w / 2, cy + Canvas::line_height_ui(hf) + s, "gadget", sf, kDim);
+    if (!m.detail.empty())
+      text_fit_center(c, w / 2, y1 - Canvas::line_height_ui(sf) - s, m.detail, w - 2 * margin, sf, kFaint);
     return;
   }
 
+  const int text_w = w - 2 * margin - 2 * s;
   int rows = body_rows(m);
   if (!m.detail.empty()) {
     uint16_t dcol = m.screen == Screen::Error || m.screen == Screen::Offline ? kRed : kDim;
     if (m.screen == Screen::Thinking) dcol = kBlue;
-    auto detail_lines = wrap_text(m.detail, layout_.body_cols);
-    int shown = detail_rows(m);
+    auto detail_lines = wrap_text_ui(m.detail, text_w, bf);
+    int shown = std::min(detail_rows(m), static_cast<int>(detail_lines.size()));
     for (int i = 0; i < shown; ++i) {
-      c.text(margin, y, detail_lines[static_cast<size_t>(i)], s, dcol);
+      c.text_ui(margin, y, detail_lines[static_cast<size_t>(i)], bf, dcol);
       y += lh;
     }
   }
   if (m.body.empty() || rows <= 0) return;
 
-  const int bs = s + m.body_scale;  // a large body (a translation) keeps the base margins
-  const int blh = Canvas::line_height(bs);
-  auto lines = wrap_text(m.body, body_cols(m));
+  const UiFont draw_f = m.body_scale ? (bf == UiFont::Sm ? UiFont::Md : UiFont::Lg) : bf;
+  const int blh = Canvas::line_height_ui(draw_f);
+  auto lines = wrap_text_ui(m.body, text_w, draw_f);
   int total = static_cast<int>(lines.size());
   int max_first = std::max(0, total - rows);
   int first = m.scroll < 0 ? max_first : std::min(m.scroll, max_first);
   uint16_t col = m.screen == Screen::Ready && !m.body_scale ? kDim : kText;
   for (int i = 0; i < rows && first + i < total; ++i) {
-    c.text(margin, y + i * blh, lines[static_cast<size_t>(first + i)], bs, col);
+    c.text_ui(margin, y + i * blh, lines[static_cast<size_t>(first + i)], draw_f, col);
   }
-  if (total > rows) {
-    // Scroll indicator along the right edge.
-    int track_y = y, track_h = rows * blh;
-    int thumb_h = std::max(2 * s, track_h * rows / total);
-    int thumb_y = track_y + (track_h - thumb_h) * first / std::max(1, max_first);
-    c.fill_rect(w - 2 * s, track_y, s, track_h, kFaint);
-    c.fill_rect(w - 2 * s, thumb_y, s, thumb_h, kDim);
-  }
+  if (total > rows) draw_scroll_thumb(c, w, y, rows * blh, rows, total, first, s);
 }
 
 int Ui::dash_rows() const {
   const int s = layout_.scale;
   const int content_h = info_.height - layout_.top_h - layout_.header_h - layout_.bottom_h;
-  return std::max(1, (content_h - 4 * s) / (Canvas::line_height(s) + 2 * s));
+  const int row_h = Canvas::line_height_ui(body_font()) + 4 * s;
+  return std::max(1, (content_h - 4 * s) / row_h);
 }
 
-// The dashboard: one row per session or tile, a dot in its state's colour, the
-// label on the left and the value on the right. Headings start a section.
+// The dashboard: elevated warm charcoal cards per session or status tile, with
+// smooth AA state dots, crisp proportional labels and right-aligned values.
 void Ui::draw_dashboard(Canvas& c, const UiModel& m, int y0, int y1) {
   const int s = layout_.scale;
   const int w = info_.width;
-  const int margin = 4 * s;
-  const int row_h = Canvas::line_height(s) + 2 * s;
-  const int glyph_h = font::kTextRows * s;
+  const int margin = 3 * s;
+  const UiFont bf = body_font();
+  const UiFont sf = small_font();
+  const int bf_h = Canvas::line_height_ui(bf);
+  const int sf_h = Canvas::line_height_ui(sf);
+  const int row_h = bf_h + 4 * s;
   const int rows = dash_rows();
   const int total = static_cast<int>(m.dash.size());
   const int max_first = std::max(0, total - rows);
   const int first = std::max(0, std::min(m.scroll, max_first));
   const bool scrolls = total > rows;
-  const int right = w - margin - (scrolls ? 2 * s : 0);
-  const int r = std::max(2, glyph_h / 3);
-  int y = y0 + margin;
+  const int right = w - margin - (scrolls ? 3 * s : 0);
+  const int r = std::max(3, s + 1);
+  int y = y0 + 2 * s;
   for (int i = 0; i < rows && first + i < total; ++i, y += row_h) {
     const DashRow& row = m.dash[static_cast<size_t>(first + i)];
-    const int ty = y + (row_h - glyph_h) / 2;
     if (row.heading) {
-      c.text(margin, ty, fit(row.label, cols_for(right - margin, s)), s, kDim);
-      c.fill_rect(margin, y + row_h - 1, right - margin, 1, kFaint);
+      const int ty = y + (row_h - sf_h) / 2;
+      c.text_ui(margin + s, ty, fit_ui(row.label, right - margin - 2 * s, sf), sf, kDim);
       continue;
     }
-    c.fill_circle(margin + r, ty + glyph_h / 2, r, tone_color(row.tone));
-    const int lx = margin + 2 * r + 3 * s;
-    const int cols = cols_for(right - lx, s);
-    // The value keeps up to half the row; the label gets the rest, less a space.
-    const std::string value = fit(row.value, std::min<int>(static_cast<int>(font::length(row.value)), cols / 2));
-    const int value_cols = static_cast<int>(font::length(value));
-    c.text(lx, ty, fit(row.label, cols - value_cols - (value_cols ? 1 : 0)), s, kText);
-    if (value_cols) c.text(right - Canvas::text_width(value, s), ty, value, s, tone_color(row.tone));
+    const int card_h = row_h - std::max(2, s);
+    const int card_r = std::max(3, 3 * s);
+    draw_card_box(c, margin, y, right - margin, card_h, card_r, kSurface, kBorder);
+    const int cy = y + card_h / 2;
+    const int ty = cy - bf_h / 2;
+    const int dot_x = margin + 3 * s + r;
+    c.fill_circle(dot_x, cy, r, tone_color(row.tone));
+    const int lx = dot_x + r + 3 * s;
+    const int inner_right = right - 3 * s;
+    const int avail = std::max(0, inner_right - lx);
+    const std::string value = row.value.empty() ? std::string() : fit_ui(row.value, avail / 2, sf);
+    const int vw = value.empty() ? 0 : Canvas::text_ui_width(value, sf);
+    const int label_w = std::max(0, avail - vw - (vw ? 2 * s : 0));
+    c.text_ui(lx, ty, fit_ui(row.label, label_w, bf), bf, kText);
+    if (vw) c.text_ui(inner_right - vw, cy - sf_h / 2, value, sf, tone_color(row.tone));
   }
-  if (scrolls) {
-    const int track_y = y0 + margin, track_h = std::min(rows * row_h, y1 - track_y);
-    const int thumb_h = std::max(2 * s, track_h * rows / total);
-    const int thumb_y = track_y + (track_h - thumb_h) * first / std::max(1, max_first);
-    c.fill_rect(w - 2 * s, track_y, s, track_h, kFaint);
-    c.fill_rect(w - 2 * s, thumb_y, s, thumb_h, kDim);
-  }
+  if (scrolls) draw_scroll_thumb(c, w, y0 + 2 * s, std::min(rows * row_h, y1 - (y0 + 2 * s) - s), rows, total, first, s);
 }
 
 // --- Structured cards and choices (docs/protocol.md#display, #questions) ---
 
 namespace {
-
-// A card's progress bar and its percentage take one text line and a gap.
-int card_progress_h(bool progress, int s) { return progress ? Canvas::line_height(s) + 2 * s : 0; }
 
 // A code of `n` modules in a `w` x `h` box: the pixels per module, or 0 when it does not fit. It
 // keeps the standard four-module quiet zone where modules still get 3 px, else two modules of it
@@ -1127,14 +1200,17 @@ int qr_fit(int n, int w, int h, int& pad) {
 }  // namespace
 
 int Ui::card_lines(const UiModel& m) const {
-  const int body = m.body.empty() ? 0 : static_cast<int>(wrap_text(m.body, layout_.body_cols).size());
+  const int avail_w = info_.width - 8 * layout_.scale;
+  const int body = m.body.empty() ? 0 : static_cast<int>(wrap_text_ui(m.body, avail_w, body_font()).size());
   return body + static_cast<int>(m.items.size());
 }
 
 int Ui::card_rows(const UiModel& m) const {
   const int s = layout_.scale;
+  const int lh = Canvas::line_height_ui(body_font());
+  const int prog_h = m.card_progress >= 0 ? Canvas::line_height_ui(small_font()) + 3 * s : 0;
   const int content_h = info_.height - layout_.top_h - layout_.header_h - layout_.bottom_h;
-  return std::max(1, (content_h - 4 * s - card_progress_h(m.card_progress >= 0, s)) / Canvas::line_height(s));
+  return std::max(1, (content_h - 4 * s - prog_h) / lh);
 }
 
 int Ui::card_qr_scale(int modules) const {
@@ -1154,32 +1230,31 @@ int Ui::card_qr_version() const {
 // body's lines and the list's rows, scrolled together from line `scroll`. Over a code the
 // progress is a thin bar in the top margin, so the code is as large with it as without.
 void Ui::draw_card(Canvas& c, const UiModel& m, int y0, int y1) {
-  const int s = layout_.scale, w = info_.width, margin = 4 * s, lh = Canvas::line_height(s);
-  const int glyph_h = font::kTextRows * s;
+  const int s = layout_.scale, w = info_.width, margin = 4 * s;
+  const UiFont bf = body_font(), sf = small_font();
+  const int lh = Canvas::line_height_ui(bf), sf_h = Canvas::line_height_ui(sf);
   const bool code = m.card_qr && m.card_qr->ok() && card_qr_scale(m.card_qr->size) > 0;
   int y = y0 + margin;
   if (m.card_progress >= 0 && code) {
-    const int pct = std::min<int>(100, m.card_progress), bar_w = w - 2 * margin, bar_h = std::max(2, s);
-    c.fill_rect(margin, y0 + s, bar_w, bar_h, kFaint);
-    c.fill_rect(margin, y0 + s, bar_w * pct / 100, bar_h, pct >= 100 ? kGreen : kAccent);
+    const int pct = std::min<int>(100, m.card_progress), bar_h = std::max(3, s + 1);
+    draw_progress_pill(c, margin, y0 + s, w - 2 * margin, bar_h, pct, kFaint, pct >= 100 ? kGreen : kAccent);
   } else if (m.card_progress >= 0) {
     const int pct = std::min<int>(100, m.card_progress);
     const std::string label = std::to_string(pct) + "%";
-    const int bar_w = w - 2 * margin - Canvas::text_width("100%", s) - 2 * s, bar_h = std::max(3, glyph_h / 2);
-    const int by = y + (glyph_h - bar_h) / 2, fill = bar_w * pct / 100;
+    const int pct_w = Canvas::text_ui_width("100%", sf);
+    const int bar_w = std::max(8, w - 2 * margin - pct_w - 3 * s);
+    const int bar_h = std::max(5, 3 * s + 1);
     const uint16_t ink = pct >= 100 ? kGreen : kAccent;
-    c.fill_round_rect(margin, by, bar_w, bar_h, bar_h / 2, kFaint);
-    if (fill > 0) c.fill_round_rect(margin, by, std::max(fill, bar_h), bar_h, bar_h / 2, ink);
-    c.text(w - margin - Canvas::text_width(label, s), y, label, s, ink);
-    y += card_progress_h(true, s);
+    draw_progress_pill(c, margin, y + (sf_h - bar_h) / 2, bar_w, bar_h, pct, kSurfaceHi, ink);
+    c.text_ui(w - margin - Canvas::text_ui_width(label, sf), y, label, sf, ink);
+    y += sf_h + 3 * s;
   }
   if (code) {
     const int n = m.card_qr->size, avail_w = w - 2 * margin, avail_h = y1 - y - margin;
-    // The caption stays only where the code is as large beside it as without it.
     std::vector<std::string> lines;
-    if (!m.body.empty()) lines = wrap_text(m.body, layout_.body_cols);
+    if (!m.body.empty()) lines = wrap_text_ui(m.body, avail_w, sf);
     int pad = 0, bare_pad = 0;
-    int reserve = lines.empty() ? 0 : static_cast<int>(lines.size()) * lh + 2 * s;
+    int reserve = lines.empty() ? 0 : static_cast<int>(lines.size()) * sf_h + 2 * s;
     int scale = qr_fit(n, avail_w, avail_h - reserve, pad);
     const int bare = qr_fit(n, avail_w, avail_h, bare_pad);
     if (bare > scale) {
@@ -1189,70 +1264,69 @@ void Ui::draw_card(Canvas& c, const UiModel& m, int y0, int y1) {
     if (scale > 0) {
       const int side = (n + 2 * pad) * scale, x0 = (w - side) / 2;
       const int py = y + std::max(0, (avail_h - side - reserve) / 2);
-      c.fill_rect(x0, py, side, side, rgb565(255, 255, 255));
+      c.fill_round_rect(x0, py, side, side, std::max(2, 2 * s), rgb565(255, 255, 255));
       for (int qy = 0; qy < n; ++qy)
         for (int qx = 0; qx < n; ++qx)
           if (m.card_qr->at(qx, qy))
             c.fill_rect(x0 + (qx + pad) * scale, py + (qy + pad) * scale, scale, scale, rgb565(0, 0, 0));
       int ty = py + side + 2 * s;
       for (const std::string& line : lines) {
-        c.text((w - Canvas::text_width(line, s)) / 2, ty, line, s, kDim);
-        ty += lh;
+        text_center(c, w / 2, ty, line, sf, kDim);
+        ty += sf_h;
       }
       return;
     }
   }
+  const int text_w = w - 2 * margin - 2 * s;
   std::vector<std::string> body;
-  if (!m.body.empty()) body = wrap_text(m.body, layout_.body_cols);
+  if (!m.body.empty()) body = wrap_text_ui(m.body, text_w, bf);
   const int n_body = static_cast<int>(body.size()), total = n_body + static_cast<int>(m.items.size());
   const int rows = card_rows(m), max_first = std::max(0, total - rows);
   const int first = std::max(0, std::min(m.scroll, max_first));
-  const int r = std::max(1, glyph_h / 4), item_x = margin + 2 * r + 3 * s;
-  const int item_cols = cols_for(w - margin - item_x - (total > rows ? 2 * s : 0), s);
+  const int r = std::max(2, s + 1), item_x = margin + 2 * r + 3 * s;
+  const int item_w = std::max(0, w - margin - item_x - (total > rows ? 3 * s : 0));
   for (int i = 0; i < rows && first + i < total; ++i) {
     const int line = first + i, ty = y + i * lh;
     if (line < n_body) {
-      c.text(margin, ty, body[static_cast<size_t>(line)], s, m.items.empty() ? kText : kDim);
+      c.text_ui(margin, ty, body[static_cast<size_t>(line)], bf, m.items.empty() ? kText : kDim);
       continue;
     }
-    c.fill_circle(margin + r, ty + glyph_h / 2, r, kAccent);
-    c.text(item_x, ty, fit(m.items[static_cast<size_t>(line - n_body)], item_cols), s, kText);
+    c.fill_circle(margin + r, ty + lh / 2, r, kAccent);
+    c.text_ui(item_x, ty, fit_ui(m.items[static_cast<size_t>(line - n_body)], item_w, bf), bf, kText);
   }
-  if (total > rows) {
-    const int track_h = rows * lh, thumb_h = std::max(2 * s, track_h * rows / total);
-    c.fill_rect(w - 2 * s, y, s, track_h, kFaint);
-    c.fill_rect(w - 2 * s, y + (track_h - thumb_h) * first / std::max(1, max_first), s, thumb_h, kDim);
-  }
+  if (total > rows) draw_scroll_thumb(c, w, y, rows * lh, rows, total, first, s);
 }
 
 // A Choice row is a line of text with room around it, and a finger's height on a touchscreen.
 int Ui::choice_row_h() const {
   const int s = layout_.scale;
-  return std::max(Canvas::line_height(s) + 2 * s, touch_px_ * 2 / 3);
+  return std::max(Canvas::line_height_ui(body_font()) + 4 * s, touch_px_ * 2 / 3);
 }
 
 // A long question gets up to four lines, fewer where two answers would not fit under them.
 int Ui::choice_question_lines() const {
   const int s = layout_.scale;
+  const int lh = Canvas::line_height_ui(body_font());
   const int content_h = info_.height - layout_.top_h - layout_.header_h - layout_.bottom_h;
-  return std::max(0, std::min(4, (content_h - 4 * s - 2 * choice_row_h()) / Canvas::line_height(s)));
+  return std::max(0, std::min(4, (content_h - 4 * s - 2 * choice_row_h()) / lh));
 }
 
 std::vector<std::string> Ui::choice_question(const UiModel& m) const {
   std::vector<std::string> lines;
   const int max = choice_question_lines();
   if (m.detail.empty() || max <= 0) return lines;
-  lines = wrap_text(m.detail, layout_.body_cols);
+  const int avail_w = info_.width - 8 * layout_.scale;
+  lines = wrap_text_ui(m.detail, avail_w, body_font());
   if (static_cast<int>(lines.size()) > max) {
     lines.resize(static_cast<size_t>(max));
-    lines.back() = fit(lines.back() + "...", layout_.body_cols);  // cut: the line ends in ".."
+    lines.back() = fit_ui(lines.back() + "...", avail_w, body_font());
   }
   return lines;
 }
 
 int Ui::choice_list_top(const UiModel& m) const {
   const int s = layout_.scale, lines = static_cast<int>(choice_question(m).size());
-  return layout_.top_h + layout_.header_h + s + (lines ? lines * Canvas::line_height(s) + 2 * s : 0);
+  return layout_.top_h + layout_.header_h + s + (lines ? lines * Canvas::line_height_ui(body_font()) + 2 * s : 0);
 }
 
 int Ui::choice_row_h(const UiModel& m) const {
@@ -1274,56 +1348,51 @@ int Ui::choice_row_hit(const UiModel& m, int x, int y) const {
   if (x < ox_ || x >= ox_ + info_.width || y < top) return -1;
   const int row_h = choice_row_h(m);
   int row = (y - top) / row_h;
-  // A thumb lands low: just under the last answer on a touchscreen still means that answer, as long
-  // as it is the list's last (not one with more below it) and the point is above the hint bar.
   if (touch_px_ && row > 0 && first + row == total && row <= rows && y - oy_ < info_.height - layout_.bottom_h &&
       (y - top) % row_h < row_h / 2)
     --row;
   return row < rows && first + row < total ? first + row : -1;
 }
 
-// The answers to a choice: one row each, the selected one on a bar, under the question's
-// lines when it is too long for the header.
+// The answers to a choice: tactile warm pill buttons on touchscreens, or elevated
+// highlighted rows with buttons/keys, under the question when it wraps past the header.
 void Ui::draw_choice(Canvas& c, const UiModel& m, int y0, int y1) {
-  const int s = layout_.scale, w = info_.width, margin = 4 * s;
-  const int glyph_h = font::kTextRows * s, row_h = choice_row_h(m);
+  const int s = layout_.scale, w = info_.width, margin = 3 * s;
+  const UiFont bf = body_font(), hf = head_font();
+  const int bf_h = Canvas::line_height_ui(bf), row_h = choice_row_h(m);
   const int total = static_cast<int>(m.items.size()), rows = choice_rows(m);
   int qy = y0 + s;
   for (const std::string& line : choice_question(m)) {
-    c.text(margin, qy, line, s, kText);
-    qy += Canvas::line_height(s);
+    c.text_ui(4 * s, qy, line, bf, kDim);
+    qy += bf_h;
   }
   y0 = choice_list_top(m) - s;
   const int max_first = std::max(0, total - rows);
   const int first = std::max(0, std::min(m.scroll, max_first));
   const bool scrolls = total > rows;
-  const int right = w - margin - (scrolls ? 2 * s : 0);
-  const int r = std::max(1, glyph_h / 4), text_x = margin + 2 * r + 3 * s;
+  const int right = w - margin - (scrolls ? 3 * s : 0);
+  const int r = std::max(2, s + 1), text_x = margin + 3 * s + 2 * r + 3 * s;
   int y = y0 + s;
   for (int i = 0; i < rows && first + i < total; ++i, y += row_h) {
     const int idx = first + i;
     const bool sel = idx == m.item_sel;
-    if (touch_px_ && m.item_sel < 0) {  // a button for the thumb, its label as large as fits
+    const int card_h = row_h - std::max(3, 2 * s);
+    const int card_r = std::max(4, std::min(card_h / 2, 4 * s));
+    if (touch_px_ && m.item_sel < 0) {
       const std::string& label = m.items[static_cast<size_t>(idx)];
-      const int inner = right - margin - 4 * s;
-      const int big = Canvas::text_width(label, s + 1) <= inner && Canvas::line_height(s + 1) < row_h - 2 * s ? s + 1 : s;
-      const std::string shown = fit(label, cols_for(inner, big));
-      c.fill_round_rect(margin, y + s, right - margin, row_h - 2 * s, 3 * s, kFaint);
-      c.text(margin + (right - margin - Canvas::text_width(shown, big)) / 2, y + (row_h - font::kTextRows * big) / 2, shown, big, kText);
+      const int inner = std::max(0, right - margin - 6 * s);
+      const UiFont lf = Canvas::text_ui_width(label, hf) <= inner && Canvas::line_height_ui(hf) <= card_h - 2 * s ? hf : bf;
+      draw_card_box(c, margin, y + s / 2, right - margin, card_h, card_r, kSurface, kBorder);
+      text_fit_center(c, (margin + right) / 2, y + s / 2 + (card_h - Canvas::line_height_ui(lf)) / 2, label, inner, lf, kText);
       continue;
     }
-    const int ty = y + (row_h - glyph_h) / 2;
-    if (sel) c.fill_round_rect(2 * s, y, right - 2 * s + margin / 2, row_h, 2 * s, kBar);
-    else if (touch_px_ && i && idx - 1 != m.item_sel) c.fill_rect(margin, y, right - margin, 1, kFaint);  // rows are targets
-    c.fill_circle(margin + r, ty + glyph_h / 2, r, sel ? kAccent : kFaint);
-    c.text(text_x, ty, fit(m.items[static_cast<size_t>(idx)], cols_for(right - text_x, s)), s, sel ? kAccent : kText);
+    draw_card_box(c, margin, y, right - margin, card_h, card_r, sel ? kSurfaceHi : kSurface, sel ? kAccent : kBorder);
+    const int cy = y + card_h / 2;
+    c.fill_circle(margin + 3 * s + r, cy, r, sel ? kAccent : kFaint);
+    c.text_ui(text_x, cy - bf_h / 2, fit_ui(m.items[static_cast<size_t>(idx)], right - 3 * s - text_x, bf), bf,
+              sel ? kAccent : kText);
   }
-  if (scrolls) {
-    const int track_y = y0 + s, track_h = std::min(rows * row_h, y1 - track_y);
-    const int thumb_h = std::max(2 * s, track_h * rows / total);
-    c.fill_rect(w - 2 * s, track_y, s, track_h, kFaint);
-    c.fill_rect(w - 2 * s, track_y + (track_h - thumb_h) * first / std::max(1, max_first), s, thumb_h, kDim);
-  }
+  if (scrolls) draw_scroll_thumb(c, w, y0 + s, std::min(rows * row_h, y1 - (y0 + s) - s), rows, total, first, s);
 }
 
 Ui::Rect Ui::name_rect(const UiModel& m) const {
@@ -1378,17 +1447,6 @@ void bitmap_scaled(Canvas& c, int x, int y, int size, const mascot::Bitmap& b, u
   }
 }
 
-// A name in at most two lines of `cols` characters; what does not fit ends the second line with "..".
-std::vector<std::string> name_lines(const std::string& name, int cols) {
-  std::vector<std::string> lines = wrap_text(name, cols);
-  if (lines.size() > 2) {
-    std::string rest = lines[1];
-    for (size_t i = 2; i < lines.size(); ++i) rest += " " + lines[i];
-    lines.resize(2);
-    lines[1] = fit(rest, cols);  // greedy wrapping left more than a line: fit() cuts it with ".."
-  }
-  return lines;
-}
 }  // namespace
 
 std::string profile_initial(std::string_view name) {
@@ -1473,23 +1531,24 @@ int Ui::profile_row_hit(const UiModel& m, int x, int y) const {
 
 void Ui::draw_profiles(Canvas& c, const UiModel& m) {
   const int s = layout_.scale;
+  const UiFont name_f = small_font();
+  const int nlh = Canvas::line_height_ui(name_f);
   c.fill_rect(0, layout_.top_h, info_.width, info_.height - layout_.bottom_h - layout_.top_h, bg_);
   const ProfileGrid g = profile_grid(m);
-  const int ls = g.label_scale, lh = Canvas::line_height(ls), glyph_h = font::kTextRows * ls;
   for (int i = 0; i < g.count; ++i) {
     const Rect r = g.cell(i);
     const int item = g.first + i;
     const DashRow& row = m.dash[static_cast<size_t>(item)];
     const bool current = row.tone == DashRow::Tone::Waiting;
-    // A margin of two dots each side, so the names of cells side by side never touch.
-    const std::vector<std::string> lines = name_lines(row.label, cols_for(r.w - 4 * s, ls));
-    const int block = g.icon + 2 * s + static_cast<int>(lines.size()) * lh;
+    std::vector<std::string> plines = wrap_text_ui(row.label, std::max(1, r.w - 4 * s), name_f);
+    clamp_two_lines(plines, std::max(1, r.w - 4 * s), name_f);
+    const int block = g.icon + 2 * s + static_cast<int>(plines.size()) * nlh;
     const int ix = r.x + (r.w - g.icon) / 2, iy = r.y + std::max(s, (r.h - block) / 2);
     const int cx = ix + g.icon / 2, cy = iy + g.icon / 2;
     const uint16_t* thumb =
         static_cast<size_t>(item) < m.thumbs.size() && m.thumb_px ? m.thumbs[static_cast<size_t>(item)] : nullptr;
     // The cell the keys highlight sits on the selected row's colour, as in the settings list.
-    if (item == m.item_sel) c.fill_round_rect(r.x + s, r.y, r.w - 2 * s, r.h, 3 * s, kBar);
+    if (item == m.item_sel) draw_card_box(c, r.x + s, r.y, r.w - 2 * s, r.h, 4 * s, kSurfaceHi, kBorder);
     if (item == m.settings_row) {
       gear_icon(c, ix, iy, g.icon);
     } else if (item == m.face_row && m.face && m.face->rgb565) {
@@ -1502,14 +1561,14 @@ void Ui::draw_profiles(Canvas& c, const UiModel& m) {
     } else {
       c.fill_circle(cx, cy, g.icon / 2, initial_color(row.value));
       const std::string letter = profile_initial(row.label);
-      const int big = std::max(1, g.icon * 9 / 20 / font::kTextRows);
-      c.text(cx - Canvas::text_width(letter, big) / 2, cy - font::kTextRows * big / 2, letter, big, kText);
+      const UiFont lf = g.icon >= 56 ? UiFont::Lg : UiFont::Md;
+      text_center(c, cx, cy - Canvas::line_height_ui(lf) / 2, letter, lf, kText);
     }
     if (current) c.ring(cx, cy, g.icon / 2 + s + 1, std::max(2, s), kAccent);
     int ty = iy + g.icon + 2 * s;
-    for (const std::string& line : lines) {
-      c.text(r.x + (r.w - Canvas::text_width(line, ls)) / 2, ty + (lh - glyph_h) / 2, line, ls, current ? kAccent : kText);
-      ty += lh;
+    for (const std::string& line : plines) {
+      text_center(c, r.x + r.w / 2, ty, line, name_f, current ? kAccent : kText);
+      ty += nlh;
     }
   }
   if (g.pages > 1) {  // which page this is: one dot per page
@@ -1560,7 +1619,10 @@ void draw_icon(Canvas& c, int x, int y, SettingRow::Icon icon, int scale, uint16
 
 // The settings list: rows of a fixed height, except the selected one, which also
 // holds its description. Coordinates are relative to the list's top.
-int settings_row_base(int s, int touch_px) { return std::max(Canvas::line_height(s) + 6 * s, touch_px * 2 / 3); }
+int settings_row_base(int s, int touch_px) {
+  const UiFont bf = s <= 1 ? UiFont::Sm : (s == 2 ? UiFont::Md : UiFont::Lg);
+  return std::max(Canvas::line_height_ui(bf) + 6 * s, touch_px * 2 / 3);
+}
 
 // The columns a Value row's text gets at the right: what the label leaves, at least half the row.
 int settings_value_cols(const SettingRow& row, int row_cols) {
@@ -1573,15 +1635,12 @@ std::vector<std::string> Ui::settings_desc(const UiModel& m) const {
   const SettingRow& row = m.settings[static_cast<size_t>(m.settings_sel)];
   const int s = layout_.scale;
   std::string_view body = m.body;
-  // The value already shows at the right: drop the body's first line when it repeats it.
   const size_t nl = body.find('\n');
-  // A slider's first line is its percentage, which may be a slide's preview. A value shortened
-  // to fit its row keeps its full line here (the row's width as drawn with a scroll bar).
   const int row_cols = cols_for(info_.width - 15 * s - 7 * s, s);
   const bool whole = static_cast<int>(font::length(row.value)) <= settings_value_cols(row, row_cols);
   if (row.kind == SettingRow::Kind::Slider || (!row.value.empty() && whole && body.substr(0, nl) == row.value))
     body = nl == std::string_view::npos ? "" : body.substr(nl + 1);
-  return wrap_text(std::string(body), cols_for(info_.width - 22 * s, s));  // the text column, beside a scroll bar
+  return wrap_text_ui(std::string(body), std::max(24, info_.width - 22 * s), small_font());
 }
 
 int Ui::settings_view_h() const { return info_.height - layout_.bottom_h - layout_.top_h - layout_.header_h; }
@@ -1589,15 +1648,16 @@ int Ui::settings_view_h() const { return info_.height - layout_.bottom_h - layou
 int Ui::settings_row_h(const UiModel& m, int i) const {
   const int s = layout_.scale, base = settings_row_base(s, touch_px_);
   if (i != m.settings_sel) return base;
-  const int lines = static_cast<int>(settings_desc(m).size()) +
-                    (m.settings[static_cast<size_t>(i)].kind == SettingRow::Kind::Slider);
-  return base + (lines ? lines * Canvas::line_height(s) + 2 * s : 0);
+  const int desc_lh = Canvas::line_height_ui(small_font());
+  const int desc_lines = static_cast<int>(settings_desc(m).size());
+  const bool slider = m.settings[static_cast<size_t>(i)].kind == SettingRow::Kind::Slider;
+  const int extra = (slider ? desc_lh + 2 * s : 0) + desc_lines * desc_lh;
+  return base + (extra ? extra + 3 * s : 0);
 }
 
 int Ui::settings_row_top(const UiModel& m, int i) const {
   const int s = layout_.scale, base = settings_row_base(s, touch_px_);
-  // Rows above the selected one are all the base height.
-  int top = 2 * s + i * (base + s);
+  int top = 2 * s + i * (base + 2 * s);
   if (i > m.settings_sel && m.settings_sel >= 0) top += settings_row_h(m, m.settings_sel) - base;
   return top;
 }
@@ -1612,7 +1672,6 @@ int Ui::settings_scroll_for(const UiModel& m, int scroll) const {
   if (m.settings_sel < 0 || m.settings_sel >= static_cast<int>(m.settings.size())) return 0;
   const int s = layout_.scale, view = settings_view_h();
   const int base = settings_row_base(s, touch_px_);
-  // The row and one more row of context each way, when there is room.
   const int top = settings_row_top(m, m.settings_sel) - 2 * s - (m.settings_sel > 0 ? base / 2 : 0);
   const int bottom = settings_row_top(m, m.settings_sel) + settings_row_h(m, m.settings_sel) + 2 * s +
                      (m.settings_sel + 1 < static_cast<int>(m.settings.size()) ? base / 2 : 0);
@@ -1620,8 +1679,6 @@ int Ui::settings_scroll_for(const UiModel& m, int scroll) const {
   if (top < scroll) scroll = top;
   const int max_scroll = settings_max_scroll(m);
   if (scroll <= 0 || scroll >= max_scroll) return std::max(0, std::min(scroll, max_scroll));
-  // At rest the top row shows whole: round down the list to the next row's top.
-  // The selected row's own top is one, so it stays in view.
   for (int i = 0; i < static_cast<int>(m.settings.size()); ++i) {
     const int edge = settings_row_top(m, i) - 2 * s;
     if (edge >= scroll) return std::min(edge, max_scroll);
@@ -1646,12 +1703,12 @@ Ui::Rect Ui::settings_bar(const UiModel& m) const {
   if (m.screen != Screen::Settings || m.settings_sel < 0 || m.settings_sel >= static_cast<int>(m.settings.size()) ||
       m.settings[static_cast<size_t>(m.settings_sel)].kind != SettingRow::Kind::Slider)
     return {};
-  const int s = layout_.scale, lh = Canvas::line_height(s), base = settings_row_base(s, touch_px_);
+  const int s = layout_.scale, lh = Canvas::line_height_ui(small_font()), base = settings_row_base(s, touch_px_);
   const int bar_w = settings_max_scroll(m) > 0 ? 3 * s : 0;
-  const int bx = 18 * s, right = info_.width - 7 * s - bar_w;  // inset 3s from the text columns (draw_settings)
+  const int bx = 18 * s, right = info_.width - 7 * s - bar_w;
   const int top = layout_.top_h + layout_.header_h + settings_row_top(m, m.settings_sel) -
                   std::max(0, std::min(m.settings_scroll, settings_max_scroll(m)));
-  return {bx, top + base - 2 * s + lh / 2, right - bx, 0};
+  return {bx, top + base - s + lh / 2, right - bx, 0};
 }
 
 int Ui::settings_slider_at(const UiModel& m, int x, int y, bool anywhere) const {
@@ -1659,8 +1716,7 @@ int Ui::settings_slider_at(const UiModel& m, int x, int y, bool anywhere) const 
   if (bar.w <= 0) return -1;
   x -= ox_;
   y -= oy_;
-  // A line's height around the bar, within the list's band; once a slide has begun, any height.
-  const int reach = Canvas::line_height(layout_.scale);
+  const int reach = Canvas::line_height_ui(body_font());
   const int top = layout_.top_h + layout_.header_h, bottom = top + settings_view_h();
   if (!anywhere && (bar.y < top || bar.y >= bottom || y < std::max(top, bar.y - reach) ||
                     y > std::min(bottom - 1, bar.y + reach) || x < bar.x - reach || x >= bar.x + bar.w + reach))
@@ -1669,75 +1725,78 @@ int Ui::settings_slider_at(const UiModel& m, int x, int y, bool anywhere) const 
 }
 
 void Ui::draw_settings(Canvas& c, const UiModel& m, int y0, int y1) {
-  const int s = layout_.scale, w = info_.width, lh = Canvas::line_height(s);
-  const int glyph_h = font::kTextRows * s, base = settings_row_base(s, touch_px_);
+  const int s = layout_.scale, w = info_.width;
+  const UiFont bf = body_font(), sf = small_font();
+  const int bf_h = Canvas::line_height_ui(bf), sf_h = Canvas::line_height_ui(sf);
+  const int base = settings_row_base(s, touch_px_);
   const int max_scroll = settings_max_scroll(m);
   const int scroll = std::max(0, std::min(m.settings_scroll, max_scroll));
-  const int bar_w = max_scroll > 0 ? 3 * s : 0;  // room for the scroll indicator
-  const int icon_x = 4 * s, text_x = icon_x + 11 * s, right = w - 4 * s - bar_w;
-  // Rows scrolled part way out of the band must not touch the bars around it.
+  const int bar_w = max_scroll > 0 ? 3 * s : 0;
+  const int card_x = 2 * s, card_w = w - 4 * s - bar_w;
+  const int icon_x = 5 * s, text_x = icon_x + 11 * s, right = w - 5 * s - bar_w;
   const int clip0 = c.clip_y0(), clip1 = c.clip_y1();
-  c.set_clip_rows(std::max(clip0, y0), std::min(clip1, y1));
-  // Only the rows that cross the band; the rest cost nothing.
+  c.set_clip_rows(std::max(clip0, y0), std::min(clip1, std::max(y0, y1 - s)));
   for (int i = 0; i < static_cast<int>(m.settings.size()); ++i) {
     const int top = y0 + settings_row_top(m, i) - scroll, h = settings_row_h(m, i);
     if (top >= y1) break;
     if (top + h <= y0) continue;
     const SettingRow& row = m.settings[static_cast<size_t>(i)];
     const bool sel = i == m.settings_sel;
-    if (sel) c.fill_round_rect(2 * s, top, w - 4 * s - bar_w, h, 3 * s, kBar);
+    const int card_r = std::max(4, 4 * s);
+    draw_card_box(c, card_x, top, card_w, h, card_r, sel ? kSurfaceHi : kSurface,
+                  sel ? kBorder : rgb565_blend(bg_, kBorder, 140));
     const int cy = top + base / 2;
     draw_icon(c, icon_x, cy - 4 * s, row.icon, s, sel ? kAccent : kDim);
-    const int ty = cy - glyph_h / 2;
-    // The control at the right edge, then the label in what is left.
+    const int ty = cy - bf_h / 2;
     int ctrl_x = right;
     switch (row.kind) {
       case SettingRow::Kind::Toggle: {
-        const int ph = 8 * s, pw = 15 * s, on = row.level != 0;
+        const int ph = 8 * s + 2, pw = 15 * s + 2, on = row.level != 0;
         ctrl_x = right - pw;
         c.fill_round_rect(ctrl_x, cy - ph / 2, pw, ph, ph / 2, on ? kGreen : kFaint);
-        c.fill_circle(on ? right - ph / 2 : ctrl_x + ph / 2, cy, ph / 2 - s, on ? kText : kDim);
+        c.fill_circle(on ? right - ph / 2 : ctrl_x + ph / 2, cy, ph / 2 - std::max(2, s), on ? kText : kDim);
         break;
       }
-      case SettingRow::Kind::Slider:  // the percentage; the selected row draws its bar underneath
-        ctrl_x = right - Canvas::text_width(row.value, s);
-        c.text(ctrl_x, ty, row.value, s, sel ? kAccent : kDim);
+      case SettingRow::Kind::Slider:
+        ctrl_x = right - Canvas::text_ui_width(row.value, sf);
+        c.text_ui(ctrl_x, cy - sf_h / 2, row.value, sf, sel ? kAccent : kDim);
         break;
       case SettingRow::Kind::Value: {
-        const std::string v = fit(row.value, settings_value_cols(row, cols_for(right - text_x, s)));
-        ctrl_x = right - Canvas::text_width(v, s);
-        c.text(ctrl_x, ty, v, s, sel ? kAccent : kDim);
+        const int max_val_w = std::max(20, (right - text_x) / 2);
+        const std::string v = fit_ui(row.value, max_val_w, sf);
+        ctrl_x = right - Canvas::text_ui_width(v, sf);
+        c.text_ui(ctrl_x, cy - sf_h / 2, v, sf, sel ? kAccent : kDim);
         break;
       }
       case SettingRow::Kind::Action:
-        ctrl_x = right - Canvas::text_width(">", s);
-        c.text(ctrl_x, ty, ">", s, sel ? kAccent : kFaint);
+        ctrl_x = right - Canvas::text_ui_width(">", sf);
+        c.text_ui(ctrl_x, cy - sf_h / 2, ">", sf, sel ? kAccent : kFaint);
         break;
     }
-    c.text(text_x, ty, fit(row.label, cols_for(ctrl_x - 3 * s - text_x, s)), s, kText);
+    c.text_ui(text_x, ty, fit_ui(row.label, std::max(0, ctrl_x - 3 * s - text_x), bf), bf, kText);
     if (sel) {
-      int dy = top + base - 2 * s;
+      int dy = top + base - s;
       if (row.kind == SettingRow::Kind::Slider) {
         const Rect bar = settings_bar(m);
         const int bx = bar.x, bw = bar.w, by = bar.y;
         const int fill = bw * std::min<int>(100, row.level) / 100;
-        c.fill_round_rect(bx, by - s, bw, 2 * s, s, kFaint);
-        if (fill > 0) c.fill_round_rect(bx, by - s, fill, 2 * s, s, kAccent);
-        c.fill_circle(bx + fill, by, 3 * s, kText);
-        dy += lh + s;
+        const int th = std::max(4, 2 * s + 1);
+        draw_progress_pill(c, bx, by - th / 2, bw, th, row.level, kFaint, kAccent);
+        c.fill_circle(bx + fill, by, std::max(4, 3 * s), kText);
+        dy += sf_h + 2 * s;
       }
       for (const std::string& line : settings_desc(m)) {
-        c.text(text_x, dy, line, s, kDim);
-        dy += lh;
+        c.text_ui(text_x, dy, line, sf, kDim);
+        dy += sf_h;
       }
     }
   }
   if (max_scroll > 0) {
-    const int view = y1 - y0, total = view + max_scroll;
-    const int thumb_h = std::max(4 * s, view * view / total);
-    const int thumb_y = y0 + (view - thumb_h) * scroll / max_scroll;
-    c.fill_rect(w - 2 * s, y0, s, view, kFaint);
-    c.fill_rect(w - 2 * s, thumb_y, s, thumb_h, kDim);
+    const int view = std::max(1, y1 - y0 - 2 * s), total = view + max_scroll;
+    const int thumb_h = std::max(6 * s, view * view / total);
+    const int thumb_y = y0 + s + (view - thumb_h) * scroll / max_scroll;
+    const int sw = std::max(2, s);
+    c.fill_round_rect(w - sw - s, thumb_y, sw, thumb_h, sw / 2, kFaint);
   }
   c.set_clip_rows(clip0, clip1);
 }
@@ -1750,7 +1809,6 @@ bool Ui::draw_qr(Canvas& c, const UiModel& m, int y0, int y1) {
   const int n = m.qr->size;
   const int w = info_.width;
   const int s = layout_.scale;
-  const int lh = Canvas::line_height(s);
   const int margin = 4 * s;
   const int pad = 4;                     // quiet zone, in modules
   const int cells = n + 2 * pad;         // the code plus its quiet zone
@@ -1762,9 +1820,11 @@ bool Ui::draw_qr(Canvas& c, const UiModel& m, int y0, int y1) {
   // beside them at kMinScale or larger, below which it is not reliably
   // scannable. Otherwise the caller draws the text-only screen.
   constexpr int kMinScale = 3;
-  const std::vector<std::string> lines = wrap_text(m.body, layout_.body_cols);
+  const UiFont sf = small_font();
+  const int sf_h = (s == 1 && avail_h < 200) ? std::max(15, Canvas::line_height_ui(sf) - 2) : Canvas::line_height_ui(sf);
+  const std::vector<std::string> lines = wrap_text_ui(m.body, w - 2 * margin, sf);
   const int text_rows = static_cast<int>(lines.size());
-  const int reserve = text_rows ? text_rows * lh + 2 * s : 0;
+  const int reserve = text_rows ? text_rows * sf_h + 2 * s : 0;
   const int scale = std::min((w - 2 * margin) / cells, (avail_h - reserve) / cells);
   if (scale < kMinScale) return false;
 
@@ -1772,7 +1832,7 @@ bool Ui::draw_qr(Canvas& c, const UiModel& m, int y0, int y1) {
   const int x0 = (w - side) / 2;
   const int block = side + reserve;
   const int py0 = y0 + margin + std::max(0, (avail_h - block) / 2);
-  c.fill_rect(x0, py0, side, side, rgb565(255, 255, 255));
+  c.fill_round_rect(x0, py0, side, side, std::max(2, 2 * s), rgb565(255, 255, 255));
   for (int y = 0; y < n; ++y) {
     for (int x = 0; x < n; ++x) {
       if (m.qr->at(x, y)) {
@@ -1782,45 +1842,42 @@ bool Ui::draw_qr(Canvas& c, const UiModel& m, int y0, int y1) {
   }
   int ty = py0 + side + 2 * s;
   for (int i = 0; i < text_rows; ++i) {
-    c.text((w - Canvas::text_width(lines[static_cast<size_t>(i)], s)) / 2, ty, lines[static_cast<size_t>(i)], s, kDim);
-    ty += lh;
+    text_center(c, w / 2, ty, lines[static_cast<size_t>(i)], sf, kDim);
+    ty += sf_h;
   }
   return true;
 }
 
 Ui::HeroGeom Ui::hero_geom(const UiModel& m) const {
   HeroGeom g;
-  const int s = layout_.scale, w = info_.width, lh = Canvas::line_height(s);
-  const int cols = layout_.hero_cols;
-  if (!m.detail.empty()) g.detail = wrap_text(m.detail, cols);
-  const int buttons_h = m.yes.empty() && m.no.empty() ? 0 : lh + 6 * s;
-  auto caption_h = [&](int lines) { return (1 + lines) * lh + s; };
-  // Never shrink the mascot below the smallest bitmap: drop caption lines instead.
+  const int s = layout_.scale, w = info_.width;
+  const bool compact = layout_.main_h < 160;
+  const UiFont hf = compact ? UiFont::Sm : head_font(), sf = small_font();
+  const int hlh = Canvas::line_height_ui(hf);
+  const int slh = compact && m.caption_lines > 1 ? std::max(15, Canvas::line_height_ui(sf) - 2) : Canvas::line_height_ui(sf);
+  const int avail_w = w - 6 * s;
+  if (!m.detail.empty()) g.detail = wrap_text_ui(m.detail, avail_w, sf);
+  const int buttons_h = m.yes.empty() && m.no.empty() ? 0 : Canvas::line_height_ui(body_font()) + 9 * s;
+  auto caption_h = [&](int lines) { return hlh + lines * slh + s; };
   const int smallest = mascot::pick(0, mascot::Frame::Idle)->size;
   int max_lines = std::max(1, static_cast<int>(m.caption_lines));
   while (max_lines > 1 && layout_.main_h - caption_h(max_lines) - buttons_h - 4 * s < smallest) --max_lines;
   if (static_cast<int>(g.detail.size()) > max_lines) {
     g.detail.resize(static_cast<size_t>(max_lines));
-    std::string& last = g.detail.back();
-    // Columns are letters, not bytes: an accented line must not be cut early or mid-letter.
-    if (static_cast<int>(font::length(last)) + 2 > cols)
-      last.resize(font::prefix(last, static_cast<size_t>(std::max(0, cols - 2))));
-    last += "..";
+    g.detail.back() = fit_ui(g.detail.back() + "..", avail_w, sf);
   }
-  // Reserve one detail line even when there is none, so the mascot keeps its size; a spoken reply's
-  // caption reserves all its lines, so the face keeps its size as the text arrives. A name
-  // panel (headline and first detail line) grows to a finger's height.
-  g.name_h = m.name_target ? std::max(2 * lh + s, touch_px_) : 0;
+  g.name_h = m.name_target ? std::max(hlh + slh + 2 * s, touch_px_) : 0;
   const int reserved = m.screen == Screen::Responding ? max_lines : 1;
-  const int ch = caption_h(std::max<int>(reserved, static_cast<int>(g.detail.size()))) + std::max(0, g.name_h - (2 * lh + s));
+  const int ch = caption_h(std::max<int>(reserved, static_cast<int>(g.detail.size()))) +
+                 std::max(0, g.name_h - (hlh + slh + s));
   const int avail = std::min(w - 8 * s, layout_.main_h - ch - buttons_h - 4 * s);
   const int limit = panel_.mascot_px ? std::min(avail, static_cast<int>(panel_.mascot_px)) : avail;
   g.size = mascot::pick(limit, mascot::Frame::Idle)->size;
-  const int block = g.size + 2 * s + ch + buttons_h;
+  const int block = g.size + 3 * s + ch + buttons_h;
   g.x = (w - g.size) / 2;
   g.y = layout_.main_y + std::max(s, (layout_.main_h - block) / 2);
-  g.caption_y = g.y + g.size + 2 * s;
-  g.buttons_y = g.caption_y + ch + 2 * s;
+  g.caption_y = g.y + g.size + 3 * s;
+  g.buttons_y = g.caption_y + ch + 3 * s;
   return g;
 }
 
@@ -1878,6 +1935,11 @@ void Ui::draw_mark(Canvas& c, const UiModel& m, const Rect& r) {
 void Ui::hero_anim_rows(const UiModel& m, mascot::Expression was, mascot::Frame was_frame, int& y0,
                         int& y1) const {
   const HeroGeom g = hero_geom(m);
+  if (m.minimal_face) {
+    y0 = std::max(g.y - 2, layout_.top_h);
+    y1 = std::min(g.y + g.size + 2, static_cast<int>(info_.height) - layout_.bottom_h);
+    return;
+  }
   const int size = g.size, my = g.y;
   const mascot::Anchors& a = mascot::anchors(m.face);
   const mascot::Expression now = expression(m);
@@ -1941,94 +2003,153 @@ void Ui::hero_anim_rows(const UiModel& m, mascot::Expression was, mascot::Frame 
   y1 = std::min(bottom + 2, static_cast<int>(info_.height) - layout_.bottom_h);
 }
 
+// Minimal Voice Orb presence (face_style = orb): calm concentric warm amber orb at rest,
+// smooth 5-bar rounded equalizer while listening or speaking, orbital ring while thinking.
+void Ui::draw_orb(Canvas& c, int cx, int cy, int size, const UiModel& m) {
+  const int r_max = std::max(14, size * 42 / 100);
+  if (m.screen == Screen::Listening || (m.screen == Screen::Responding && m.speaking)) {
+    const bool listen = m.screen == Screen::Listening;
+    const uint16_t color = listen ? kGreen : kAccent;
+    const uint16_t dim = listen ? kGreenDim : kAccentDim;
+    const uint16_t soft = rgb565_blend(color, kText, listen ? 70 : 64);
+    const int energy = listen ? std::max<int>(m.level, 28) : 62 + tri(m.frame, 8) * 6;
+    c.ring(cx, cy, r_max, std::max(2, size / 48), dim);
+    const int n = 5, bw = std::max(4, size / 14), gap = std::max(4, bw * 9 / 10);
+    const int x0 = cx - (n * bw + (n - 1) * gap) / 2, max_h = std::max(16, size * 62 / 100);
+    static constexpr int kWeight[5] = {60, 90, 100, 88, 58};
+    for (int i = 0; i < n; ++i) {
+      const int wave = tri(m.frame * 2 + static_cast<uint32_t>(i) * 5, 16);
+      const int pct = std::clamp(24 + energy * (55 + wave * 6) * kWeight[i] / 10000, 18, 100);
+      const int bh = std::max(bw, max_h * pct / 100);
+      c.fill_round_rect(x0 + i * (bw + gap), cy - bh / 2, bw, bh, bw / 2, (i == 1 || i == 3) ? soft : color);
+    }
+    return;
+  }
+  if (m.screen == Screen::Thinking || m.screen == Screen::Connecting || m.screen == Screen::Updating) {
+    const uint16_t fg = m.screen == Screen::Thinking ? kBlue : kAccent;
+    const uint16_t dim = m.screen == Screen::Thinking ? kBlueDim : kAccentDim;
+    const int ring_r = r_max * 78 / 100;
+    c.ring(cx, cy, ring_r, std::max(2, size / 36), dim);
+    c.fill_circle(cx, cy, ring_r * 38 / 100, rgb565_blend(bg_, fg, 55));
+    if (m.animate) {
+      static constexpr int8_t kSin16[16] = {0, 38, 71, 92, 100, 92, 71, 38, 0, -38, -71, -92, -100, -92, -71, -38};
+      const int idx = static_cast<int>(m.frame % 16);
+      c.fill_circle(cx + kSin16[idx] * ring_r / 100, cy - kSin16[(idx + 4) & 15] * ring_r / 100,
+                    std::max(3, size / 22), fg);
+    }
+    return;
+  }
+  if (m.screen == Screen::Offline || m.screen == Screen::Error) {
+    c.ring(cx, cy, r_max * 82 / 100, std::max(2, size / 36), kRedDim);
+    c.ring(cx, cy, r_max * 55 / 100, std::max(2, size / 32), kRed);
+    return;
+  }
+  const int pulse = m.animate ? tri(m.frame / 2, 16) : 4;  // 0..8
+  const int core = r_max * 44 / 100;
+  c.fill_circle(cx, cy, r_max * (84 + pulse * 2) / 100, rgb565_blend(bg_, kAccent, 24));
+  c.fill_circle(cx, cy, r_max * (64 + pulse) / 100, rgb565_blend(bg_, kAccent, 68));
+  c.fill_circle(cx, cy, core, kAccent);
+  c.fill_circle(cx - core / 4, cy - core / 4, std::max(2, core / 3), rgb565_blend(kAccent, kText, 110));
+}
+
 void Ui::draw_hero(Canvas& c, const UiModel& m) {
   const int s = layout_.scale;
   const int w = info_.width;
   const int y0 = layout_.top_h;
   const int y1 = info_.height - layout_.bottom_h;
-  const int lh = Canvas::line_height(s);
+  const bool compact = layout_.main_h < 160;
+  const UiFont hf = compact ? UiFont::Sm : head_font(), sf = small_font(), bf = body_font();
+  const int hlh = Canvas::line_height_ui(hf);
+  const int slh = compact && m.caption_lines > 1 ? std::max(15, Canvas::line_height_ui(sf) - 2) : Canvas::line_height_ui(sf);
   c.fill_rect(0, y0, w, y1 - y0, bg_);
 
   const HeroGeom g = hero_geom(m);
   const int size = g.size, mx = g.x, my = g.y;
-  const mascot::Anchors& a = mascot::anchors(m.face);
-  const mascot::Bitmap b = mascot::pick(size, mascot_frame(m), m.face);
-  draw_face(c, mx, my, b, m.face, kText);
-  const int stroke = std::max(2, size / 48);
-  auto waves = [&](int cx, int cy, int dir, int lit, int phase, uint16_t on, uint16_t dim, int r0) {
-    for (int i = 0; i < 3; ++i) {
-      int r = size * (r0 + 60 * i) / 1000;
-      uint16_t col = i >= lit ? kFaint : (i == phase ? on : dim);
-      c.arc(cx, cy, r, stroke, dir, col);
-    }
-  };
-  auto dots = [&](uint16_t on, uint16_t dim, bool animate = true) {
-    int r = std::max(2, size / 30);
-    int gap = 3 * r;
-    int tx = mx + size * a.head_top_right.x / 1000;
-    int ty = my + size * a.head_top_right.y / 1000;
-    int active = animate ? static_cast<int>((m.frame / 2) % 4) : -1;
-    for (int i = 0; i < 3; ++i) {
-      c.fill_circle(tx + i * gap, ty - i * gap / 2, r, i == active ? on : dim);
-    }
-  };
-  switch (m.screen) {
-    case Screen::Listening: {
-      int lit = 1 + std::min(2, m.level / 34);
-      waves(mx + size * a.ear_cup.x / 1000, my + size * a.ear_cup.y / 1000, +1, lit,
-            static_cast<int>(m.frame % 3), kGreen, kGreenDim, 90);
-      break;
-    }
-    case Screen::Responding:
-      if (m.speaking) {
-        // Start outside the face outline so the waves read as sound, not as lines on her cheek.
-        waves(mx + size * a.mouth.x / 1000, my + size * a.mouth.y / 1000, -1, 3,
-              static_cast<int>((m.frame / 2) % 3), kAccent, kAccentDim, 130);
+  if (m.minimal_face) {
+    draw_orb(c, mx + size / 2, my + size / 2, size, m);
+  } else {
+    const mascot::Anchors& a = mascot::anchors(m.face);
+    const mascot::Bitmap b = mascot::pick(size, mascot_frame(m), m.face);
+    draw_face(c, mx, my, b, m.face, kText);
+    const int stroke = std::max(2, size / 48);
+    auto waves = [&](int cx, int cy, int dir, int lit, int phase, uint16_t on, uint16_t dim, int r0) {
+      for (int i = 0; i < 3; ++i) {
+        int r = size * (r0 + 60 * i) / 1000;
+        uint16_t col = i >= lit ? kFaint : (i == phase ? on : dim);
+        c.arc(cx, cy, r, stroke, dir, col);
       }
-      break;
-    case Screen::Thinking:
-      if (expression(m) == mascot::Expression::Neutral) dots(kBlue, kBlueDim);
-      break;
-    case Screen::Connecting: dots(kAccent, kAccentDim); break;
-    case Screen::Updating: dots(kAccent, kAccentDim, m.animate); break;
-    default: break;
+    };
+    auto dots = [&](uint16_t on, uint16_t dim, bool animate = true) {
+      int r = std::max(2, size / 30);
+      int gap = 3 * r;
+      int tx = mx + size * a.head_top_right.x / 1000;
+      int ty = my + size * a.head_top_right.y / 1000;
+      int active = animate ? static_cast<int>((m.frame / 2) % 4) : -1;
+      for (int i = 0; i < 3; ++i) {
+        c.fill_circle(tx + i * gap, ty - i * gap / 2, r, i == active ? on : dim);
+      }
+    };
+    switch (m.screen) {
+      case Screen::Listening: {
+        int lit = 1 + std::min(2, m.level / 34);
+        waves(mx + size * a.ear_cup.x / 1000, my + size * a.ear_cup.y / 1000, +1, lit,
+              static_cast<int>(m.frame % 3), kGreen, kGreenDim, 90);
+        break;
+      }
+      case Screen::Responding:
+        if (m.speaking) {
+          waves(mx + size * a.mouth.x / 1000, my + size * a.mouth.y / 1000, -1, 3,
+                static_cast<int>((m.frame / 2) % 3), kAccent, kAccentDim, 130);
+        }
+        break;
+      case Screen::Thinking:
+        if (expression(m) == mascot::Expression::Neutral) dots(kBlue, kBlueDim);
+        break;
+      case Screen::Connecting: dots(kAccent, kAccentDim); break;
+      case Screen::Updating: dots(kAccent, kAccentDim, m.animate); break;
+      default: break;
+    }
+    if (expression(m) != mascot::Expression::Neutral) draw_mark(c, m, mark_rect(g, a));
   }
-  if (expression(m) != mascot::Expression::Neutral) draw_mark(c, m, mark_rect(g, a));
 
   if (const Rect r = name_rect(m); r.w) {
-    c.fill_round_rect(r.x, r.y, r.w, r.h, 3 * s, kBar);
-    c.text(name_marker_x(), r.y + s, "v", s, kAccent);
+    const int nr = std::max(4, 4 * s);
+    c.fill_round_rect(r.x, r.y, r.w, r.h, nr, kSurface);
+    c.text_ui(name_marker_x(), r.y + (r.h - slh) / 2, "v", sf, kAccent);
   }
-  // Caption: headline, then the detail lines, centred.
-  const int cols = layout_.hero_cols;
-  std::string head = fit(m.headline, m.name_target ? layout_.name_cols : cols);
-  int cy = g.caption_y + std::max(0, g.name_h - (2 * lh + s)) / 2;
-  c.text((w - Canvas::text_width(head, s)) / 2, cy, head, s, caption_color(m.screen));
+  // Caption: crisp SemiBold headline, then warm sandstone detail lines, centred.
+  const int max_head_w = m.name_target ? std::max(20, 2 * (name_marker_x() - 2 * s) - w) : w - 6 * s;
+  int cy = g.caption_y + std::max(0, g.name_h - (hlh + slh + s)) / 2;
+  text_fit_center(c, w / 2, cy, m.headline, max_head_w, hf, caption_color(m.screen));
+  cy += hlh;
   for (const auto& line : g.detail) {
-    cy += lh;
-    c.text((w - Canvas::text_width(line, s)) / 2, cy, line, s, kDim);
+    text_center(c, w / 2, cy, line, sf, kDim);
+    cy += slh;
   }
 
-  // Answer buttons (Prompt screen): TALK on the left, CANCEL on the right.
+  // Tactile pill answer buttons (Prompt screen): TALK on the left, CANCEL on the right.
   if (!m.yes.empty() || !m.no.empty()) {
-    const int bh = lh + 4 * s, gap = 4 * s, margin = 4 * s;
-    const int bw = (w - 2 * margin - gap) / 2;
-    auto button = [&](int x, const std::string& label, uint16_t fill) {
-      c.fill_round_rect(x, g.buttons_y, bw, bh, 3 * s, fill);
-      std::string t = fit(label, cols_for(bw - 2 * s, s));
-      c.text(x + (bw - Canvas::text_width(t, s)) / 2, g.buttons_y + 2 * s + s / 2, t, s, kText);
-    };
-    if (!m.yes.empty()) button(margin, m.yes, kGreenDim);
-    if (!m.no.empty()) button(margin + bw + gap, m.no, kRedDim);
+    const int bh = Canvas::line_height_ui(bf) + 5 * s, gap = 4 * s, margin = 4 * s;
+    const int bw = (w - 2 * margin - gap) / 2, br = bh / 2;
+    const int ty = g.buttons_y + (bh - Canvas::line_height_ui(bf)) / 2;
+    struct Btn { int x; const std::string* label; uint16_t fill, border; };
+    const Btn btns[2] = {{margin, &m.yes, kGreenDim, kGreen}, {margin + bw + gap, &m.no, kRedDim, kRed}};
+    for (const Btn& b : btns) {
+      if (b.label->empty()) continue;
+      draw_card_box(c, b.x, g.buttons_y, bw, bh, br, b.fill, b.border);
+      text_fit_center(c, b.x + bw / 2, ty, *b.label, bw - 6 * s, bf, kText);
+    }
   }
 }
 
 void Ui::draw_bottom(Canvas& c, const UiModel& m) {
   const int s = layout_.scale;
+  const UiFont sf = small_font();
   const int y0 = info_.height - layout_.bottom_h;
-  c.fill_rect(0, y0, info_.width, layout_.bottom_h, panel_.round ? bg_ : kBar);
-  std::string hint = fit(m.hint, cols_for(info_.width - 4 * s, s));
-  c.text((info_.width - Canvas::text_width(hint, s)) / 2, y0 + s, hint, s, kDim);
+  c.fill_rect(0, y0, info_.width, layout_.bottom_h, panel_.round ? bg_ : kSurface);
+  if (!panel_.round) c.fill_rect(0, y0, info_.width, 1, kBorder);
+  text_fit_center(c, info_.width / 2, y0 + std::max(0, (layout_.bottom_h - Canvas::line_height_ui(sf)) / 2), m.hint,
+                  info_.width - 6 * s, sf, kDim);
 }
 
 // What this frame's ring needs per pixel, worked out once: the level's sweep, the comet's
@@ -2197,102 +2318,94 @@ void Ui::draw_alarm(const UiModel& m) {
   const int s = layout_.scale;
   const int W = panel_.width, H = panel_.height;
   const int cx = W / 2, cy = H / 2, R = std::min(W, H) / 2;
-  const uint16_t ink = m.flash ? rgb565(4, 40, 24) : kGreen;
-  // The whole panel, once per framebuffer window (just once when it holds the panel).
+  const uint16_t ink = m.flash ? kAlarmInk : kGreen;
+  const UiFont sf = small_font(), lf = body_font();
+  const int hy = oy_ + info_.height - layout_.bottom_h;
+  const int slh = Canvas::line_height_ui(sf);
+
+  // The width a line may use at rows [y0, y1): the glass's chord there (round panels), less a margin.
+  auto avail = [&](int y0, int y1) {
+    int w = W;
+    if (panel_.round) {
+      const int safe_r = R - 2;
+      for (int y : {y0 - 2, y1 + 1}) {
+        const int dy = y - cy;
+        w = std::min(w, 2 * isqrt(static_cast<int64_t>(safe_r) * safe_r - static_cast<int64_t>(dy) * dy));
+      }
+    }
+    return std::max(0, w - 8 * s);
+  };
+
+  const std::vector<std::string> words = headline_lines(m.headline);
+  const int n = static_cast<int>(words.size()), gap = 3 * s;
+  const std::string label = m.detail.substr(0, m.detail.find('\n'));
+  const int label_h = label.empty() ? 0 : Canvas::line_height_ui(lf);
+  const mascot::Bitmap face = mascot::pick(H / 3, mascot::Frame::Idle, m.face);
+  const int face_size = face.size <= H / 3 ? face.size : 0;
+  const int lo = 4 * s, hi = hy - gap;
+
+  auto place = [&](UiFont hf, bool with_face) {
+    const int lh = Canvas::line_height_ui(hf);
+    const int group = (with_face ? face_size + gap : 0) + n * lh + (label_h ? gap + label_h : 0);
+    if (group > hi - lo) return -1;
+    const int first = std::clamp(cy - group / 2, lo, hi - group);
+    int y = first;
+    if (with_face) {
+      if (face_size > avail(y, y + face_size)) return -1;
+      y += face_size + gap;
+    }
+    for (int i = 0; i < n; ++i, y += lh)
+      if (Canvas::text_ui_width(words[static_cast<size_t>(i)], hf) > avail(y, y + lh)) return -1;
+    return first;
+  };
+  UiFont hf = UiFont::Sm;
+  bool picked = false, with_face = false;
+  int top = lo;
+  for (UiFont cand : {UiFont::Lg, UiFont::Md, UiFont::Sm}) {
+    if (n * Canvas::line_height_ui(cand) > H * 2 / 5) continue;
+    const int first = place(cand, false);
+    if (first >= 0) {
+      hf = cand;
+      top = first;
+      picked = true;
+      break;
+    }
+  }
+  if (picked && face_size) {
+    const int first = place(hf, true);
+    if (first >= 0) {
+      with_face = true;
+      top = first;
+    }
+  }
+
+  const int lh = Canvas::line_height_ui(hf);
+  const std::string hint = fit_ui(m.hint, avail(hy, hy + slh), sf);
+  std::vector<std::string> shown_words;
+  int wy = top + (with_face ? face_size + gap : 0);
+  for (int i = 0; i < n; ++i, wy += lh) shown_words.push_back(fit_ui(words[static_cast<size_t>(i)], avail(wy, wy + lh), hf));
+  const std::string shown_label = label_h ? fit_ui(label, avail(wy + gap, wy + gap + label_h), lf) : std::string();
+
   each_window(0, H, [&](int, int) {
     Canvas panel = panel_canvas();
     panel.fill_rect(0, 0, W, H, m.flash ? kGreen : bg_);
-
-    // The width a line may use at rows [y0, y1): the glass's chord there (round panels), less a margin.
-    auto avail = [&](int y0, int y1) {
-      int w = W;
-      if (panel_.round) {
-        for (int y : {y0, y1 - 1}) {
-          const int dy = y - cy;
-          w = std::min(w, 2 * isqrt(static_cast<int64_t>(R) * R - static_cast<int64_t>(dy) * dy));
-        }
-      }
-      return std::max(0, w - 8 * s);
-    };
-
-    // The hint, in the bottom band where the bar would be.
-    const int hy = oy_ + info_.height - layout_.bottom_h;
-    const int hcols = (avail(hy, hy + Canvas::line_height(s)) + s) / (font::kCellWidth * s);
-    const std::string hint = fit(m.hint, hcols);
-    panel.text(cx - Canvas::text_width(hint, s) / 2, hy + s, hint, s, ink);
-
-    const std::vector<std::string> words = headline_lines(m.headline);
-    const int n = static_cast<int>(words.size());
-    const int gap = 3 * s;
-    const int ls = s + 1;  // the label's scale
-    const std::string label = m.detail.substr(0, m.detail.find('\n'));
-    const int label_h = label.empty() ? 0 : Canvas::line_height(ls);
-    const mascot::Bitmap face = mascot::pick(H / 3, mascot::Frame::Idle, m.face);
-    const int face_size = face.size <= H / 3 ? face.size : 0;
-    const int lo = 4 * s, hi = hy - gap;  // the group's rows: clear of the top edge and of the hint
-
-    // The group's first row at headline scale k, with or without the mascot, or -1 when it does not
-    // fit: taller than [lo, hi), or a line (or the mascot) wider than the glass at its own rows.
-    auto place = [&](int k, bool with_face) {
-      const int lh = Canvas::line_height(k);
-      const int group = (with_face ? face_size + gap : 0) + n * lh + (label_h ? gap + label_h : 0);
-      if (group > hi - lo) return -1;
-      const int first = std::clamp(cy - group / 2, lo, hi - group);
-      int y = first;
-      if (with_face) {
-        if (face_size > avail(y, y + face_size)) return -1;
-        y += face_size + gap;
-      }
-      for (int i = 0; i < n; ++i, y += lh)
-        if (Canvas::text_width(words[static_cast<size_t>(i)], k) > avail(y, y + lh)) return -1;
-      return first;
-    };
-    int hs = 0, top = lo;
-    for (int k = 8; k >= 1 && !hs; --k) {
-      if (n * Canvas::line_height(k) > H * 2 / 5) continue;
-      const int first = place(k, false);
-      if (first >= 0) {
-        hs = k;
-        top = first;
-      }
-    }
-    bool with_face = false;
-    if (!hs) {
-      hs = 1;  // nothing fits whole: the smallest scale, and the lines are cut below
-    } else if (face_size) {
-      const int first = place(hs, true);
-      if (first >= 0) {
-        with_face = true;
-        top = first;
-      }
-    }
-
-    const int lh = Canvas::line_height(hs);
+    text_center(panel, cx, hy + std::max(0, (layout_.bottom_h - slh) / 2), hint, sf, ink);
     int y = top;
     if (with_face) {
       draw_face(panel, cx - face_size / 2, y, face, m.face, ink);
       y += face_size + gap;
     }
-    for (int i = 0; i < n; ++i, y += lh) {
-      const int cols = (avail(y, y + lh) + hs) / (font::kCellWidth * hs);
-      const std::string line = fit(words[static_cast<size_t>(i)], cols);
-      panel.text(cx - Canvas::text_width(line, hs) / 2, y, line, hs, ink);
+    for (const std::string& line : shown_words) {
+      text_center(panel, cx, y, line, hf, ink);
+      y += lh;
     }
-    if (label_h) {
-      y += gap;
-      const int cols = (avail(y, y + label_h) + ls) / (font::kCellWidth * ls);
-      const std::string shown = fit(label, cols);
-      panel.text(cx - Canvas::text_width(shown, ls) / 2, y, shown, ls, ink);
-    }
+    if (!shown_label.empty()) text_center(panel, cx, y + gap, shown_label, lf, ink);
   });
 }
 
 // The battery faces: the low battery alert (red, a "!"), plugging in (green, the level and
-// a bolt) and a full battery (green, full). The whole panel: a battery outline with its
-// terminal, the charge as a bar from the left, the mark in a gap cut out of the bar so the
-// icon reads by shape as well as colour; the percentage (`headline`) large below it, then
-// the one or two lines of `detail`. On a round panel the group keeps to the square inside
-// the glass. `face_battery` below 0 draws no bar, and an empty headline no percentage.
+// a bolt) and a full battery (green, full). The whole panel: a smooth rounded battery outline
+// with its terminal, the charge bar inside, a tabular light percentage, and one or two detail lines.
 void Ui::draw_battery_face(const UiModel& m) {
   // No ring over the battery faces (edge_ring): they own the whole panel.
   const uint32_t key = Hash().val(static_cast<int>(m.screen)).add(m.headline).add(m.detail).add(m.hint)
@@ -2320,49 +2433,47 @@ void Ui::draw_battery_face(const UiModel& m) {
     line1 = m.detail.substr(0, nl);
     line2 = m.detail.substr(nl + 1);
   }
-  const int ls1 = s + 1, ls2 = s;  // the first line a step above the base scale, the second at it
-  const int gap = 5 * s;
-  const int text_h = Canvas::line_height(ls1) + (line2.empty() ? 0 : Canvas::line_height(ls2));
+  const UiFont sf = small_font();
+  const UiFont lf1 = Canvas::text_ui_width(line1, head_font()) <= box_w ? head_font() : body_font();
+  const UiFont lf2 = sf;
+  const int gap = 4 * s;
+  const int text_h = Canvas::line_height_ui(lf1) + (line2.empty() ? 0 : Canvas::line_height_ui(lf2) + s);
   const bool number = !m.headline.empty();
 
-  // The largest percentage scale, and the icon sized from the box, that fit the box's height.
-  int ps = 1, iw = 0, ih = 0;
-  auto group_h = [&](int k, int h) { return h + gap + (number ? Canvas::line_height(k) + gap : 0) + text_h; };
-  for (int k = 12; k >= 1; --k) {
-    if (number && Canvas::text_width(m.headline, k) > box_w * 3 / 4) continue;
-    const int w = std::min(box_w * 3 / 4, (hi - lo) * 9 / 10);
-    if (group_h(k, w * 9 / 20) <= hi - lo || k == 1 || !number) {
-      ps = k;
-      iw = w;
-      ih = iw * 9 / 20;
-      while (iw > 16 && group_h(k, ih) > hi - lo) {  // shrink the icon until the group fits
-        iw = iw * 9 / 10;
-        ih = iw * 9 / 20;
-      }
-      break;
-    }
+  // Pick the largest tabular/UI font for the percentage that leaves room for the icon and detail.
+  const int avail_h = std::max(1, hi - lo);
+  const UiFont pf = number ? display_font(m.headline, box_w * 4 / 5, std::max(1, avail_h - text_h - 2 * gap - 24))
+                           : UiFont::Sm;
+  const int ph = number ? Canvas::line_height_ui(pf) : 0;
+  int iw = std::min(box_w * 3 / 4, avail_h * 9 / 10);
+  int ih = iw * 9 / 20;
+  auto group_h = [&](int h) { return h + gap + (number ? ph + gap : 0) + text_h; };
+  while (iw > 16 && group_h(ih) > avail_h) {
+    iw = iw * 9 / 10;
+    ih = iw * 9 / 20;
   }
-  const int ph = number ? Canvas::line_height(ps) : 0;
-  const int group = group_h(ps, ih);
+  const int group = group_h(ih);
   const int top = std::clamp(cy - group / 2, lo, std::max(lo, hi - group));
 
   each_window(0, H, [&](int, int) {
     Canvas panel = panel_canvas();
     panel.fill_rect(0, 0, W, H, bg_);
 
-    // The icon: an outline (stroke t), the terminal on the right, the charge bar inside.
+    // The icon: a smooth rounded outline (stroke t), rounded terminal on the right, charge bar inside.
     const int t = std::max(2, iw / 22);
     const int nub_w = std::max(2, iw / 14), nub_h = ih * 2 / 5;
     const int body_w = iw - nub_w;
     const int x0 = cx - iw / 2, y0 = top;
-    const int r = std::max(1, ih / 6);
+    const int r = std::max(2, ih / 5);
     panel.fill_round_rect(x0, y0, body_w, ih, r, ink);
     panel.fill_round_rect(x0 + t, y0 + t, body_w - 2 * t, ih - 2 * t, std::max(1, r - t), bg_);
-    panel.fill_rect(x0 + body_w, y0 + (ih - nub_h) / 2, nub_w, nub_h, ink);
+    panel.fill_round_rect(x0 + body_w, y0 + (ih - nub_h) / 2, nub_w, nub_h, std::max(1, nub_w / 2), ink);
     const int pad = std::max(1, t);
     const int in_x = x0 + t + pad, in_y = y0 + t + pad, in_w = body_w - 2 * (t + pad), in_h = ih - 2 * (t + pad);
-    if (m.face_battery >= 0)
-      panel.fill_rect(in_x, in_y, std::max(t, in_w * std::min<int>(m.face_battery, 100) / 100), in_h, ink);
+    if (m.face_battery >= 0) {
+      const int fw = std::max(t, in_w * std::min<int>(m.face_battery, 100) / 100);
+      panel.fill_round_rect(in_x, in_y, fw, in_h, std::max(1, r - t - pad), ink);
+    }
     const int mid = x0 + body_w / 2;
     if (mark == Mark::Alert) {
       // A stem and a dot, in a gap cut out of the bar.
@@ -2370,11 +2481,10 @@ void Ui::draw_battery_face(const UiModel& m) {
       const int ex_x = mid - ex_w / 2;
       const int ex_y = in_y + (in_h - (stem_h + ex_w / 2 + dot_h)) / 2;
       panel.fill_rect(ex_x - pad, in_y, ex_w + 2 * pad, in_h, bg_);
-      panel.fill_rect(ex_x, ex_y, ex_w, stem_h, ink);
-      panel.fill_rect(ex_x, ex_y + stem_h + ex_w / 2, ex_w, dot_h, ink);
+      panel.fill_round_rect(ex_x, ex_y, ex_w, stem_h, ex_w / 2, ink);
+      panel.fill_circle(mid, ex_y + stem_h + ex_w / 2 + dot_h / 2, std::max(1, dot_h / 2), ink);
     } else if (mark == Mark::Bolt) {
-      // A lightning bolt, row by row: a band falling to the left, a crossbar, a band falling
-      // to a point. Drawn grown by `pad` in the background first, then in the text colour.
+      // A lightning bolt, row by row: grown by `pad` in the background first, then in the text colour.
       const int bh = in_h * 9 / 10, bw = bh * 4 / 5;
       const int by = in_y + (in_h - bh) / 2;
       auto bolt = [&](int grow, uint16_t col) {
@@ -2405,22 +2515,17 @@ void Ui::draw_battery_face(const UiModel& m) {
     // The percentage, then the detail's lines.
     int y = top + ih + gap;
     if (number) {
-      panel.text(cx - Canvas::text_width(m.headline, ps) / 2, y, m.headline, ps, ink);
+      text_fit_center(panel, cx, y, m.headline, box_w, pf, ink);
       y += ph + gap;
     }
-    const std::string a = fit(line1, (box_w + ls1) / (font::kCellWidth * ls1));
-    panel.text(cx - Canvas::text_width(a, ls1) / 2, y, a, ls1, kText);
-    y += Canvas::line_height(ls1);
-    if (!line2.empty()) {
-      const std::string b = fit(line2, (box_w + ls2) / (font::kCellWidth * ls2));
-      panel.text(cx - Canvas::text_width(b, ls2) / 2, y, b, ls2, kDim);
-    }
+    text_fit_center(panel, cx, y, line1, box_w, lf1, kText);
+    y += Canvas::line_height_ui(lf1) + s;
+    if (!line2.empty()) text_fit_center(panel, cx, y, line2, box_w, lf2, kDim);
 
     // The hint, if any, in the bottom band where the bar would be.
     if (m.hint.empty()) return;
-    const int hw = panel_.round ? W * 60 / 100 : W - 8 * s;
-    const std::string hint = fit(m.hint, (hw + s) / (font::kCellWidth * s));
-    panel.text(cx - Canvas::text_width(hint, s) / 2, hy + s, hint, s, kDim);
+    text_fit_center(panel, cx, hy + std::max(0, (layout_.bottom_h - Canvas::line_height_ui(sf)) / 2), m.hint,
+                    panel_.round ? W * 60 / 100 : W - 8 * s, sf, kDim);
   });
 }
 
@@ -2450,14 +2555,13 @@ void Ui::draw_widget(const UiModel& m) {
   const int x0 = (W - box_w) / 2 + shift.dx, y0 = (H - box_h) / 2 + shift.dy;
   const int cx = x0 + box_w / 2;
   const uint16_t ink = w.tone == DashRow::Tone::Dim ? kText : tone_color(w.tone);
-  auto cols = [&](int scale) { return std::max(1, (box_w + scale) / (font::kCellWidth * scale)); };
+  const UiFont sf = small_font();
+  const UiFont bf = body_font();
+  const UiFont hf = head_font();
 
   each_window(0, H, [&](int, int) {
     Canvas panel = panel_canvas();
     panel.fill_rect(0, 0, W, H, bg_);
-    auto centred = [&](int y, const std::string& text, int scale, uint16_t colour) {
-      panel.text(cx - Canvas::text_width(text, scale) / 2, y, text, scale, colour);
-    };
 
     // The dots: one per widget, the current one lit.
     int bottom = y0 + box_h;
@@ -2468,109 +2572,112 @@ void Ui::draw_widget(const UiModel& m) {
         panel.fill_circle(cx - (n - 1) * step / 2 + i * step, dy, r, i == m.widget_index ? kText : kFaint);
       bottom -= 2 * r + 2 + 2 * s;
     }
-    // The label, a step above the base scale where it fits.
+    // The label, in body font where it fits, else small font.
     int top = y0;
     if (!w.label.empty()) {
-      const int ls = Canvas::text_width(w.label, s + 1) <= box_w ? s + 1 : s;
-      centred(top, fit(w.label, cols(ls)), ls, kDim);
-      top += Canvas::line_height(ls) + 2 * s;
+      const UiFont lf = Canvas::text_ui_width(w.label, bf) <= box_w ? bf : sf;
+      text_fit_center(panel, cx, top, w.label, box_w, lf, kDim);
+      top += Canvas::line_height_ui(lf) + 2 * s;
     }
     const int room = bottom - top;
     if (room <= 0) return;
 
     switch (w.kind) {
       case Widget::Kind::Value: {
-        // The value as large as fits with its unit beside it, at about half the size, on its baseline.
-        // Rows a line of text takes at scale 1, and where a narrow glyph's last row is in it: the
-        // CJK font's lines are 12 rows, with narrow glyphs 3 rows down.
-        const int rows = HG_CJK_FONT ? font::kCjkSize : font::kGlyphHeight;
-        const int base = font::kAsciiYOffset + font::kGlyphHeight;
-        int k = s + 1, us = s;
-        for (int kk = 10; kk > s; --kk) {
-          const int u = std::max(s, (kk + 1) / 2);
-          const int width = Canvas::text_width(w.value, kk) + (w.unit.empty() ? 0 : kk + Canvas::text_width(w.unit, u));
-          if (width > box_w || rows * kk > room) continue;
-          k = kk, us = u;
-          break;
+        // The value as large as fits with its unit beside it, baseline-aligned.
+        struct Pair { UiFont val, unit; };
+        const Pair cands[] = {
+            {UiFont::DisplayLg, UiFont::Lg}, {UiFont::DisplayLg, UiFont::Md},
+            {UiFont::DisplaySm, UiFont::Md}, {UiFont::DisplaySm, UiFont::Sm},
+            {UiFont::Lg, UiFont::Md},        {UiFont::Lg, UiFont::Sm},
+            {UiFont::Md, UiFont::Sm},        {UiFont::Sm, UiFont::Sm},
+        };
+        const int ugap = std::max(4, 3 * s);
+        UiFont vf = UiFont::Sm, uf = UiFont::Sm;
+        for (const Pair& p : cands) {
+          if ((p.val == UiFont::DisplayLg || p.val == UiFont::DisplaySm) && !ui_font::has_all(p.val, w.value)) continue;
+          const int width = Canvas::text_ui_width(w.value, p.val) +
+                            (w.unit.empty() ? 0 : ugap + Canvas::text_ui_width(w.unit, p.unit));
+          if (width <= box_w && Canvas::line_height_ui(p.val) <= room) {
+            vf = p.val;
+            uf = p.unit;
+            break;
+          }
         }
-        const int unit_w = w.unit.empty() ? 0 : k + Canvas::text_width(fit(w.unit, cols(us)), us);
-        const std::string value = fit(w.value, std::max(1, (box_w - unit_w + k) / (font::kCellWidth * k)));
-        const int vw = Canvas::text_width(value, k);
-        const int x = cx - (vw + unit_w) / 2, y = top + std::max(0, room - rows * k) / 2;
-        panel.text(x, y, value, k, ink);
-        if (unit_w) panel.text(x + vw + k, y + base * (k - us), fit(w.unit, cols(us)), us, kDim);
+        const std::string unit = w.unit.empty() ? std::string() : fit_ui(w.unit, box_w / 2, uf);
+        const int unit_w = unit.empty() ? 0 : ugap + Canvas::text_ui_width(unit, uf);
+        const std::string value = fit_ui(w.value, std::max(8, box_w - unit_w), vf);
+        const int vw = Canvas::text_ui_width(value, vf);
+        const int vh = Canvas::line_height_ui(vf);
+        const int x = cx - (vw + unit_w) / 2, y = top + std::max(0, room - vh) / 2;
+        panel.text_ui(x, y, value, vf, ink);
+        if (!unit.empty()) {
+          const int uy = y + static_cast<int>(ui_font::face(vf).ascent) - static_cast<int>(ui_font::face(uf).ascent);
+          panel.text_ui(x + vw + ugap, std::max(top, uy), unit, uf, kDim);
+        }
         break;
       }
       case Widget::Kind::Progress: {
-        // The percentage over a bar as wide as the box.
+        // The percentage over a smooth rounded bar as wide as the box.
         const std::string text = std::to_string(w.percent) + "%";
-        const int bar_h = std::max(2 * s, std::min(8 * s, room / 6)), gap = 2 * s;
-        int k = 1;
-        for (int kk = 10; kk >= 1; --kk) {
-          if (Canvas::text_width(text, kk) > box_w || font::kTextRows * kk + gap + bar_h > room) continue;
-          k = kk;
-          break;
-        }
-        const int y = top + std::max(0, room - (font::kTextRows * k + gap + bar_h)) / 2;
-        centred(y, text, k, kText);
-        const int by = y + font::kTextRows * k + gap, fill = box_w * w.percent / 100;
-        panel.fill_round_rect(x0, by, box_w, bar_h, bar_h / 2, kFaint);
-        if (fill > 0)
-          panel.fill_round_rect(x0, by, std::max(fill, bar_h), bar_h, bar_h / 2,
-                                w.tone == DashRow::Tone::Dim ? kAccent : tone_color(w.tone));
+        const int bar_h = std::max(2 * s, std::min(7 * s, room / 6)), gap = 3 * s;
+        const UiFont pf = display_font(text, box_w, std::max(1, room - gap - bar_h));
+        const int ph = Canvas::line_height_ui(pf);
+        const int y = top + std::max(0, room - (ph + gap + bar_h)) / 2;
+        text_fit_center(panel, cx, y, text, box_w, pf, kText);
+        draw_progress_pill(panel, x0, y + ph + gap, box_w, bar_h, w.percent, kFaint,
+                           w.tone == DashRow::Tone::Dim ? kAccent : tone_color(w.tone));
         break;
       }
       case Widget::Kind::List: {
-        // One item per line from the left edge, at the largest scale whose lines all fit whole.
+        // One item per line from the left edge, at the largest UI font whose lines all fit whole.
         const int n = static_cast<int>(w.items.size());
         if (!n) break;
-        int k = s;
-        for (int kk = s + 2; kk > s; --kk) {
-          bool fits = n * Canvas::line_height(kk) <= room;
-          for (const std::string& item : w.items) fits = fits && Canvas::text_width(item, kk) <= box_w;
+        UiFont lf = UiFont::Sm;
+        for (UiFont cand : {UiFont::Lg, UiFont::Md, UiFont::Sm}) {
+          if (Canvas::line_height_ui(cand) > Canvas::line_height_ui(hf)) continue;
+          bool fits = n * Canvas::line_height_ui(cand) <= room;
+          for (const std::string& item : w.items) fits = fits && Canvas::text_ui_width(item, cand) <= box_w;
           if (!fits) continue;
-          k = kk;
+          lf = cand;
           break;
         }
-        const int lh = Canvas::line_height(k), shown = std::max(1, std::min(n, room / lh));
+        const int lh = Canvas::line_height_ui(lf), shown = std::max(1, std::min(n, room / lh));
         int y = top + std::max(0, room - shown * lh) / 2;
-        for (int i = 0; i < shown; ++i, y += lh) panel.text(x0, y, fit(w.items[static_cast<size_t>(i)], cols(k)), k, kText);
+        for (int i = 0; i < shown; ++i, y += lh)
+          panel.text_ui(x0, y, fit_ui(w.items[static_cast<size_t>(i)], box_w, lf), lf, kText);
         break;
       }
       case Widget::Kind::Headline: {
-        // The title on one line as large as fits, up to twice the base scale and two, or on two
-        // lines at a step above the base scale; the text under it, dim, on up to two lines.
-        int k = s + 1;
-        for (int kk = 2 * s + 2; kk > s + 1; --kk) {
-          if (Canvas::text_width(w.value, kk) > box_w) continue;
-          k = kk;
-          break;
+        // The title as large as fits on one line, else wrapped onto up to two lines; dim subtitle below.
+        UiFont tf = UiFont::Sm;
+        bool one_line = false;
+        for (UiFont cand : {UiFont::Lg, UiFont::Md, UiFont::Sm}) {
+          if (Canvas::text_ui_width(w.value, cand) <= box_w && Canvas::line_height_ui(cand) <= room) {
+            tf = cand;
+            one_line = true;
+            break;
+          }
         }
-        std::vector<std::string> title = wrap_text(w.value, cols(k));
-        if (title.size() > 2) {
-          title.resize(2);
-          title[1] = fit(title[1] + "..", cols(k));
-        }
-        const int ts = !w.text.empty() && Canvas::text_width(w.text, s + 1) <= box_w ? s + 1 : s;
-        std::vector<std::string> text = wrap_text(w.text, cols(ts));
-        if (text.size() > 2) {
-          text.resize(2);
-          text[1] = fit(text[1] + "..", cols(ts));
-        }
-        const int tlh = Canvas::line_height(k), xlh = Canvas::line_height(ts), gap = text.empty() ? 0 : 2 * s;
-        // What the room holds: the title first, then the text's lines.
+        if (!one_line) tf = Canvas::line_height_ui(hf) * 2 <= room ? hf : bf;
+        std::vector<std::string> title = wrap_text_ui(w.value, box_w, tf);
+        clamp_two_lines(title, box_w, tf);
+        const UiFont xf = !w.text.empty() && Canvas::text_ui_width(w.text, bf) <= box_w ? bf : sf;
+        std::vector<std::string> text = wrap_text_ui(w.text, box_w, xf);
+        clamp_two_lines(text, box_w, xf);
+        const int tlh = Canvas::line_height_ui(tf), xlh = Canvas::line_height_ui(xf), gap = text.empty() ? 0 : 2 * s;
         while (title.size() > 1 && static_cast<int>(title.size()) * tlh > room) title.pop_back();
         while (!text.empty() && static_cast<int>(title.size()) * tlh + gap + static_cast<int>(text.size()) * xlh > room)
           text.pop_back();
         const int total = static_cast<int>(title.size()) * tlh + (text.empty() ? 0 : gap + static_cast<int>(text.size()) * xlh);
         int y = top + std::max(0, room - total) / 2;
         for (const std::string& line : title) {
-          centred(y, line, k, ink);
+          text_fit_center(panel, cx, y, line, box_w, tf, ink);
           y += tlh;
         }
         y += gap;
         for (const std::string& line : text) {
-          centred(y, line, ts, kDim);
+          text_fit_center(panel, cx, y, line, box_w, xf, kDim);
           y += xlh;
         }
         break;
@@ -2579,17 +2686,15 @@ void Ui::draw_widget(const UiModel& m) {
   });
 }
 
-// The resting clock face (App::clock_tick). The whole panel: the time's middle row
-// on the glass centre, the date below it, and the mascot above like a watch logo
-// when the chord there holds it; a rectangular panel centres the group and drops
-// the mascot first. Every line keeps clear of the glass at its own rows, also where
-// the per-minute shift can move it. The face changes once a minute: the burn-in
-// shift keys the hash on the minute too.
+// The resting clock face (App::clock_tick). The whole panel: thin light tabular numerals
+// centred on the glass, clean proportional date below, and the mascot (or subtle amber mark in
+// minimal orb mode) above when the chord holds it. Every line stays well clear of the clock ring
+// and glass across every per-minute burn-in shift.
 void Ui::draw_clock(const UiModel& m) {
   // The ring's ticks go on with the clock: each push paints them, turned with this minute's
   // shift (edge_ring), and a new second moves only the dot (draw_frame, update_ring).
   const uint32_t key = Hash().add(m.clock_time).add(m.clock_date).val(m.clock_minute).val(m.shift_step).val(m.lang)
-                           .add(m.face ? m.face->hash : std::string()).get();
+                           .val(m.minimal_face).add(m.face ? m.face->hash : std::string()).get();
   if (valid_ && full_face_ == FullFace::Clock && key == face_hash_) return;  // invalidate() repaints it too
   full_face_ = FullFace::Clock;
   face_hash_ = key;
@@ -2597,7 +2702,7 @@ void Ui::draw_clock(const UiModel& m) {
 
   const int s = layout_.scale;
   const int W = panel_.width, H = panel_.height;
-  const int cx = W / 2, cy = H / 2, R = std::min(W, H) / 2;
+  const int cx = W / 2, cy = H / 2;
   // The burn-in shift moves the whole face a few pixels each minute.
   const BurnInShift shift = burn_in_shift(shift_step(m));
   const int dx = shift.dx, dy = shift.dy;
@@ -2610,99 +2715,118 @@ void Ui::draw_clock(const UiModel& m) {
     return b.size == size ? b : mascot::Bitmap{};
   };
 
-  // The whole panel, once per framebuffer window (just once when it holds the panel).
+  // On round panels keep strictly inside band_in_ - 4 across all ±4 px shifts and glyph accents.
+  const int safe_r = panel_.round ? std::max(0, band_in_ - 4) : std::min(W, H) / 2;
+  auto chord = [&](int y) {
+    if (!panel_.round) return W;
+    const int64_t d = y - cy;
+    return static_cast<int>(2 * isqrt(static_cast<int64_t>(safe_r) * safe_r - d * d));
+  };
+  auto avail = [&](int y0, int y1) {
+    if (!panel_.round) return std::max(0, W - 2 * margin);
+    int w = W;
+    for (int y = y0 - 6; y <= y1 + 5; ++y) w = std::min(w, chord(y));
+    return std::max(0, w - 10);
+  };
+  const UiFont date_cands[3] = {head_font(), body_font(), small_font()};
+  const UiFont time_cands[5] = {UiFont::DisplayLg, UiFont::DisplaySm, UiFont::Lg, UiFont::Md, UiFont::Sm};
+
+  UiFont tf = UiFont::Sm, df = date_cands[2];
+  bool picked = false;
+  int time_y = 0, date_y = 0, face_y = -1;
+  mascot::Bitmap face{};
+
+  if (panel_.round) {
+    for (UiFont cand : time_cands) {
+      if (cand == UiFont::DisplayLg && W < 300) continue;
+      if ((cand == UiFont::DisplayLg || cand == UiFont::DisplaySm) && !ui_font::has_all(cand, m.clock_time)) continue;
+      const int lh = Canvas::line_height_ui(cand), ty = cy - lh / 2;
+      if (Canvas::text_ui_width(m.clock_time, cand) > avail(ty, ty + lh)) continue;
+      const int dyy = ty + lh + gap;
+      bool dok = false;
+      for (UiFont dc : date_cands) {
+        if (Canvas::text_ui_width(m.clock_date, dc) <= avail(dyy, dyy + Canvas::line_height_ui(dc))) {
+          df = dc;
+          dok = true;
+          break;
+        }
+      }
+      if (!dok) continue;
+      tf = cand;
+      time_y = ty;
+      date_y = dyy;
+      picked = true;
+      break;
+    }
+    if (!picked) {
+      tf = df = UiFont::Sm;
+      time_y = cy - Canvas::line_height_ui(tf) / 2;
+      date_y = time_y + Canvas::line_height_ui(tf) + gap;
+    } else if (!m.minimal_face) {
+      for (int size : {96, 64}) {
+        const mascot::Bitmap b = face_at(size);
+        if (!b.bits) continue;
+        int y = 2 * (time_y - size) / 3;
+        const int max_y = time_y - size - gap;
+        while (y <= max_y) {
+          int mw = W;
+          for (int yy = y - 4; yy <= y + size + 3; ++yy) mw = std::min(mw, chord(yy));
+          if (y >= cy - safe_r + 5 && mw - 8 >= size) break;
+          ++y;
+        }
+        if (y > max_y) continue;
+        face = b;
+        face_y = y;
+        break;
+      }
+    }
+  } else {
+    for (UiFont cand : time_cands) {
+      if ((cand == UiFont::DisplayLg || cand == UiFont::DisplaySm) && !ui_font::has_all(cand, m.clock_time)) continue;
+      const int lh = Canvas::line_height_ui(cand);
+      if (Canvas::text_ui_width(m.clock_time, cand) > W - 2 * margin) continue;
+      bool dok = false;
+      for (UiFont dc : date_cands) {
+        if (Canvas::text_ui_width(m.clock_date, dc) <= W - 2 * margin &&
+            lh + gap + Canvas::line_height_ui(dc) <= H - 2 * margin) {
+          df = dc;
+          dok = true;
+          break;
+        }
+      }
+      if (!dok) continue;
+      tf = cand;
+      picked = true;
+      break;
+    }
+    const int tlh = Canvas::line_height_ui(tf), body_h = tlh + gap + Canvas::line_height_ui(df);
+    time_y = (H - body_h) / 2;
+    if (picked && !m.minimal_face) {
+      for (int size : {96, 64}) {
+        const mascot::Bitmap b = face_at(size);
+        if (!b.bits || size + gap + body_h > H - 2 * margin) continue;
+        face = b;
+        face_y = (H - (size + gap + body_h)) / 2;
+        time_y = face_y + size + gap;
+        break;
+      }
+    }
+    date_y = time_y + tlh + gap;
+  }
+
+  const int dot_r = std::max(3, 2 * s + 1), dot_y = time_y - gap - 2 * dot_r;
+  const bool draw_dot = m.minimal_face && dot_y - dot_r >= (panel_.round ? cy - safe_r + 6 : margin) &&
+                        avail(dot_y - dot_r, dot_y + dot_r) >= 2 * dot_r;
+  const std::string tshown = fit_ui(m.clock_time, avail(time_y, time_y + Canvas::line_height_ui(tf)), tf);
+  const bool show_date = Canvas::text_ui_width(m.clock_date, df) <= avail(date_y, date_y + Canvas::line_height_ui(df));
+
   each_window(0, H, [&](int, int) {
     Canvas panel = panel_canvas();
     panel.fill_rect(0, 0, W, H, bg_);
-
-    // The width a line may use at rows [y0, y1): the glass's chord over those rows
-    // and over the rows the shift can move it to (round panels), less a margin.
-    auto chord = [&](int y) {
-      if (!panel_.round) return W;
-      const int64_t d = y - cy;
-      return static_cast<int>(2 * isqrt(static_cast<int64_t>(R) * R - d * d));
-    };
-    auto avail = [&](int y0, int y1) {
-      int w = W;
-      if (panel_.round)
-        for (int y = y0 - 4; y <= y1 - 1 + 4; ++y) w = std::min(w, chord(y));
-      return std::max(0, w - 2 * margin);
-    };
-    // The date at the alarm label's scale, falling back to the layout's own.
-    auto date_scale_at = [&](int y) {
-      for (int ds : {s + 1, s})
-        if (Canvas::text_width(m.clock_date, ds) <= avail(y, y + Canvas::line_height(ds))) return ds;
-      return 0;
-    };
-
-    int k = 0, ds = 0, time_y = 0, date_y = 0, face_y = -1;
-    mascot::Bitmap face{};
-    if (panel_.round) {
-      for (int kk = 10; kk >= 1 && !k; --kk) {
-        const int lh = Canvas::line_height(kk);
-        const int ty = cy - (7 * kk) / 2;  // the digits span 7k rows: centred on the glass centre
-        if (Canvas::text_width(m.clock_time, kk) > avail(ty, ty + lh)) continue;
-        const int dyy = ty + lh + gap;
-        const int dsk = date_scale_at(dyy);
-        if (!dsk) continue;
-        k = kk;
-        ds = dsk;
-        time_y = ty;
-        date_y = dyy;
-      }
-      if (!k) {  // nothing fits whole: the smallest scale, cut if it must be
-        k = 1;
-        ds = s;
-        time_y = cy - 3;
-        date_y = time_y + Canvas::line_height(1) + gap;
-      } else {
-        // Two thirds of the free rows above the time go above the icon and one third
-        // below it, so the icon sits nearer the time than the top of the glass.
-        for (int size : {96, 64}) {
-          const mascot::Bitmap b = face_at(size);
-          const int y = 2 * (time_y - size) / 3;
-          if (!b.bits || y < margin || time_y - (y + size) < gap || avail(y, y + size) < size) continue;
-          face = b;
-          face_y = y;
-          break;
-        }
-      }
-    } else {
-      for (int kk = 10; kk >= 1 && !k; --kk) {
-        if (Canvas::text_width(m.clock_time, kk) > W - 2 * margin) continue;
-        int dsk = s + 1;
-        if (Canvas::text_width(m.clock_date, dsk) > W - 2 * margin) dsk = s;
-        if (Canvas::text_width(m.clock_date, dsk) > W - 2 * margin) continue;
-        if (Canvas::line_height(kk) + gap + Canvas::line_height(dsk) > H - 2 * margin) continue;
-        k = kk;
-        ds = dsk;
-      }
-      if (!k) {  // nothing fits whole: the smallest scale, cut if it must be
-        k = 1;
-        ds = s;
-        time_y = (H - (Canvas::line_height(1) + gap + Canvas::line_height(s))) / 2;
-        date_y = time_y + Canvas::line_height(1) + gap;
-      } else {
-        const int body_h = Canvas::line_height(k) + gap + Canvas::line_height(ds);
-        time_y = (H - body_h) / 2;
-        // The centred group (icon, gap, time, gap, date): the mascot is dropped
-        // first when there is no room for it.
-        for (int size : {96, 64}) {
-          const mascot::Bitmap b = face_at(size);
-          if (!b.bits || size + gap + body_h > H - 2 * margin) continue;
-          face = b;
-          face_y = (H - (size + gap + body_h)) / 2;
-          time_y = face_y + size + gap;
-          break;
-        }
-        date_y = time_y + Canvas::line_height(k) + gap;
-      }
-    }
-
-    if (face_y >= 0) draw_face(panel, cx + dx - face.size / 2, face_y + dy, face, m.face, kText);
-    panel.text(cx + dx - Canvas::text_width(m.clock_time, k) / 2, time_y + dy, m.clock_time, k, kText);
-    if (Canvas::text_width(m.clock_date, ds) <= avail(date_y, date_y + Canvas::line_height(ds)))
-      panel.text(cx + dx - Canvas::text_width(m.clock_date, ds) / 2, date_y + dy, m.clock_date, ds, kDim);
+    if (draw_dot) panel.fill_circle(cx + dx, dot_y + dy, dot_r, kAccent);
+    else if (!m.minimal_face && face_y >= 0) draw_face(panel, cx + dx - face.size / 2, face_y + dy, face, m.face, kText);
+    text_center(panel, cx + dx, time_y + dy, tshown, tf, kText);
+    if (show_date) text_center(panel, cx + dx, date_y + dy, m.clock_date, df, kDim);
   });
 }
 

@@ -14,13 +14,13 @@ using hg::Widget;
 
 namespace {
 
-// The colours the face uses (ui.cpp).
-constexpr uint16_t kText = hg::rgb565(232, 238, 242);
-constexpr uint16_t kDim = hg::rgb565(132, 146, 160);
-constexpr uint16_t kFaint = hg::rgb565(52, 62, 76);
-constexpr uint16_t kAccent = hg::rgb565(242, 179, 61);
-constexpr uint16_t kGreen = hg::rgb565(61, 214, 140);
-constexpr uint16_t kRed = hg::rgb565(242, 95, 92);
+// The colours the face uses (ui.hpp hg::theme).
+using hg::theme::kAccent;
+using hg::theme::kDim;
+using hg::theme::kFaint;
+using hg::theme::kGreen;
+using hg::theme::kRed;
+using hg::theme::kText;
 
 // A panel the test renders on. Emissive, so the background is 0 and any ink shows.
 struct WidgetDisplay : hg::Display {
