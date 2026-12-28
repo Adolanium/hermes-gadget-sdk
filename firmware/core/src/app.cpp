@@ -1476,6 +1476,7 @@ void App::on_transport_binary(const uint8_t* data, size_t len) {
       return;
     }
     size_t n = f.payload_len / 2;
+    if (n == 0) return;
     pcm_buf_.resize(n);
     std::memcpy(pcm_buf_.data(), f.payload, n * 2);  // payload may be unaligned
     hal_.speaker->write(pcm_buf_.data(), n);
@@ -1483,11 +1484,12 @@ void App::on_transport_binary(const uint8_t* data, size_t len) {
   }
   if (f.channel == proto::Channel::Image) {
     if (image_stream_ < 0 || f.stream != image_stream_ || !hal_.display) return;
+    size_t total = static_cast<size_t>(image_w_) * static_cast<size_t>(image_h_);
+    size_t n = std::min(f.payload_len / 2, total - std::min(total, image_px_));
+    if (n == 0) return;
     Canvas c = ui_->canvas();
     const UiLayout& l = ui_->layout();
     c.set_clip_rows(l.main_y, l.main_y + l.main_h);
-    size_t total = static_cast<size_t>(image_w_) * static_cast<size_t>(image_h_);
-    size_t n = std::min(f.payload_len / 2, total - std::min(total, image_px_));
     pcm_buf_.resize(n);  // reuse as a u16 scratch buffer
     std::memcpy(pcm_buf_.data(), f.payload, n * 2);
     const uint16_t* px = reinterpret_cast<const uint16_t*>(pcm_buf_.data());
