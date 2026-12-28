@@ -21,6 +21,28 @@
 
 namespace hg {
 
+// Warm OLED design palette. Emissive (AMOLED) panels use pure black (0x0000) for
+// the canvas background; backlit LCDs use kBg (warm obsidian).
+namespace theme {
+constexpr uint16_t kBg        = rgb565(18, 17, 16);    // #121110 warm obsidian
+constexpr uint16_t kSurface   = rgb565(30, 28, 24);    // #1E1C18 warm charcoal card / bar
+constexpr uint16_t kSurfaceHi = rgb565(44, 40, 34);    // #2C2822 active card / selected row
+constexpr uint16_t kBorder    = rgb565(58, 53, 46);    // #3A352E subtle warm hairline border
+constexpr uint16_t kText      = rgb565(244, 239, 230); // #F4EFE6 warm alabaster ink
+constexpr uint16_t kDim       = rgb565(158, 150, 137); // #9E9689 sandstone secondary
+constexpr uint16_t kFaint     = rgb565(74, 68, 60);    // #4A443C muted track / inactive dot
+constexpr uint16_t kAccent    = rgb565(232, 168, 73);  // #E8A849 burnished amber
+constexpr uint16_t kAccentDim = rgb565(92, 66, 28);    // #5C421C dim amber track / halo
+constexpr uint16_t kGreen     = rgb565(101, 196, 137); // #65C489 soft emerald-sage
+constexpr uint16_t kGreenDim  = rgb565(34, 72, 49);    // #224831 sage button surface / track
+constexpr uint16_t kBlue      = rgb565(114, 176, 236); // #72B0EC calm sky blue
+constexpr uint16_t kBlueDim   = rgb565(40, 68, 96);    // #284460 dim sky blue
+constexpr uint16_t kRed       = rgb565(224, 107, 88);  // #E06B58 warm coral
+constexpr uint16_t kRedDim    = rgb565(94, 41, 35);    // #5E2923 coral button surface
+constexpr uint16_t kYellow    = rgb565(236, 196, 86);  // #ECC456 warm warning gold
+constexpr uint16_t kAlarmInk  = rgb565(14, 34, 22);    // #0E2216 dark ink on alarm flash
+}  // namespace theme
+
 enum class Screen : uint8_t {
   Boot,
   Offline,
@@ -122,6 +144,7 @@ struct UiModel {
   // Show the mascot as large as fits, with headline/detail as a caption,
   // instead of the header + text layout.
   bool hero = false;
+  bool minimal_face = false;  // draw the minimal breathing voice orb / equalizer in place of the mascot
   uint8_t caption_lines = 1;  // hero: lines the detail may wrap to (then "..")
   bool name_target = false;   // hero: the caption sits in a panel that a tap opens the profile list from
   const mascot::Face* face = nullptr;  // drawn instead of the mascot; borrowed like `qr`
@@ -368,6 +391,11 @@ class Ui {
   };
   HeroGeom hero_geom(const UiModel& m) const;
   void draw_hero(Canvas& c, const UiModel& m);
+  void draw_orb(Canvas& c, int cx, int cy, int size, const UiModel& m);
+  UiFont small_font() const;
+  UiFont body_font() const;
+  UiFont head_font() const;
+  UiFont display_font(std::string_view text, int max_w, int max_h) const;
   // Rows [y0, y1) that hero animations may touch for this screen, given the expression and the
   // frame drawn last: a changed expression takes its mark and mouth with it, and a step of the
   // mark alone leaves the eyes out.

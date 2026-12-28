@@ -18,11 +18,11 @@ using hg::Screen;
 
 namespace {
 
-// The colours the face uses (ui.cpp).
-constexpr uint16_t kText = hg::rgb565(232, 238, 242);
-constexpr uint16_t kDim = hg::rgb565(132, 146, 160);
-constexpr uint16_t kGreen = hg::rgb565(61, 214, 140);
-constexpr uint16_t kAccent = hg::rgb565(242, 179, 61);  // the ring's seconds dot
+// The colours the face uses (ui.hpp hg::theme).
+using hg::theme::kAccent;  // the ring's seconds dot
+using hg::theme::kDim;
+using hg::theme::kGreen;
+using hg::theme::kText;
 
 // A panel the test renders on. Emissive, so the background is 0 and any ink shows.
 struct FaceDisplay : hg::Display {
@@ -182,14 +182,8 @@ TEST("clock face: small panels keep the time and drop the mascot") {
     f.ui.render(clock_model(0));
     const Box time = ink_of(f, kText);
     CHECK(time.any());
-    // The largest scale the time alone fits at: anything taller is the mascot.
-    int k = 1;
-    for (int kk = 10; kk >= 1; --kk)
-      if (hg::Canvas::text_width("09:41", kk) <= p.w - 8) {
-        k = kk;
-        break;
-      }
-    CHECK(time.y1 - time.y0 + 1 <= hg::Canvas::line_height(k));
+    // Anything taller than the display numerals would be the mascot above them.
+    CHECK(time.y1 - time.y0 + 1 <= hg::Canvas::line_height_ui(hg::UiFont::DisplayLg));
     CHECK(ink_of(f, kDim).any());
   }
 }
@@ -215,7 +209,8 @@ TEST("clock face: the Spanish date draws whole") {
       }
     }
   CHECK(d.any());
-  CHECK_EQ(d.x1 - d.x0 + 1, hg::Canvas::text_width(date, 3));  // the alarm label's scale
+  const int expected_w = hg::Canvas::text_ui_width(date, hg::UiFont::Lg);
+  CHECK(d.x1 - d.x0 + 1 >= expected_w - 8 && d.x1 - d.x0 + 1 <= expected_w);
 }
 
 TEST("clock face: a new minute repaints, the same minute does not, and the alarm comes back clean") {

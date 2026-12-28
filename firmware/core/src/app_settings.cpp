@@ -35,6 +35,7 @@ bool App::menu_offered(Menu item) const {
     case Menu::DoubleHome: return profile_.talk_key;
     case Menu::WakeTalk: return profile_.talk_key && hal_.mic != nullptr && hal_.display != nullptr;
     case Menu::Animation: return hal_.display != nullptr;
+    case Menu::FaceStyle: return hal_.display != nullptr;
     case Menu::SdLog: return profile_.sd_log && hal_.display != nullptr;
     case Menu::FaceDownSleep: return can_sleep_face_down();
     case Menu::Clock: return hal_.display != nullptr;
@@ -224,6 +225,9 @@ void App::settings_input(Button button, bool pressed) {
     case Menu::Animation:
       console(animation_ ? "set animation off" : "set animation on");
       break;
+    case Menu::FaceStyle:
+      console(minimal_face_ ? "set face_style mascot" : "set face_style orb");
+      break;
     case Menu::SdLog:
       console(sd_log_ ? "set sd_log off" : "set sd_log on");
       break;
@@ -386,6 +390,7 @@ SettingRow App::settings_row(Menu item, const std::string& label, const std::str
     case Menu::DoubleHome: row.icon = Icon::Back; row.kind = Kind::Toggle; row.level = double_home_; break;
     case Menu::WakeTalk: row.icon = Icon::Talk; row.kind = Kind::Toggle; row.level = wake_talk_; break;
     case Menu::Animation: row.icon = Icon::Screen; row.kind = Kind::Toggle; row.level = animation_; break;
+    case Menu::FaceStyle: row.icon = Icon::Person; break;
     case Menu::SdLog: row.icon = Icon::Info; row.kind = Kind::Toggle; row.level = sd_log_; break;
     case Menu::Back: row.icon = Icon::Back; row.kind = Kind::Action; break;
     case Menu::Closed: break;
@@ -633,6 +638,10 @@ void App::settings_item(Menu item, UiModel& m) const {
     case Menu::Animation:
       m.detail = tr(Msg::Animation);
       m.body = tr(animation_ ? Msg::AnimationOn : Msg::AnimationOff);
+      break;
+    case Menu::FaceStyle:
+      m.detail = tr(Msg::FaceStyle);
+      m.body = tr(minimal_face_ ? Msg::FaceStyleOrb : Msg::FaceStyleMascot);
       break;
     case Menu::SdLog:
       m.detail = tr(Msg::SdLog);

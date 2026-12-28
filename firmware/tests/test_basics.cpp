@@ -286,3 +286,64 @@ TEST("vad: silence alone gives up") {
   for (int i = 0; i < 100 && r == hg::Vad::Result::Continue; ++i) r = vad.feed(quiet.data(), quiet.size());
   CHECK(r == hg::Vad::Result::NoSpeech);
 }
+
+TEST("canvas: rgb565_blend respects endpoints, midpoint and stays channel-safe") {
+  const uint16_t black = hg::rgb565(0, 0, 0);
+  const uint16_t white = hg::rgb565(255, 255, 255);
+  const uint16_t amber = hg::rgb565(245, 178, 72);
+  CHECK_EQ(hg::rgb565_blend(black, amber, 0), black);
+  CHECK_EQ(hg::rgb565_blend(black, amber, 255), amber);
+  CHECK_EQ(hg::rgb565_blend(amber, white, 0), amber);
+  CHECK_EQ(hg::rgb565_blend(amber, white, 255), white);
+  const uint16_t mid = hg::rgb565_blend(black, white, 128);
+  CHECK(mid != black && mid != white);
+  const int r = (mid >> 11) & 31, g = (mid >> 5) & 63, b = mid & 31;
+  CHECK(r >= 14 && r <= 17 && g >= 30 && g <= 34 && b >= 14 && b <= 17);
+}
+
+TEST("canvas: anti-aliased UI fonts, tabular numerals and banded rendering match full framebuffers") {
+  // Display numerals share uniform tabular digit widths so clocks never jitter horizontally.
+  for (hg::UiFont f : {hg::UiFont::DisplaySm, hg::UiFont::DisplayLg}) {
+    const int w0 = hg::Canvas::text_ui_width("0", f);
+    CHECK(w0 > 0);
+    for (char d = '1'; d <= '9'; ++d) {
+      std::string s(1, d);
+      CHECK_EQ(hg::Canvas::text_ui_width(s, f), w0);
+    }
+    CHECK(hg::ui_font::has_all(f, "23:58"));
+    CHECK(!hg::ui_font::has_all(f, "Hello"));
+  }
+  // Proportional UI wrapping and truncation respect pixel width budgets (including Latin-1).
+  const auto wrapped = hg::wrap_text_ui("Hola, ¿cómo estás? Warm OLED typography", 110, hg::UiFont::Sm);
+  CHECK(wrapped.size() >= 2);
+  for (const auto& line : wrapped) CHECK(hg::Canvas::text_ui_width(line, hg::UiFont::Sm) <= 110);
+  const std::string cut = hg::fit_ui("A very long settings description line", 90, hg::UiFont::Md);
+  CHECK(hg::Canvas::text_ui_width(cut, hg::UiFont::Md) <= 90);
+  CHECK(cut.size() >= 2 && cut.substr(cut.size() - 2) == "..");
+
+  // Full framebuffer vs 12-row banded framebuffer must match pixel-for-pixel, byte-swapped too.
+  constexpr int kW = 120, kH = 96, kBand = 12;
+  for (bool swap : {false, true}) {
+    auto draw_scene = [&](hg::Canvas& c) {
+      c.fill_rect(0, 0, kW, kH, hg::rgb565(9, 9, 10));
+      c.fill_round_rect(6, 6, 108, 40, 10, hg::rgb565(24, 23, 21));
+      c.round_rect(6, 6, 108, 40, 10, hg::rgb565(46, 43, 39));
+      c.fill_circle(24, 26, 11, hg::rgb565(245, 178, 72));
+      c.ring(96, 26, 11, 2, hg::rgb565(74, 214, 146));
+      c.text_ui(42, 16, "S\xC3\x81" "B 09", hg::UiFont::Md, hg::rgb565(242, 239, 234));
+      c.text_ui(10, 52, "09:41", hg::UiFont::DisplaySm, hg::rgb565(242, 239, 234));
+    };
+    std::vector<uint16_t> full(kW * kH, 0);
+    hg::Canvas cf(full.data(), kW, kH, swap);
+    draw_scene(cf);
+
+    std::vector<uint16_t> banded(kW * kH, 0);
+    for (int y0 = 0; y0 < kH; y0 += kBand) {
+      std::vector<uint16_t> win(kW * kBand, 0);
+      hg::Canvas cb(win.data(), kW, kH, swap, 0, y0, kBand);
+      draw_scene(cb);
+      std::copy(win.begin(), win.end(), banded.begin() + static_cast<long>(y0 * kW));
+    }
+    CHECK(full == banded);
+  }
+}

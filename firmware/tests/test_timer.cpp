@@ -18,15 +18,15 @@ using hg::Screen;
 
 namespace {
 
-// The colours the renderer uses for the timer (ui.cpp).
-constexpr uint16_t kBg = hg::rgb565(10, 14, 20);
-constexpr uint16_t kAccent = hg::rgb565(242, 179, 61);
-constexpr uint16_t kAccentDim = hg::rgb565(110, 82, 30);
-constexpr uint16_t kGreen = hg::rgb565(61, 214, 140);
-constexpr uint16_t kGreenDim = hg::rgb565(28, 92, 62);
-constexpr uint16_t kAlarmInk = hg::rgb565(4, 40, 24);
-constexpr uint16_t kDim = hg::rgb565(132, 146, 160);
-constexpr uint16_t kText = hg::rgb565(232, 238, 242);
+// The colours the renderer uses for the timer (ui.hpp hg::theme).
+using hg::theme::kAccent;
+using hg::theme::kAccentDim;
+using hg::theme::kAlarmInk;
+using hg::theme::kBg;
+using hg::theme::kDim;
+using hg::theme::kGreen;
+using hg::theme::kGreenDim;
+using hg::theme::kText;
 
 // A board's parts, with a clock the test moves. A send can move the clock too (`send_ms`).
 struct TimerHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Storage, hg::System {
