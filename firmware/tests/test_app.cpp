@@ -169,9 +169,11 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
   bool spk_open = false;
   bool spk_draining = false;  // ended, but the last audio is still playing
   size_t spk_samples = 0;
+  size_t spk_writes = 0;
   bool begin(uint32_t) override { return spk_open = true; }
   bool spoke_while_dozing = false;  // the speaker was written before the port woke
   void write(const int16_t*, size_t n) override {
+    ++spk_writes;
     spk_samples += n;
     if (dozing) spoke_while_dozing = true;
   }
@@ -12810,4 +12812,52 @@ TEST("mic opus: a frame that can't be encoded is skipped and counted") {
     o.r.advance(20);
     CHECK(o.r.fake.last("audio.end") != nullptr);
   }
+}
+
+TEST("app: audio chunks too short for a PCM16 sample are ignored") {
+  Rig r;
+  r.bring_online(true);
+  r.server(R"({"type":"audio.start","stream":3,"rate":16000,"format":"pcm16"})");
+  CHECK(r.fake.spk_open);
+  // Empty and 1-byte payloads before pcm_buf_ has ever grown must not write or invoke memcpy(nullptr, ..., 0).
+  for (size_t payload_len : {size_t(0), size_t(1)}) {
+    std::vector<uint8_t> frame(hg::proto::kBinaryHeader + payload_len, 0x55);
+    hg::proto::write_binary_header(frame.data(), hg::proto::Channel::Audio, 3, static_cast<uint16_t>(payload_len));
+    r.app.on_transport_binary(frame.data(), frame.size());
+  }
+  CHECK_EQ(r.fake.spk_writes, size_t(0));
+  CHECK_EQ(r.fake.spk_samples, size_t(0));
+  // A valid chunk afterwards still plays normally.
+  std::vector<uint8_t> good(hg::proto::kBinaryHeader + 64, 0);
+  hg::proto::write_binary_header(good.data(), hg::proto::Channel::Audio, 3, 2);
+  r.app.on_transport_binary(good.data(), good.size());
+  CHECK_EQ(r.fake.spk_writes, size_t(1));
+  CHECK_EQ(r.fake.spk_samples, size_t(32));
+}
+
+TEST("app: image chunks too short for a pixel or past the end are ignored") {
+  Rig r;
+  r.bring_online(true);
+  r.server(R"({"type":"image.start","stream":9,"width":2,"height":2,"format":"rgb565","ttl_s":5})");
+  const int flushes_after_start = r.fake.flushes;
+  // Empty and 1-byte payloads before pcm_buf_ has ever grown must not flush or invoke memcpy(nullptr, ..., 0).
+  for (size_t payload_len : {size_t(0), size_t(1)}) {
+    std::vector<uint8_t> frame(hg::proto::kBinaryHeader + payload_len, 0xAB);
+    hg::proto::write_binary_header(frame.data(), hg::proto::Channel::Image, 9, static_cast<uint16_t>(payload_len));
+    r.app.on_transport_binary(frame.data(), frame.size());
+  }
+  CHECK_EQ(r.fake.flushes, flushes_after_start);
+  // Valid pixels (4 pixels = 8 bytes) still draw and flush.
+  std::vector<uint8_t> pixels(hg::proto::kBinaryHeader + 8, 0xFF);
+  hg::proto::write_binary_header(pixels.data(), hg::proto::Channel::Image, 9, 2);
+  r.app.on_transport_binary(pixels.data(), pixels.size());
+  const int flushes_after_draw = r.fake.flushes;
+  CHECK(flushes_after_draw > flushes_after_start);
+  int white = 0;
+  for (uint16_t px : r.fake.fb) white += px == 0xFFFF;
+  CHECK_EQ(white, 4);
+  // Excess bytes after the image is full are also ignored without flushing again.
+  hg::proto::write_binary_header(pixels.data(), hg::proto::Channel::Image, 9, 3);
+  r.app.on_transport_binary(pixels.data(), pixels.size());
+  CHECK_EQ(r.fake.flushes, flushes_after_draw);
 }
