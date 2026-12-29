@@ -406,11 +406,12 @@ struct LatchPowerConfig {
   int key = -1;
 };
 
-// A microSD slot wired for 4-bit SDIO (port_sdlog.cpp mirrors the device log
-// to /sdcard/hermes.log). Pins are -1 when the board has no slot.
+// A microSD slot wired for SDIO (port_sdlog.cpp mirrors the device log to
+// /sdcard/hermes.log). Pins are -1 when unused; width 1 needs only clk, cmd and d0.
 struct SdConfig {
   bool enabled = false;
   int clk = -1, cmd = -1, d0 = -1, d1 = -1, d2 = -1, d3 = -1;
+  uint8_t width = 4;
 };
 
 struct BoardConfig {
