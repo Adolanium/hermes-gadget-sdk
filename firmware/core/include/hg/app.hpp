@@ -187,7 +187,6 @@ class App {
   void close_settings();
   bool settings_open() const { return menu_ != Menu::Closed; }
   bool settings_title_hit(int x, int y) const;
-  uint32_t speaker_checks() const { return speaker_checks_; }
   // Touch on the settings list (TouchGestures), in panel coordinates. While it is
   // live (open, no hardware check running), a press starts a touch; a drag scrolls
   // the list with the finger, or moves the selected row's slider when the press
@@ -738,7 +737,6 @@ class App {
   uint32_t camera_touch_at_ = 0, camera_frame_at_ = 0;
   bool camera_frame_due_ = false;  // draw the next preview frame now, whatever camera_frame_at_ says
   HardwareCheck hardware_check_ = HardwareCheck::None;
-  uint32_t speaker_checks_ = 0;
   std::string check_result_;
   std::string wifi_setup_text_;
   // The setup network's scannable code, encoded once when the screen opens.

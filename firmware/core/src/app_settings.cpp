@@ -157,7 +157,6 @@ void App::settings_input(Button button, bool pressed) {
       break;
     case Menu::Speaker:
       if (hal_.speaker && hal_.speaker->begin(profile_.speaker_rate)) {
-        ++speaker_checks_;
         // A quiet quarter-second square tone, entirely local to the device.
         std::vector<int16_t> tone(profile_.speaker_rate / 4);
         const uint32_t half_period = std::max<uint32_t>(1, profile_.speaker_rate / 1000);

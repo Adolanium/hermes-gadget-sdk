@@ -3,7 +3,6 @@
 #include "port.hpp"  // first: pulls in FreeRTOS.h ahead of task.h/queue.h
 #include "port_cardputer.hpp"
 #include "port_sdlog.hpp"
-#include "touch_trace.hpp"
 
 #include <cstring>
 #include <utility>
@@ -166,7 +165,6 @@ hgp::CameraCapture g_camera;
 hgp::TimePort g_time;
 hgp::EspUpdater g_updater;
 hg::TouchGestures* g_gestures = nullptr;
-hg::TouchTrace g_touch_trace;
 
 // touch_cancel: which inputs act as CANCEL on touch boards.
 //   both (default)  swipe down on the screen, and the PWR key
@@ -503,29 +501,16 @@ void dispatch(hg::App& app, hgp::Event& ev) {
     case EventType::Mic:
       app.on_mic_samples(reinterpret_cast<const int16_t*>(ev.data), ev.len / sizeof(int16_t));
       break;
-    case EventType::Console: {
-      const std::string_view cmd(text ? text : "", ev.len);
+    case EventType::Console:
       if (ev.generation && !hgp::PhoneLink::allows_command(ev.generation))
         ev.console->answer("@error phone disconnected");
-      else if (!ev.generation && (cmd == "diag touch" || cmd == "diag touch on" || cmd == "diag touch off")) {
-        const auto now = g_system.now_ms();
-        if (cmd == "diag touch on") g_touch_trace.start(now);
-        if (cmd == "diag touch off") g_touch_trace.stop();
-        auto report = g_touch_trace.report(now);
-        if (g_touch_trace.active(now)) report += "\nspeaker_checks=" + std::to_string(app.speaker_checks());
-        ev.console->answer(g_gestures ? report : "@error no touchscreen");
-      } else {
-        ev.console->answer(app.console(cmd, ev.generation == 0, ev.generation));
-      }
+      else
+        ev.console->answer(app.console(std::string_view(text ? text : "", ev.len), ev.generation == 0, ev.generation));
       break;
-    }
     case EventType::Touch:
       if (g_gestures && ev.len == sizeof(hgp::TouchSample)) {
         const auto* t = reinterpret_cast<const hgp::TouchSample*>(ev.data);
-        const auto now = g_system.now_ms();
-        if (g_touch_trace.active(now))
-          g_touch_trace.sample(now, t->touching, t->x, t->y, app.settings_title_hit(t->x, t->y));
-        g_gestures->update(t->touching, t->x, t->y, now);
+        g_gestures->update(t->touching, t->x, t->y, g_system.now_ms());
       }
       break;
     case EventType::Key:
@@ -1103,11 +1088,7 @@ extern "C" void app_main(void) {
     if (board.bluetooth && hgp::PhoneLink::take_pairing_interruption()) app.on_phone_paired(false);
     g_tailnet.tick(g_system.now_ms());
 #endif
-    if (g_gestures) {
-      const auto now = g_system.now_ms();
-      g_touch_trace.active(now);  // Clear expired coordinates even when the glass is idle.
-      g_gestures->tick(now);
-    }
+    if (g_gestures) g_gestures->tick(g_system.now_ms());
     app.tick();
 #if CONFIG_HG_BOARD_CORES3
     // The camera pipeline's lifecycle: start when the camera mode opens, stop

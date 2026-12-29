@@ -2698,7 +2698,6 @@ TEST("settings: hardware checks are local and prompts release the microphone") {
   r.app.console("release");
   r.advance(20);
   CHECK_EQ(r.fake.spk_samples, size_t(4000));
-  CHECK_EQ(r.app.speaker_checks(), 1u);
   CHECK(r.app.model().body.find("Tone finished") != std::string::npos);
   r.app.console("cancel");
   r.app.console("talk");

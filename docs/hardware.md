@@ -1776,8 +1776,6 @@ A device refused for a gateway route has `"unpaired_reason": "routed"` in `statu
 | `status` | JSON status |
 | `diag` | JSON diagnostics: build, reset reason, memory, Wi-Fi, which parts came up, I2C addresses that answer, task stacks, connection |
 | `diag log` | The last few KB of log lines, kept in RAM since boot |
-| `diag touch` speaker counter | While tracing, compare `speaker_checks` before and after a tap. It counts successful Speaker check starts since boot, not audible beeps. |
-| `diag touch on` / `diag touch` / `diag touch off` | ESP32 USB console only. Start a fresh five-minute trace, read it, or stop and clear it. Expiry also clears it. The count covers all contacts since start; RAM holds the last 12. Each line shows press and lift times in ms since start (`up=-` while held), first panel pixel `x,y`, whether it hit the Settings title target, largest movement on either axis in pixels, and number of down samples. These are events delivered to the gesture handler, not raw controller reads. Two lines for one stationary tap indicate a lift between presses. |
 | `get <key>` | Read a setting (secrets are masked) |
 | `set <key> <value>` | Write a setting; an empty value clears it |
 | `say <text>` | Send a typed message |
