@@ -1,5 +1,5 @@
-// 5x7 bitmap font for printable ASCII (0x20..0x7E), Latin-1 (U+00A0..U+00FF) and Russian
-// Cyrillic (U+0410..U+044F, Ё/ё),
+// 5x7 bitmap font for printable ASCII (0x20..0x7E), Latin-1 (U+00A0..U+00FF) and Cyrillic
+// (Russian and Ukrainian),
 // drawn as ASCII art so the glyphs are reviewable in a diff. '#' is an "on"
 // pixel. Each entry is seven 5-character rows concatenated by the compiler.
 #include "hg/font.hpp"
@@ -547,11 +547,30 @@ constexpr Glyph5x7 kYo[2] = {
     ".#.#." "....." ".###." "#...#" "#####" "#...." ".###.",
 };
 
+// Additional printable keys outside Latin-1 and the Russian alphabet.
+struct Extra { char32_t code; Glyph5x7 glyph; };
+constexpr Extra extras[] = {
+    {U'Є', ".###." "#...#" "#...." "####." "#...." "#...#" ".###."},
+    {U'є', "....." "....." ".###." "#...." "###.." "#...." ".###."},
+    {U'І', ".###." "..#.." "..#.." "..#.." "..#.." "..#.." ".###."},
+    {U'і', "..#.." "....." ".##.." "..#.." "..#.." "..#.." ".###."},
+    {U'Ї', ".#.#." "....." ".###." "..#.." "..#.." "..#.." ".###."},
+    {U'ї', ".#.#." "....." ".##.." "..#.." "..#.." "..#.." ".###."},
+    {U'Ґ', "....#" "#####" "#...." "#...." "#...." "#...." "#...."},
+    {U'ґ', "....." "...#." "####." "#...." "#...." "#...." "#...."},
+    {U'№', "#.#.#" "#.#.." "###.#" "###.." "###.." "#.#.." "#.#.."},
+    {U'₴', ".###." "#...#" "...#." "#####" ".#..." "#####" ".###."},
+};
+const uint8_t* extra_rows(char32_t cp) {
+  for (const auto& e : extras) if (cp == e.code) return e.glyph.row;
+  return nullptr;
+}
+
 }  // namespace
 
 bool drawable(char32_t cp) {
   return (cp >= 0x20 && cp <= 0x7E) || (cp >= 0xA0 && cp <= 0xFF) || (cp >= 0x410 && cp <= 0x44F) ||
-         cp == 0x401 || cp == 0x451 || cjk_glyph(cp) != nullptr;
+         cp == 0x401 || cp == 0x451 || extra_rows(cp) || cjk_glyph(cp) != nullptr;
 }
 
 const uint8_t* glyph_rows(char32_t cp) {
@@ -560,6 +579,7 @@ const uint8_t* glyph_rows(char32_t cp) {
   if (cp >= 0x410 && cp <= 0x44F) return kCyrillic[cp - 0x410].row;
   if (cp == 0x401) return kYo[0].row;
   if (cp == 0x451) return kYo[1].row;
+  if (auto* rows = extra_rows(cp)) return rows;
   return kGlyphs['?' - 0x20].row;
 }
 

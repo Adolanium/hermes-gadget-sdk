@@ -131,6 +131,7 @@ const Entry kChinese[] = {
     {Msg::PhoneConnected, "手机已连接。"},
     {Msg::PhonePairedOffline, "手机已配对，未连接。"},
     {Msg::SelectToPairAnother, "选择后配对另一部手机。"},
+    {Msg::Keyboard, "第二布局"},
     {Msg::Language, "语言"},
     {Msg::LanguageBody, "{0}\n选择后切换到下一种语言。"},
     {Msg::LanguageAuto, "自动，跟随 Hermes：{0}"},

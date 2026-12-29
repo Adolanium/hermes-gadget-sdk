@@ -7,7 +7,7 @@
 namespace hg {
 class CardputerKeys {
  public:
-  enum class Kind : uint8_t { None, Character, Enter, Backspace, Cancel, Up, Down, Settings, Power, Profile };
+  enum class Kind : uint8_t { None, Character, Enter, Backspace, Cancel, Up, Down, Settings, Power, Profile, ToggleLayout };
   struct Key { Kind kind = Kind::None; char text = 0; };
 
   /** Clear held modifiers after a FIFO overflow or lost release event. */
@@ -42,6 +42,7 @@ class CardputerKeys {
       if (key == 24) return {Kind::Profile};  // Fn+P
       return {};
     }
+    if (ctrl && key == 55) return {Kind::ToggleLayout};
     if (ctrl) return {};  // don't accidentally send a control chord as text
     // Printed legends, indexed by physical row (4) and column (14).
     static constexpr char plain[4][15] = {"`1234567890-=\0", "\0qwertyuiop[]\\", "\0\0asdfghjkl;'\0", "\0\0\0zxcvbnm,./ "};

@@ -126,6 +126,7 @@ const Entry kSpanish[] = {
     {Msg::PhoneConnected, "Teléfono conectado."},
     {Msg::PhonePairedOffline, "Teléfono vinculado, sin conexión."},
     {Msg::SelectToPairAnother, "Elige para vincular otro."},
+    {Msg::Keyboard, "2.º teclado"},
     {Msg::Language, "Idioma"},
     {Msg::LanguageBody, "{0}\nElige para el siguiente idioma."},
     {Msg::LanguageAuto, "Automático, como Hermes: {0}"},

@@ -8,6 +8,7 @@
 
 #include "bq27220.hpp"
 #include "check.hpp"
+#include "cardputer_compose.hpp"
 #include "hg/app.hpp"
 #include "hg/crypto.hpp"
 #include "hg/font.hpp"
@@ -12917,4 +12918,37 @@ TEST("face_style: toggles between mascot and minimal orb via console, settings a
     reboot.app.on_button(hg::Button::Cancel, false);
   }
   CHECK(found);
+}
+
+TEST("Cardputer: settings cycle extra layouts and preserve the UI language, mixed text reaches Hermes") {
+  Rig r;
+  r.fake.make_panel(240, 135);
+  hg::CardputerCompose editor(r.fake);
+  editor.enable_layouts(r.fake);
+  r.hal.display = &editor;
+  r.bring_online(true);
+  const auto lang = r.app.model().lang;
+  auto press = [&](hg::Button b) {
+    r.app.on_button(b, true);
+    r.app.on_button(b, false);
+    r.advance(100);
+  };
+  CHECK(r.app.open_settings());
+  for (int i = 0; i < 40 && r.app.model().detail != "Extra layout"; ++i) press(hg::Button::Down);
+  CHECK_EQ(r.app.model().detail, "Extra layout");
+  CHECK_EQ(r.app.model().body, "Off");
+  for (const char* label : {"Russian", "Ukrainian", "German", "French", "Spanish", "Italian",
+                            "Portuguese", "Off", "Russian"}) {
+    press(hg::Button::Talk);
+    CHECK_EQ(r.app.model().body, label);
+    CHECK_EQ(r.app.model().lang, lang);
+  }
+  r.app.close_settings();
+  for (char key : std::string("Ghbdtn? ")) editor.append(key);
+  editor.toggle_layout();
+  for (char key : std::string("Hermes!")) editor.append(key);
+  r.app.submit_text(editor.draft());
+  const auto* msg = r.fake.last("text");
+  CHECK(msg != nullptr);
+  if (msg) CHECK_EQ((*msg)["text"].as_string(), "Привет, Hermes!");
 }

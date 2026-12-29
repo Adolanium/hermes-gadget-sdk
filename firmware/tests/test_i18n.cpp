@@ -431,13 +431,14 @@ TEST("font: every Latin-1 code point has its own glyph") {
   CHECK(!hg::font::drawable(0x0101));
 }
 
-TEST("font: every Russian letter has its own glyph") {
+TEST("font: every Russian and Ukrainian letter has its own glyph") {
   const std::string question(hg::font::glyph('?'));
   std::set<std::string> seen;
   std::vector<char32_t> letters;
   for (char32_t cp = 0x410; cp <= 0x44F; ++cp) letters.push_back(cp);
   letters.push_back(0x401);  // Ё
   letters.push_back(0x451);  // ё
+  for (char32_t cp : std::u32string_view(U"ҐґЄєІіЇї")) letters.push_back(cp);
   for (char32_t cp : letters) {
     CHECK(hg::font::drawable(cp));
     CHECK_EQ(hg::font::columns(cp), 1);
@@ -454,8 +455,8 @@ TEST("font: every Russian letter has its own glyph") {
   CHECK(std::string(hg::font::glyph(U'Я')) != hg::font::glyph(U'R'));
   CHECK(std::string(hg::font::glyph(U'Й')) != hg::font::glyph(U'И'));
   CHECK(std::string(hg::font::glyph(U'ё')) != hg::font::glyph(U'е'));
-  // Other Cyrillic (Ukrainian і, ї, є, Serbian ђ, ...) is outside the font.
-  CHECK(!hg::font::drawable(0x0456));
+  // Other Cyrillic (Belarusian ў, Serbian ђ) is still outside the font.
+  CHECK(!hg::font::drawable(0x045E));
   CHECK(!hg::font::drawable(0x0452));
   CHECK_EQ(hg::font::length("Привет"), size_t(6));
 }

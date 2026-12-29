@@ -60,6 +60,172 @@ TEST("Cardputer: every printed character survives its own press and release") {
   CHECK_EQ(characters, 48);  // 56 minus five modifiers, Tab, Enter, Backspace
 }
 
+namespace {
+struct LayoutStorage : hg::Storage {
+  std::string saved;
+  bool writable = true;
+  std::optional<std::string> get(std::string_view key) override {
+    CHECK_EQ(key, "kb_layout");
+    return saved;
+  }
+  bool set(std::string_view key, std::string_view value) override {
+    CHECK_EQ(key, "kb_layout");
+    if (writable) saved = value;
+    return writable;
+  }
+  void erase(std::string_view) override { CHECK(false); }
+};
+}
+
+TEST("Cardputer: Ctrl+Space toggles once per press, Fn and plain Space still work") {
+  hg::CardputerKeys keys;
+  keys.feed(event(3, 0));  // Ctrl
+  CHECK_EQ(keys.feed(event(3, 13)).kind, Kind::ToggleLayout);
+  CHECK_EQ(keys.feed(event(3, 13)).kind, Kind::None);
+  keys.feed(event(3, 13, false));
+  CHECK_EQ(keys.feed(event(3, 13)).kind, Kind::ToggleLayout);
+  keys.feed(event(3, 13, false));
+  keys.feed(event(2, 0));  // Fn
+  CHECK_EQ(keys.feed(event(3, 13)).kind, Kind::None);
+  keys.reset();
+  CHECK_EQ(keys.feed(event(3, 13)).text, ' ');
+}
+
+TEST("Cardputer: Russian keyboard, mixed text, deletion and storage") {
+  Panel panel;
+  LayoutStorage storage;
+  hg::CardputerCompose editor(panel);
+  CHECK(editor.keyboard_layout().empty());
+  editor.enable_layouts(storage);
+  CHECK(editor.keyboard_layout().empty());
+  editor.next_layout();
+  CHECK(!editor.active());
+  CHECK_EQ(editor.keyboard_layout(), "RU");
+  for (char ch : std::string("`qwertyuiop[]asdfghjkl;'zxcvbnm,./~QWERTYUIOP{}ASDFGHJKL:\"ZXCVBNM<>? @#$^&|"))
+    editor.append(ch);
+  CHECK_EQ(editor.draft(), "ёйцукенгшщзхъфывапролджэячсмитьбю.ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ, \"№;:?/");
+  editor.close();
+  hg::CardputerCompose restored(panel);
+  restored.enable_layouts(storage);
+  CHECK_EQ(restored.keyboard_layout(), "RU");
+  for (char ch : std::string("Ghbdtn#")) restored.append(ch);
+  restored.backspace();
+  restored.backspace();
+  CHECK_EQ(restored.draft(), "Приве");
+  restored.append('n');
+  restored.toggle_layout();
+  for (char ch : std::string(", Hermes!")) restored.append(ch);
+  CHECK_EQ(restored.draft(), "Привет, Hermes!");
+  CHECK_EQ(storage.saved, "en-ru");
+  storage.writable = false;
+  restored.toggle_layout();
+  CHECK_EQ(restored.keyboard_layout(), "EN");
+  CHECK_EQ(storage.saved, "en-ru");
+}
+
+TEST("Cardputer: 256 Cyrillic characters, no partial UTF-8") {
+  Panel panel;
+  LayoutStorage storage;
+  hg::CardputerCompose editor(panel);
+  editor.enable_layouts(storage);
+  editor.next_layout();
+  std::string expected;
+  for (int i = 0; i < 256; ++i) { editor.append('z'); expected += "я"; }
+  editor.append('a');
+  CHECK_EQ(editor.draft(), expected);
+  editor.backspace();
+  editor.append('z');
+  CHECK_EQ(editor.draft(), expected);
+}
+
+TEST("Cardputer: layout badge updates on Ready and while typing") {
+  Panel panel;
+  LayoutStorage storage;
+  hg::CardputerCompose editor(panel);
+  editor.enable_layouts(storage);
+  editor.next_layout();
+  editor.toggle_layout();
+  hg::Ui ui(editor);
+  hg::UiModel model;
+  model.screen = hg::Screen::Ready;
+  model.hint = "hold G0 to talk";
+  ui.render(model);
+  const auto en = panel.pixels;
+  editor.toggle_layout();
+  ui.render(model);
+  const auto ru = panel.pixels;
+  CHECK(en != ru);
+  CHECK(std::equal(en.begin(), en.begin() + 124 * 240, ru.begin()));
+  editor.append('z');
+  const auto draft = panel.pixels;
+  editor.toggle_layout();
+  CHECK(!std::equal(draft.begin(), draft.begin() + 16 * 240, panel.pixels.begin()));
+  CHECK_EQ(editor.draft(), "я");
+  editor.close();
+  ui.render(model);
+  CHECK(en == panel.pixels);
+}
+
+TEST("Cardputer: every printed key in both layers has a visible glyph") {
+  for (const auto& layout : hg::keyboard::layouts) {
+    CHECK_EQ(hg::font::length(layout.plain), size_t(47));
+    CHECK_EQ(hg::font::length(layout.shifted), size_t(47));
+    for (auto layer : {layout.plain, layout.shifted}) {
+      for (size_t i = 0; i < layer.size();) {
+        const auto cp = hg::font::next(layer, i);
+        CHECK(hg::font::drawable(cp));
+        CHECK(cp == '?' || hg::font::glyph_rows(cp) != hg::font::glyph_rows('?'));
+      }
+    }
+  }
+}
+
+TEST("Cardputer: extra layouts, accents, mixed languages and disabling") {
+  Panel panel;
+  LayoutStorage storage;
+  storage.saved = "unknown";
+  hg::CardputerCompose edit(panel);
+  edit.enable_layouts(storage);
+  edit.toggle_layout();
+  CHECK(!edit.active());
+  CHECK(edit.keyboard_layout().empty());
+  CHECK_EQ(storage.saved, "unknown");
+  auto type = [&](const char* keys) {
+    for (char ch : std::string_view(keys)) edit.append(ch);
+  };
+  auto verify = [&](const char* badge, const char* keys, const char* text) {
+    edit.next_layout();
+    CHECK_EQ(edit.keyboard_layout(), badge);
+    type(keys);
+    CHECK_EQ(edit.draft(), text);
+    edit.close();
+  };
+  verify("RU", "Ghbdtn?", "Привет,");
+  verify("UA", "Vs[Q]}'\"\\|", "МіхЙїЇєЄґҐ");
+  verify("DE", "Yz[];'-", "Zyü+öäß");
+  verify("FR", "Qqzwm;2[e", "Aawz,méê");
+  verify("ES", ";:'a\"u", "ñÑáü");
+  verify("IT", "[{;'-", "èéòà'");
+  verify("PT", ";:\\a]e", "çÇãé");
+  type("] ");
+  CHECK_EQ(edit.draft(), "´");
+  edit.backspace();
+  type("]");
+  edit.toggle_layout();
+  type("a");
+  CHECK_EQ(edit.draft(), "´a");
+  hg::CardputerCompose boot(panel);
+  boot.enable_layouts(storage);
+  CHECK_EQ(boot.keyboard_layout(), "EN");
+  boot.toggle_layout();
+  CHECK_EQ(boot.keyboard_layout(), "PT");
+  edit.close();
+  edit.next_layout();
+  CHECK(edit.keyboard_layout().empty());
+  type("qwerty");
+  CHECK_EQ(edit.draft(), "qwerty");
+}
+
 TEST("Cardputer: composing survives core redraw and closing restores the UI") {
   Panel panel;
   hg::CardputerCompose compose(panel);

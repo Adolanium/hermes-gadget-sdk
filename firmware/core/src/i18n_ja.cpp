@@ -131,6 +131,7 @@ const Entry kJapanese[] = {
     {Msg::PhoneConnected, "スマホ接続済み"},
     {Msg::PhonePairedOffline, "ペアリング済み、未接続"},
     {Msg::SelectToPairAnother, "選択すると別のスマホとペアリングします。"},
+    {Msg::Keyboard, "第2配列"},
     {Msg::Language, "言語"},
     {Msg::LanguageBody, "{0}\n選択すると次の言語に切り替えます。"},
     {Msg::LanguageAuto, "自動 (Hermes と同じ): {0}"},

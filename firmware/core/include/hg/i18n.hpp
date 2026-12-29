@@ -140,6 +140,7 @@ namespace hg::i18n {
   X(PhonePairedOffline,     "Phone paired, not connected.") \
   X(SelectToPairAnother,    "Select to pair another.") \
   X(Language,               "Language") \
+  X(Keyboard,               "Extra layout") \
   X(LanguageBody,           "{0}\nSelect for the next language.") \
   X(LanguageAuto,           "Automatic, as Hermes: {0}") \
   X(BackToHermes,           "Back to Hermes") \

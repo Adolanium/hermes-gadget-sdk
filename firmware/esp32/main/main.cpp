@@ -821,6 +821,7 @@ extern "C" void app_main(void) {
 #endif
 #if CONFIG_HG_BOARD_CARDPUTER_ADV
   const bool keyboard = g_keyboard.begin(i2c_bus);
+  if (keyboard) g_compose.enable_layouts(g_storage);
   if (hal.display == &g_display) hal.display = &g_compose;
   parts.key = keyboard;
 #endif

@@ -93,6 +93,7 @@ void CardputerKeyboard::poll(hg::App& app, hg::CardputerCompose& display) {
       case K::Character:
         if (can_type()) display.append(key.text);
         break;
+      case K::ToggleLayout: if (can_type()) display.toggle_layout(); break;
       case K::Backspace: if (display.active()) display.backspace(); break;
       case K::Enter:
         if (display.active()) {
