@@ -8,6 +8,7 @@
 
 #include "bq27220.hpp"
 #include "check.hpp"
+#include "cardputer_compose.hpp"
 #include "hg/app.hpp"
 #include "hg/crypto.hpp"
 #include "hg/font.hpp"
@@ -12917,4 +12918,47 @@ TEST("face_style: toggles between mascot and minimal orb via console, settings a
     reboot.app.on_button(hg::Button::Cancel, false);
   }
   CHECK(found);
+}
+
+TEST("Cardputer: settings cycle extra layouts and preserve the UI language, mixed text reaches Hermes") {
+  Rig r;
+  r.fake.make_panel(240, 135);
+  hg::CardputerCompose editor(r.fake);
+  editor.enable_layouts(r.fake);
+  r.hal.display = &editor;
+  r.bring_online(true);
+  const auto lang = r.app.model().lang;
+  auto press = [&](hg::Button b) {
+    r.app.on_button(b, true);
+    r.app.on_button(b, false);
+    r.advance(100);
+  };
+  CHECK(r.app.open_settings());
+  for (int i = 0; i < 40 && r.app.model().detail != "Extra layout"; ++i) press(hg::Button::Down);
+  CHECK_EQ(r.app.model().detail, "Extra layout");
+  hg::Ui ui(editor);
+  auto check_layout = [&](std::string value) {
+    const auto& m = r.app.model();
+    CHECK_EQ(m.settings.at(m.settings_sel).value, value);
+    const char* help = value == "Off" ? "Select a second layout." : "Ctrl+Space to switch.";
+    CHECK_EQ(m.body, value + "\n" + help);
+    // The selected row adds exactly one line of help on the 240 x 135 panel.
+    const int base = ui.settings_row_h(m, m.settings_sel - 1);
+    CHECK_EQ(ui.settings_row_h(m, m.settings_sel), base + hg::Canvas::line_height_ui(hg::UiFont::Sm) + 3);
+  };
+  check_layout("Off");
+  for (const char* label : {"Russian", "Ukrainian", "German", "French", "Spanish", "Italian",
+                            "Portuguese", "Off", "Russian"}) {
+    press(hg::Button::Talk);
+    check_layout(label);
+    CHECK_EQ(r.app.model().lang, lang);
+  }
+  r.app.close_settings();
+  for (char key : std::string("Ghbdtn? ")) editor.append(key);
+  editor.toggle_layout();
+  for (char key : std::string("Hermes!")) editor.append(key);
+  r.app.submit_text(editor.draft());
+  const auto* msg = r.fake.last("text");
+  CHECK(msg != nullptr);
+  if (msg) CHECK_EQ((*msg)["text"].as_string(), "Привет, Hermes!");
 }

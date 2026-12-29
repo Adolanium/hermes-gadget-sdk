@@ -1845,7 +1845,7 @@ How long a reconnect takes has not been measured on hardware for this firmware.
 - Push-to-talk or tap with energy VAD. There is no wake word; the protocol leaves room for one (`audio.start.mode`).
 - Wi-Fi setup works over USB or a temporary password-protected network. A Bluetooth link for a phone app exists. The AMOLED-2.06 turns it on and carries the [relay](protocol.md#relay-over-bluetooth) there; each other board turns it on after it passes the [Bluetooth checks](hardware-validation.md#bluetooth). There is no phone app in this repository.
 - Firmware updates are authorized with the device key, but images aren't signed: the bootloader runs whatever a trusted Hermes installs. Secure Boot isn't enabled.
-- Keyboard entry is ASCII. Replies use the shared font (ASCII, Latin-1 and the Russian alphabet); the plugin folds other characters to what it draws.
+- Cardputer supports [English and one additional keyboard layout](using-gadget.md#cardputer-keyboard-layouts). Hermes may simplify unsupported characters in replies.
 
 ## M5Stack Cardputer ADV
 
@@ -1922,8 +1922,9 @@ credentials are entered on the phone page or provisioned over USB.
 | Control | Action |
 |---|---|
 | Hold G0, speak, release | Voice request; tap selects in settings or the profile grid, or answers a prompt |
-| Type, then Enter | Open local editor and send a text message (up to 256 ASCII characters) |
-| Shift + character | Uppercase or printed symbol |
+| Type, then Enter | Open local editor and send a text message (up to 256 characters) |
+| Shift + character | Uppercase or symbol for the active layout |
+| Ctrl + Space | Switch between English and the [extra layout](using-gadget.md#cardputer-keyboard-layouts) |
 | Backspace | Delete the last draft character |
 | Fn + Esc (the backtick key) | Discard draft, cancel recording/reply, or go Back |
 | Fn + ; / Fn + . | Scroll up / down; navigate settings and the profile grid |

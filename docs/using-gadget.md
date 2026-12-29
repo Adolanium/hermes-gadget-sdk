@@ -318,6 +318,33 @@ On the AMOLED-1.75C, a short press of PWR puts the screen to sleep the same way,
 
 Boards with a motion sensor and a backlit display (the AMOLED-1.75) can also sleep face down. This is off by default; turn it on with the **Face-down sleep** settings item or `set face_down_sleep on`. After about a second lying face down the screen goes dark, listening is cancelled and Hermes goes quiet: a reply being spoken stops, and speech that arrives while the gadget lies there is dropped. Hermes keeps working, and the reply's text waits; it shows from the top once the gadget is turned over. A ringing timer alarm goes quiet too, and stays quiet when the gadget is turned back over: laying it face down is a way to hush it. A timer that ends face down still rings, with the screen dark. Nothing lights the screen while it lies there, and turning it over lights it within a second; if the sensor stops reporting, the screen lights on its own.
 
+## Cardputer keyboard layouts
+
+The keyboard starts in English. To add another layout, press **Tab**, use
+**Fn+;** or **Fn+.** to reach **Extra layout** just below **Language**, then
+press **Enter** or **G0** until the layout you want appears. Choose Russian,
+Ukrainian, German, French, Spanish, Italian, Portuguese or **Off**. Press
+**Tab** to close settings. The selected row shows how to add a layout or,
+when one is enabled, the shortcut to switch layouts.
+
+Press **Ctrl+Space** on Ready or while typing to switch between English and
+your selection. You can mix both in one message. The badge shows the active
+layout next to the shortcut. **Off** restores English only and hides the badge.
+Both the selection and the active layout survive a restart. The **Language**
+setting controls the interface separately.
+
+These compact layouts use the printed keys and **Shift**. They omit AltGr and
+the extra ISO key. A few examples help with keys that differ from their labels.
+
+- In Russian, press **/** for a period and **Shift+/** for a comma. The backtick key types ё.
+- In Ukrainian, the backslash key types ґ.
+- German uses QWERTZ and French uses AZERTY.
+- In Spanish, press the apostrophe key then **a** for á. In Portuguese, press
+  backslash then **a** for ã. Press **Space** after an accent to keep it by itself.
+
+**Backspace** removes one character. **Enter** sends the draft and **Fn+Esc**
+discards it. The limit is 256 characters, including spaces.
+
 ## Language
 
 The device's own text (the Ready screen, hints, status, settings and errors) is English unless you choose another language, or choose **auto** to follow Hermes's. Hermes's replies, cards and questions come in whatever language Hermes writes them, whatever this setting says.

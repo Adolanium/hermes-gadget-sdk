@@ -1,4 +1,5 @@
 #include "hg/ui.hpp"
+#include "hg/keyboard_hint.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -722,7 +723,8 @@ void Ui::draw_frame(const UiModel& m) {
     content.val(m.grid).val(m.face_row).val(m.mascot_row).val(m.settings_row).add(m.face ? m.face->hash : std::string())
         .val(m.thumbs_rev).val(m.thumbs.size()).val(m.item_sel);
   hashes[2] = content.get();
-  hashes[3] = Hash().add(m.hint).get();
+  const auto kb = m.screen == Screen::Ready ? display_.keyboard_layout() : std::string_view{};
+  hashes[3] = Hash().add(m.hint).add(kb.data(), kb.size()).get();
 
   if (m.hero) {
     // Hero mode: top bar, one mascot band, bottom bar.
@@ -2148,6 +2150,12 @@ void Ui::draw_bottom(Canvas& c, const UiModel& m) {
   const int y0 = info_.height - layout_.bottom_h;
   c.fill_rect(0, y0, info_.width, layout_.bottom_h, panel_.round ? bg_ : kSurface);
   if (!panel_.round) c.fill_rect(0, y0, info_.width, 1, kBorder);
+  const int center = y0 + layout_.bottom_h / 2;
+  if (m.screen == Screen::Ready && draw_keyboard_hint(c, info_.width - 5, center,
+      display_.keyboard_layout(), Canvas::text_width(m.hint, 1) + 10)) {
+    c.text(5, center - 3 - font::kAsciiYOffset, m.hint, 1, kDim);
+    return;
+  }
   text_fit_center(c, info_.width / 2, y0 + std::max(0, (layout_.bottom_h - Canvas::line_height_ui(sf)) / 2), m.hint,
                   info_.width - 6 * s, sf, kDim);
 }

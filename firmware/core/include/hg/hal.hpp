@@ -64,6 +64,10 @@ class Display {
   // (a transfer was lost and this display cannot hold the rows to resend them).
   // The UI answers it by redrawing the whole screen.
   virtual bool take_redraw_request() { return false; }
+  // Optional local keyboard. nullptr hides the setting, "" means English only.
+  virtual const char* extra_layout() const { return nullptr; }
+  virtual void next_layout() {}
+  virtual std::string_view keyboard_layout() const { return {}; }
 };
 
 // Microphone: after start() succeeds, the port delivers mono PCM16 samples at
