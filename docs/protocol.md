@@ -548,7 +548,7 @@ For both kinds, the plugin refuses an image that names another board than the de
 
 ## Phone app over Bluetooth
 
-Boards whose firmware enables Bluetooth (the AMOLED-2.06, which also carries the relay; see [hardware validation](hardware-validation.md#bluetooth)) also accept a phone app over Bluetooth LE, and, on boards that turn it on, a [relay](#relay-over-bluetooth) that carries the Hermes session. The console channel is local to the device, not part of the Hermes protocol: the phone uses the [USB console](hardware.md#serial-console) syntax and can read status, change ordinary preferences and control voice turns.
+Boards whose firmware enables Bluetooth (the AMOLED-2.06 and the Waveshare 1.46, which also carry the relay; see [hardware validation](hardware-validation.md#bluetooth)) also accept a phone app over Bluetooth LE, and the [relay](#relay-over-bluetooth) carries the Hermes session on boards that turn it on. The console channel is local to the device, not part of the Hermes protocol: the phone uses the [USB console](hardware.md#serial-console) syntax and can read status, change ordinary preferences and control voice turns.
 
 | | UUID | Properties |
 |---|---|---|

@@ -699,6 +699,9 @@ BoardConfig make() {
   b.latch_power = {true, 8, 7, -1};
   b.latch_power.key = 6;
   b.latch_power.usb_external_power = true;
+  // Phone app link and relay over Bluetooth LE; the build needs NimBLE and
+  // partitions-16mb.csv for its 4 MB OTA slots.
+  b.bluetooth = true;
   b.buttons = {0, -1, -1, -1};  // wiki lists BOOT and does not print the GPIO
   b.talk_label = "BOOT";
   b.cancel_label = "Swipe down";
