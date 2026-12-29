@@ -204,6 +204,7 @@ Octal PSRAM at 80 MHz follows the S3R8 pairing used on the other S3R8 boards in 
 | BOOT | GPIO 0, TALK. The wiki names the button and does not print this GPIO |
 | Power latch | GPIO 7 held high. PWR is GPIO 6, active low |
 | Battery voltage | GPIO 8, through a divider of three (200 kΩ and 100 kΩ) |
+| QMI8658 accelerometer | I2C 0x6B on the shared bus |
 
 **Audio.** The speaker path is the existing I2S speaker on I2S0: 16-bit Philips samples in 32-bit slots, so BCLK is 64 times the sample rate (1.024 MHz at 16 kHz). The PCM5101 has no MCLK here and makes its clock from BCLK, and Table 11 of [TI's datasheet](https://www.ti.com/lit/ds/symlink/pcm5101a.pdf) lists no 32 × fs clock at 16 kHz. The microphone is an MSM261S4030H0R on I2S1. The schematic names it U6. Pin 5 (L/R) is net MIC_LRCK_U, and that net is tied to 3V3, so the reader takes the right 32-bit slot. The sample is still 24 bits inside that slot.
 
@@ -213,7 +214,7 @@ Hold the screen or BOOT to talk, tap to answer yes, and swipe down to cancel. A 
 
 **Battery.** The settings menu's **Battery and power** page shows the battery voltage. This board has no fuel gauge; a percentage needs the opt-in estimate described under [device settings](using-gadget.md#device-settings-and-hardware-checks). The voltage has not been compared with a meter. The demo divides its reading by 0.990476, about 1 percent higher than this profile reports. No charging signal is used, so charging is not reported. The board reports external power while a USB host is connected to the USB-C port, and battery otherwise, so a charger without data counts as battery.
 
-The QMI8658, the PCF85063, the TF card and the volume knob stay off. The wiki does not give GPIO numbers for the knob. TF card chip select is EXIO3. RTC interrupt is GPIO 9. IMU interrupts are EXIO4 and EXIO5.
+The QMI8658 accelerometer driver is enabled. Its bench-calibrated device axes map to chip `+y`, `+x` and `-z` for device `+x`, `+y` and `+z`. The PCF85063, the TF card and the volume knob stay off. The wiki does not give GPIO numbers for the knob. TF card chip select is EXIO3. RTC interrupt is GPIO 9. IMU interrupts are EXIO4 and EXIO5.
 
 ```bash
 cd firmware/esp32
