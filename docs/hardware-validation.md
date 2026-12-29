@@ -367,25 +367,26 @@ The port stays experimental. This report covers what one day of bring-up establi
 ## Cardputer v1.1 port status
 
 The [K132-V11 profile](hardware.md#m5stack-cardputer-v11) is experimental.
-The following observations come from an earlier local pilot with additional
-UI and keyboard changes. The isolated board port still needs a physical run.
+The owner tested a local pilot build on a physical K132-V11.
 
 ```text
 Model / PCB revision: M5Stack Cardputer v1.1 (K132-V11), PCB subrevision unknown
 Firmware version / commit: 0.7.0-pilot.2 (local daf2b63, based on b8892d0)
 Hermes version / host OS: Hermes 1.0.8, macOS USB host
 Flash / PSRAM: 8 MB / none
-Power supply / battery / peripherals: USB, built-in peripherals
+Power supply / battery / peripherals: USB and battery, built-in peripherals
 USB install and recovery: application slot updated under M5Launcher, booted successfully
 Pairing and persistence: existing pairing survived the update and reboot
 Display / buttons / touch: screen and text entry tried, full key map and G0 pending, no touch
-Microphone / speaker / interruption: both initialized, acoustic tests and interruption pending
-Network loss and recovery: connected over Wi-Fi, forced disconnect untested
-Power and battery: battery operation and ADC accuracy untested
+Microphone / speaker / interruption: owner completed a voice exchange and
+  interrupted a spoken reply during playback. No underrun count recorded.
+Network loss and recovery: owner confirmed reconnection after Wi-Fi loss
+Power and battery: owner confirmed operation on battery and checked the
+  charge indication. No reference voltage or measured error supplied.
 OTA / rollback: disabled for this profile
-Two-hour session: not run
+Two-hour session: stable in owner testing, no memory trace supplied
 Failed or untested steps: ADV firmware reported microphone unavailable on v1.1.
-  Dedicated first install, recovery and a complete voice turn still need checking.
+  Dedicated first install, USB recovery and gateway outage still need checking.
 Sanitized USB diagnostic summary: cardputer-v11, online, ready, paired,
   keyboard detected, ST7789 display, PDM microphone, I2S speaker
 ```
