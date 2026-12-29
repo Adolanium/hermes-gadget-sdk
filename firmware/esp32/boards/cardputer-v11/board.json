@@ -1,0 +1,6 @@
+{
+  "title": "M5Stack Cardputer v1.1",
+  "summary": "Experimental. Stamp-S3A, ST7789, SPM1423 PDM, NS4168 I2S and a 74HC138 keyboard matrix. K132-V11 only.",
+  "ready_made": true,
+  "docs": "docs/hardware.md#m5stack-cardputer-v11"
+}

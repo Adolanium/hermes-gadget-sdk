@@ -55,7 +55,7 @@ hgp::EspSystem g_system;
 hgp::NvsStorage g_storage;
 hgp::WsTransport g_transport;
 hgp::SpiDisplay g_display;
-#if CONFIG_HG_BOARD_CARDPUTER_ADV
+#if CONFIG_HG_BOARD_CARDPUTER_ADV || CONFIG_HG_BOARD_CARDPUTER_V11
 hg::CardputerCompose g_compose(g_display);
 hgp::CardputerKeyboard g_keyboard;
 #endif
@@ -163,7 +163,10 @@ hgp::SdLogger g_sdlog;
 hgp::CameraCapture g_camera;
 #endif
 hgp::TimePort g_time;
+// USB-only on v1.1: the second slot may belong to another application.
+#if !CONFIG_HG_BOARD_CARDPUTER_V11
 hgp::EspUpdater g_updater;
+#endif
 hg::TouchGestures* g_gestures = nullptr;
 
 // touch_cancel: which inputs act as CANCEL on touch boards.
@@ -190,10 +193,13 @@ std::string device_name() {
 
 void init_nvs() {
   esp_err_t err = nvs_flash_init();
+  // On v1.1 a multiboot installation may share NVS with other applications.
+#if !CONFIG_HG_BOARD_CARDPUTER_V11
   if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
     ESP_ERROR_CHECK(nvs_flash_erase());
     err = nvs_flash_init();
   }
+#endif
   ESP_ERROR_CHECK(err);
 }
 
@@ -645,8 +651,10 @@ extern "C" void app_main(void) {
   pm.light_sleep_enable = board.light_sleep && g_system.enable_doze();
   if (esp_pm_configure(&pm) != ESP_OK) ESP_LOGW(TAG, "power management unavailable; the CPU stays at full speed");
 #endif
+#if !CONFIG_HG_BOARD_CARDPUTER_V11
   g_updater.expect_board(board.name);
   g_updater.start();  // a new firmware on probation starts its clock now
+#endif
 
   // Wi-Fi first: the radio is the entropy source for the device key. Without the Tab5's
   // expanders the C6 has no power: skip the radio so start-up still reaches the console.
@@ -666,7 +674,9 @@ extern "C" void app_main(void) {
   if (latch_power && board.latch_power.usb_external_power)
     g_wifi.on_battery = [] { return g_latch_power.external_power() == std::optional<bool>(false); };
 #endif
+#if !CONFIG_HG_BOARD_CARDPUTER_V11
   if (g_updater.capacity()) hal.updater = &g_updater;
+#endif
 #if CONFIG_HG_BOARD_ESP32_CYD
   // The CYD's peripherals are the panel, the BOOT key and a PDM microphone on
   // the 4-pin header: no I2C bus, expander, codec, touch controller or PMIC to
@@ -819,7 +829,7 @@ extern "C" void app_main(void) {
   parts.motion = imu ? &g_motion : nullptr;
   parts.time = &g_time;
 #endif
-#if CONFIG_HG_BOARD_CARDPUTER_ADV
+#if CONFIG_HG_BOARD_CARDPUTER_ADV || CONFIG_HG_BOARD_CARDPUTER_V11
   const bool keyboard = g_keyboard.begin(i2c_bus);
   if (hal.display == &g_display) hal.display = &g_compose;
   parts.key = keyboard;
@@ -876,7 +886,7 @@ extern "C" void app_main(void) {
   profile.talk_label = board.talk_label;
   profile.cancel_label = board.cancel_label;
   profile.default_talk_mode = board.talk_mode_default;
-#if CONFIG_HG_BOARD_CARDPUTER_ADV
+#if CONFIG_HG_BOARD_CARDPUTER_ADV || CONFIG_HG_BOARD_CARDPUTER_V11
   profile.has_cancel_button = keyboard;
   profile.has_scroll_buttons = keyboard;
 #endif
@@ -940,7 +950,11 @@ extern "C" void app_main(void) {
   };
   // Keep probation on direct Wi-Fi even when the saved preference is
   // phone-only. Older rollback images cannot enforce pending bond decisions.
+#if CONFIG_HG_BOARD_CARDPUTER_V11
+  constexpr bool phone_deferred = false;
+#else
   bool phone_deferred = board.bluetooth && g_updater.pending_verify();
+#endif
   auto start_phone = [&] {
     // NimBLE sync starts the channel server, so prepare the relay first.
     g_relay.begin(g_phone, relay_encoder(), profile.mic_rate);
@@ -978,7 +992,9 @@ extern "C" void app_main(void) {
   app.current_wifi = [] { return g_wifi.current(); };
   app.on_diag = [](hg::json::Value& report) {
     hgp::diag::report(report);
+#if !CONFIG_HG_BOARD_CARDPUTER_V11
     report.set("ota", g_updater.describe());
+#endif
 #if !CONFIG_HG_BOARD_ESP32_CYD
     if (const auto ma = g_power.charge_current_ma()) report.set("charge_current_ma", static_cast<unsigned>(*ma));
     if (hgp::board_config().tailnet) g_tailnet.report(report);
@@ -1073,15 +1089,17 @@ extern "C" void app_main(void) {
     }
 #endif
     g_buttons.poll(app);
-#if CONFIG_HG_BOARD_CARDPUTER_ADV
+#if CONFIG_HG_BOARD_CARDPUTER_ADV || CONFIG_HG_BOARD_CARDPUTER_V11
     if (hal.display == &g_compose) g_keyboard.poll(app, g_compose);
 #endif
     g_wifi.tick(app, g_system.now_ms());
 #if !CONFIG_HG_BOARD_ESP32_CYD
+#if !CONFIG_HG_BOARD_CARDPUTER_V11
     if (phone_deferred && !g_updater.pending_verify()) {
       phone_deferred = false;
       start_phone();
     }
+#endif
     if (board.bluetooth && hgp::PhoneLink::take_pairing_interruption()) app.on_phone_paired(false);
     g_tailnet.tick(g_system.now_ms());
 #endif

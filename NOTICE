@@ -498,3 +498,14 @@ components/opengnd_lcd_hil, with MADCTL (0x36) changed because esp_lcd sets the
 orientation. port_opengnd_s1.cpp is adapted from components/opengnd_board_power:
 the early latch, the watchdog supervisor and the power-off keys, without its
 reboot and USB download gestures or its deep sleep after a power-off.
+
+Cardputer v1.1 hardware references
+
+The K132-V11 wiring and matrix mapping are hardware facts from M5Stack.
+The keyboard scanner and audio switching logic are independent implementations.
+No vendor driver code is included.
+https://docs.m5stack.com/en/core/Cardputer_v1.1
+M5Cardputer (MIT, IOMatrix.cpp):
+https://github.com/m5stack/M5Cardputer/blob/bf64d3178ab43928fa02365fbe3937cec99716ad/src/utility/Keyboard/KeyboardReader/IOMatrix.cpp
+M5Unified (MIT, Mic_Class.hpp and M5Unified.inl for the PDM slot):
+https://github.com/m5stack/M5Unified/tree/9aac9ffe76ad186583d9a155dc45bb98e551976c/src

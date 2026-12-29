@@ -167,3 +167,14 @@ included; the existing managed Espressif codec driver initializes the ES8311.
 The FoloToy AI Passport pin map, resistor-ladder thresholds, ES8311 parameters and CW2017 register use follow FoloToy's [AI Passport BSP](https://github.com/FoloToy/ai-passport/tree/c1edee11d69904eb9ff5040f368ad4980f40eeb5/components/bsp) at commit `c1edee11d69904eb9ff5040f368ad4980f40eeb5` (MIT License, Copyright (c) 2026 FoloToy), cross-checked against the CellWise CW2017 datasheet. Only hardware facts are used; the drivers are independent implementations and no vendor source is copied. See [NOTICE](NOTICE).
 
 The OpenGND S1 (SKU-01) pin map, NV3031A display initialization sequence, CST226SE touch register protocol and IO7 soft-power latch timing come from OpenGND's [S1 Firmware](https://github.com/OpenGND/s1-firmware/tree/a9048f3130e4983c10187c7548e28ca31036255a) at commit `a9048f3130e4983c10187c7548e28ca31036255a` (Apache License 2.0, Copyright 2026 OpenGND Contributors). `firmware/esp32/main/panel_nv3031a.hpp` carries that package's register table with a changed MADCTL value, and `firmware/esp32/main/port_opengnd_s1.cpp` is adapted from its power component. See [NOTICE](NOTICE) and [the license](LICENSES/Apache-2.0.txt).
+
+## Cardputer v1.1 hardware references
+
+The K132-V11 wiring and matrix mapping are hardware facts from M5Stack.
+The keyboard scanner and audio switching logic are independent implementations.
+No vendor driver code is included.
+https://docs.m5stack.com/en/core/Cardputer_v1.1
+M5Cardputer (MIT, IOMatrix.cpp):
+https://github.com/m5stack/M5Cardputer/blob/bf64d3178ab43928fa02365fbe3937cec99716ad/src/utility/Keyboard/KeyboardReader/IOMatrix.cpp
+M5Unified (MIT, Mic_Class.hpp and M5Unified.inl for the PDM slot):
+https://github.com/m5stack/M5Unified/tree/9aac9ffe76ad186583d9a155dc45bb98e551976c/src

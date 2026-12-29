@@ -11,6 +11,7 @@ Firmware builds and simulator tests check software behavior. A physical verifica
 | Model | Display and input | Audio | Power support | Verification |
 |---|---|---|---|---|
 | OpenGND S1 (SKU-01) | NV3031A 320×240 IPS SPI; CST226SE touch (`0x5A`); top quadrature rotary dial + push (`KNOB`), `SW3` (`BACK`), `SW4` (screen sleep / power off) | ES7210 microphones (MIC1+MIC2) and ES8311 speaker (`amp_supply_v=3.3`, NS4150B PA on GPIO 45) | RTC-held `IO7` soft-power latch, 4:1 VBAT ADC, TP4056 `CHRG_STAT`, 2-stage RWDT supervisor (`ognd_pwr_sup`), UVLO < 3.25 V | Experimental; [partial physical report](#opengnd-s1-partial-physical-report) (boot, display, touch, encoder, Wi-Fi, settings, battery verified on one unit; live Hermes voice turn & OTA pending) |
+| M5Stack Cardputer v1.1, K132-V11 | ST7789 240×135, G0, 74HC138 keyboard | PDM SPM1423, I2S NS4168 | Mechanical switch, voltage divider | [Experimental, partial report](#cardputer-v11-port-status) |
 | M5Stack Cardputer ADV, K132-Adv / Stamp-S3A | ST7789 240x135; G0 and TCA8418 keyboard; local ASCII editor | ES8311 microphone and speaker, BCLK-derived clock | Calibrated battery voltage and screen timeout; mechanical power switch; no charge-state or percentage | Experimental; [port status](#cardputer-adv-port-status); full physical checklist pending |
 | ESP32-S3-DevKitC-1 N8R8 breadboard | Wired ST7789, TALK and CANCEL buttons | Wired I2S microphone; optional MAX98357A speaker | External power | CI build; physical report not recorded |
 | Waveshare ESP32-S3-LCD-1.54, SKUs 33866/33867, and Touch-LCD-1.54, SKUs 33868/33869 | ST7789 240×240; BOOT, PLUS and PWR (screen on/off, hold to power off); CST816 touch on the touch SKUs | ES7210 microphones and ES8311 speaker | Calibrated voltage, charging signal, battery latch and screen timeout; idle CPU at 80 MHz and light sleep while dozing on battery; USB bypasses shutdown | CI build; physical report not recorded |
@@ -362,6 +363,33 @@ One unit, owner-operated, on a home LAN, over one day. Most of what follows was 
 - **Sanitized logs and diagnostics:** the figures above come from the device's console, the hub's log and the recordings the hub received. No network name, address, token, key or transcript beyond the test phrases is included.
 
 The port stays experimental. This report covers what one day of bring-up established, not the complete physical checklist.
+
+## Cardputer v1.1 port status
+
+The [K132-V11 profile](hardware.md#m5stack-cardputer-v11) is experimental.
+The owner tested a local pilot build on a physical K132-V11.
+
+```text
+Model / PCB revision: M5Stack Cardputer v1.1 (K132-V11), PCB subrevision unknown
+Firmware version / commit: 0.7.0-pilot.2 (local daf2b63, based on b8892d0)
+Hermes version / host OS: Hermes 1.0.8, macOS USB host
+Flash / PSRAM: 8 MB / none
+Power supply / battery / peripherals: USB and battery, built-in peripherals
+USB install and recovery: application slot updated under M5Launcher, booted successfully
+Pairing and persistence: existing pairing survived the update and reboot
+Display / buttons / touch: screen and text entry tried, full key map and G0 pending, no touch
+Microphone / speaker / interruption: owner completed a voice exchange and
+  interrupted a spoken reply during playback. No underrun count recorded.
+Network loss and recovery: owner confirmed reconnection after Wi-Fi loss
+Power and battery: owner confirmed operation on battery and checked the
+  charge indication. No reference voltage or measured error supplied.
+OTA / rollback: disabled for this profile
+Two-hour session: stable in owner testing, no memory trace supplied
+Failed or untested steps: ADV firmware reported microphone unavailable on v1.1.
+  Dedicated first install, USB recovery and gateway outage still need checking.
+Sanitized USB diagnostic summary: cardputer-v11, online, ready, paired,
+  keyboard detected, ST7789 display, PDM microphone, I2S speaker
+```
 
 ## Cardputer ADV port status
 

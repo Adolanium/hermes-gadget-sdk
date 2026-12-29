@@ -1847,6 +1847,46 @@ How long a reconnect takes has not been measured on hardware for this firmware.
 - Firmware updates are authorized with the device key, but images aren't signed: the bootloader runs whatever a trusted Hermes installs. Secure Boot isn't enabled.
 - Keyboard entry is ASCII. Replies use the shared font (ASCII, Latin-1 and the Russian alphabet); the plugin folds other characters to what it draws.
 
+## M5Stack Cardputer v1.1
+
+Experimental profile for **K132-V11** with Stamp-S3A, 8 MB flash and no PSRAM.
+Select `cardputer-v11`. The ADV profile expects different audio and keyboard hardware.
+
+| Peripheral | Wiring |
+|---|---|
+| ST7789, 240 × 135 | MOSI 35, SCLK 36, CS 37, DC 34, reset 33, backlight 38 |
+| 74HC138 | Select 8, 9, 11. Active-low inputs 13, 15, 3, 4, 5, 6, 7 |
+| SPM1423 | I2S0 PDM RX clock 43, data 46, right slot, 16 kHz PCM |
+| NS4168 | I2S1 TX BCLK 41, WS 43, data 42 |
+| G0 and battery | Button 0, voltage divider on 10 |
+
+Only one audio controller drives GPIO 43 at a time. The screen uses 32-row
+windows to reserve internal RAM for live audio and secure WebSockets.
+Updates use USB only. A launcher may keep a different application in the
+other slot. This profile leaves OTA disabled and stops on NVS initialization
+errors to preserve shared settings.
+
+### First flash on K132-V11
+
+1. Check the model and USB port. For download mode, switch the unit off,
+   hold G0 while connecting USB, then release G0. Back up all 8 MB of flash
+   and keep the backup private. With esptool 5, replace PORT in
+   `esptool --chip esp32s3 --port PORT read-flash 0 ALL original-v11.bin`.
+2. From `firmware/esp32`, run `pio run -e cardputer-v11`. For a dedicated
+   installation, `pio run -e cardputer-v11 -t upload --upload-port PORT`
+   replaces the bootloader and partition table. **Skip this upload if you
+   want to keep a launcher or other applications.** Never write the app
+   binary alone at offset zero.
+3. Restart without G0. [Connect to Hermes](connect-hermes.md), check
+   `cardputer-v11` in diagnostics, then reboot to check pairing persistence.
+4. Check Tab for settings, Fn+Esc to cancel, Shift, typing and sending text.
+   Hold G0 to talk and release to send. Check playback, interrupt it with a
+   new recording and verify a second turn. See the
+   [partial hardware report](hardware-validation.md#cardputer-v11-port-status).
+
+Sources: [K132-V11 specifications](https://docs.m5stack.com/en/core/Cardputer_v1.1),
+[keyboard matrix mapping](https://github.com/m5stack/M5Cardputer/blob/bf64d3178ab43928fa02365fbe3937cec99716ad/src/utility/Keyboard/KeyboardReader/IOMatrix.cpp) and [PDM slot selection](https://github.com/m5stack/M5Unified/tree/9aac9ffe76ad186583d9a155dc45bb98e551976c/src).
+
 ## M5Stack Cardputer ADV
 
 Experimental profile `cardputer-adv`, for **K132-Adv with Stamp-S3A** only.

@@ -1,12 +1,40 @@
-// TCA8418 keyboard adapter for Cardputer ADV. Poll on the app task: all App
+// Cardputer keyboard adapters for ADV and v1.1. Poll on the app task: all App
 // calls, display updates and shared I2C transactions remain serialized here.
 #include "port_cardputer.hpp"
-#if CONFIG_HG_BOARD_CARDPUTER_ADV
+#if CONFIG_HG_BOARD_CARDPUTER_ADV || CONFIG_HG_BOARD_CARDPUTER_V11
 #include "driver/gpio.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 
+#include "esp_rom_sys.h"
 namespace hgp {
+#if CONFIG_HG_BOARD_CARDPUTER_V11
+namespace {
+constexpr gpio_num_t select_pins[] = {GPIO_NUM_8, GPIO_NUM_9, GPIO_NUM_11};
+constexpr gpio_num_t sense_pins[] = {GPIO_NUM_13, GPIO_NUM_15, GPIO_NUM_3, GPIO_NUM_4,
+                                     GPIO_NUM_5, GPIO_NUM_6, GPIO_NUM_7};
+uint64_t scan_matrix() {
+  uint64_t mask = 0;
+  for (int row = 0; row < 8; ++row) {
+    for (int n = 0; n < 3; ++n) gpio_set_level(select_pins[n], (row >> n) & 1);
+    esp_rom_delay_us(4);
+    for (int col = 0; col < 7; ++col)
+      if (!gpio_get_level(sense_pins[col])) mask |= 1ULL << hg::v11_index(row, col);
+  }
+  return mask;
+}
+}  // namespace
+bool CardputerKeyboard::begin(i2c_master_bus_handle_t) {
+  gpio_config_t out{}, in{};
+  for (auto pin : select_pins) out.pin_bit_mask |= 1ULL << pin;
+  for (auto pin : sense_pins) in.pin_bit_mask |= 1ULL << pin;
+  out.mode = GPIO_MODE_OUTPUT;
+  in.mode = GPIO_MODE_INPUT;
+  in.pull_up_en = GPIO_PULLUP_ENABLE;
+  initialized_ = gpio_config(&out) == ESP_OK && gpio_config(&in) == ESP_OK;
+  return initialized_;
+}
+#else
 bool CardputerKeyboard::read(uint8_t reg, uint8_t& value) {
   return i2c_master_transmit_receive(dev_, &reg, 1, &value, 1, 20) == ESP_OK;
 }
@@ -56,7 +84,8 @@ bool CardputerKeyboard::begin(i2c_master_bus_handle_t bus) {
   ESP_LOGI("hg.keyboard", "TCA8418 %s", ok ? "ready" : "initialization failed");
   return ok;
 }
-/** Poll the FIFO on the app task, at 20 ms with an IRQ or a 100 ms fallback.
+#endif
+/** Poll the v1.1 matrix or the ADV FIFO on the app task.
  * Translate fresh presses into context-appropriate App controls or ASCII draft
  * edits. Lost FIFO state resets modifiers, and leaving an editable screen
  * discards its draft so setup, prompts and active turns remain visible.
@@ -68,26 +97,10 @@ void CardputerKeyboard::poll(hg::App& app, hg::CardputerCompose& display) {
   };
   // Never cover permission questions, alarms, OTA progress or setup screens.
   if (display.active() && !can_type()) display.close();
-  if (!dev_) return;
-  const uint32_t now = esp_timer_get_time() / 1000;
-  if (now - last_poll_ < 20) return;
-  // Check count periodically even with IRQ high, to recover a missed edge.
-  if (gpio_get_level(GPIO_NUM_11) && now - last_poll_ < 100) return;
-  last_poll_ = now;
-  uint8_t status, count;
-  if (!read(0x02, status) || !read(0x03, count)) { recover(); return; }
-  if (status & 0x08) {  // FIFO overflow: discard the incomplete chord
-    recover();
-    ESP_LOGW("hg.keyboard", "FIFO overflow; key state reset");
-    return;
-  }
-  for (int n = 0; n < (count & 0x0f) && n < 10; ++n) {
-    uint8_t event;
-    if (!read(0x04, event)) { recover(); return; }
-    const auto key = keys_.feed(event);
+  const auto dispatch = [&](hg::CardputerKeys::Key key) {
     using K = hg::CardputerKeys::Kind;
-    if (key.kind == K::None) continue;
-    if (app.wake_display()) continue;
+    if (key.kind == K::None) return;
+    if (app.wake_display()) return;
     const auto pulse = [&](hg::Button b) { app.on_button(b, true); app.on_button(b, false); };
     switch (key.kind) {
       case K::Character:
@@ -115,9 +128,34 @@ void CardputerKeyboard::poll(hg::App& app, hg::CardputerCompose& display) {
       case K::Profile: display.close(); app.next_agent_profile(); break;
       default: break;
     }
+  };
+#if CONFIG_HG_BOARD_CARDPUTER_V11
+  const uint32_t now = esp_timer_get_time() / 1000;
+  if (!ready() || now - last_poll_ < 10) return;
+  last_poll_ = now;
+  matrix_.update(scan_matrix(), [&](int pos, bool down) { dispatch(keys_.physical(pos, down)); });
+#else
+  if (!dev_) return;
+  const uint32_t now = esp_timer_get_time() / 1000;
+  if (now - last_poll_ < 20) return;
+  // Check count periodically even with IRQ high, to recover a missed edge.
+  if (gpio_get_level(GPIO_NUM_11) && now - last_poll_ < 100) return;
+  last_poll_ = now;
+  uint8_t status, count;
+  if (!read(0x02, status) || !read(0x03, count)) { recover(); return; }
+  if (status & 0x08) {  // FIFO overflow: discard the incomplete chord
+    recover();
+    ESP_LOGW("hg.keyboard", "FIFO overflow; key state reset");
+    return;
+  }
+  for (int n = 0; n < (count & 0x0f) && n < 10; ++n) {
+    uint8_t event;
+    if (!read(0x04, event)) { recover(); return; }
+    dispatch(keys_.feed(event));
   }
   // W1C after draining; new queued events are also caught by the count poll.
   if (!write(0x02, 0x01)) recover();
+#endif
 }
 }  // namespace hgp
 #endif
