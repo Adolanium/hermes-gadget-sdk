@@ -693,6 +693,13 @@ BoardConfig make() {
   b.touch.addr = 0x53;
   b.touch.int_gpio = 4;
   b.touch.width = b.touch.height = 412;
+  // TF card on one-bit SDIO: D1/D2 are not wired and D3 is pulled high on the
+  // expander, so SD mode uses clock, command and D0 only.
+  b.sd.enabled = true;
+  b.sd.clk = 14;
+  b.sd.cmd = 17;
+  b.sd.d0 = 16;
+  b.sd.width = 1;
   // GPIO 7 held high keeps the board powered from the battery. A short press
   // on GPIO 6 turns the screen off and on. Holding it releases the latch.
   // GPIO 8 reads the cell through a divider of three.

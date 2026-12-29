@@ -90,8 +90,9 @@ void SdLogger::mount() {
   sdmmc_host_t host = SDMMC_HOST_DEFAULT();
   host.slot = SDMMC_HOST_SLOT_0;
   host.max_freq_khz = SDMMC_FREQ_DEFAULT;
+  if (sd_.width == 1) host.flags &= ~(SDMMC_HOST_FLAG_8BIT | SDMMC_HOST_FLAG_4BIT);
   sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();
-  slot.width = 4;
+  slot.width = sd_.width;
   slot.clk = static_cast<gpio_num_t>(sd_.clk);
   slot.cmd = static_cast<gpio_num_t>(sd_.cmd);
   slot.d0 = static_cast<gpio_num_t>(sd_.d0);
