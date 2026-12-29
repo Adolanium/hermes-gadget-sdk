@@ -189,7 +189,7 @@ References: [Waveshare V2 documentation](https://docs.waveshare.com/ESP32-S3-Tou
 
 ## Waveshare ESP32-S3-Touch-LCD-1.46
 
-Use `esp32-s3-touch-lcd-146` for the Waveshare ESP32-S3-Touch-LCD-1.46. The same pin table on the wiki covers the 1.46B and the 1.46C. The module is an ESP32-S3R8 with 16 MB flash and 8 MB stacked PSRAM, a round 412×412 SPD2010 LCD over QSPI, SPD2010 touch, an I2S microphone and a PCM5101 speaker. This port is experimental. No physical report is recorded.
+Use `esp32-s3-touch-lcd-146` for the Waveshare ESP32-S3-Touch-LCD-1.46. The same pin table on the wiki covers the 1.46B and the 1.46C. The module is an ESP32-S3R8 with 16 MB flash and 8 MB stacked PSRAM, a round 412×412 SPD2010 LCD over QSPI, SPD2010 touch, an I2S microphone and a PCM5101 speaker. Bluetooth LE carries the phone app link and relay. This port is experimental. See the [partial Bluetooth check](hardware-validation.md#waveshare-146-bluetooth-enable-check).
 
 Octal PSRAM at 80 MHz follows the S3R8 pairing used on the other S3R8 boards in this tree. The wiki does not print a flash part order code.
 
@@ -213,7 +213,7 @@ Hold the screen or BOOT to talk, tap to answer yes, and swipe down to cancel. A 
 
 **Battery.** The settings menu's **Battery and power** page shows the battery voltage. This board has no fuel gauge; a percentage needs the opt-in estimate described under [device settings](using-gadget.md#device-settings-and-hardware-checks). The voltage has not been compared with a meter. The demo divides its reading by 0.990476, about 1 percent higher than this profile reports. No charging signal is used, so charging is not reported. The board reports external power while a USB host is connected to the USB-C port, and battery otherwise, so a charger without data counts as battery.
 
-The QMI8658, the PCF85063, the TF card and the volume knob stay off. The wiki does not give GPIO numbers for the knob. TF card chip select is EXIO3. RTC interrupt is GPIO 9. IMU interrupts are EXIO4 and EXIO5.
+The QMI8658, the PCF85063, the TF card and the volume knob stay off. The wiki does not give GPIO numbers for the knob. TF card chip select is EXIO3. RTC interrupt is GPIO 9. IMU interrupts are EXIO4 and EXIO5. Bluetooth LE uses the onboard antenna for the phone app and relay; pairing, reconnection and the GATT console were checked, while voice, relay and OTA checks remain pending. This build uses `partitions-16mb.csv` with two 4 MB OTA slots, so a board previously on `partitions.csv` needs a USB flash of the partition table.
 
 ```bash
 cd firmware/esp32
@@ -224,7 +224,7 @@ For ESP-IDF, use `SDKCONFIG_DEFAULTS="sdkconfig.defaults;boards/esp32-s3-touch-l
 
 ### First flash: what to check
 
-1. **Boot log:** `expander resets 0x03 ready`, `spd2010 412x412 ready`, `microphone ready (i2s)`, `speaker ready` and `touch ready`. In `hermes-gadget diag`, the `i2c` list includes `0x20` and `0x53`. Other chips on the bus may answer too.
+1. **Boot log:** `expander resets 0x03 ready`, `spd2010 412x412 ready`, `microphone ready (i2s)`, `speaker ready`, `touch ready` and, with Bluetooth, `hg.phone: Bluetooth ready`. In `hermes-gadget diag`, the `i2c` list includes `0x20` and `0x53`. Other chips on the bus may answer too.
 2. **Screen:** the mascot is centred and upright, the whole circle is visible, and the accents are amber, not blue. Brightness and screen timeout work.
 3. **Touch:** holding the centre and each edge starts a recording. A tap answers yes and a swipe down cancels.
 4. **Microphone:** the waves move with your voice and Hermes's transcript is right. The right slot comes from the schematic and has not been heard on a board.
@@ -1843,7 +1843,7 @@ How long a reconnect takes has not been measured on hardware for this firmware.
 ## Known limits of the reference firmware
 
 - Push-to-talk or tap with energy VAD. There is no wake word; the protocol leaves room for one (`audio.start.mode`).
-- Wi-Fi setup works over USB or a temporary password-protected network. A Bluetooth link for a phone app exists. The AMOLED-2.06 turns it on and carries the [relay](protocol.md#relay-over-bluetooth) there; each other board turns it on after it passes the [Bluetooth checks](hardware-validation.md#bluetooth). There is no phone app in this repository.
+- Wi-Fi setup works over USB or a temporary password-protected network. A Bluetooth link for a phone app exists. The AMOLED-2.06 turns it on and carries the [relay](protocol.md#relay-over-bluetooth) there; the Waveshare 1.46 also carries the link and relay, and each other board turns Bluetooth on after it passes the [Bluetooth checks](hardware-validation.md#bluetooth). There is no phone app in this repository.
 - Firmware updates are authorized with the device key, but images aren't signed: the bootloader runs whatever a trusted Hermes installs. Secure Boot isn't enabled.
 - Keyboard entry is ASCII. Replies use the shared font (ASCII, Latin-1 and the Russian alphabet); the plugin folds other characters to what it draws.
 
