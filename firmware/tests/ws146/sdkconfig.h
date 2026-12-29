@@ -1,0 +1,2 @@
+#pragma once
+#define CONFIG_HG_BOARD_WS_ESP32S3_TOUCH_LCD_146 1

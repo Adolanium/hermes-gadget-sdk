@@ -693,6 +693,12 @@ BoardConfig make() {
   b.touch.addr = 0x53;
   b.touch.int_gpio = 4;
   b.touch.width = b.touch.height = 412;
+  // QMI8658 accelerometer on the shared I2C bus. Bench readings: screen up
+  // (-47, -84, -1087) mg, top edge up (931, -10, -427), right edge up
+  // (-15, 922, -360). Device +x = chip +y, +y = +x, +z = -chip z.
+  b.imu.enabled = true;
+  b.imu.x_from = 1; b.imu.y_from = 0; b.imu.z_from = 2;
+  b.imu.x_sign = 1; b.imu.y_sign = 1; b.imu.z_sign = -1;
   // GPIO 7 held high keeps the board powered from the battery. A short press
   // on GPIO 6 turns the screen off and on. Holding it releases the latch.
   // GPIO 8 reads the cell through a divider of three.

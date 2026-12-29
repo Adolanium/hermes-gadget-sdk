@@ -492,6 +492,10 @@ One unit, owner-operated on a home LAN, over three days of local builds of this 
 - **Failed or untested steps:** the hold over a withheld press as it is now (see Display / keys), charge state, software power-off, screen timeout and wake, a battery discharge curve, phone setup with a wrong password and its ten-minute expiry, USB setup after phone setup closes, recovery from a Wi-Fi loss that the device must find by itself, OTA and rollback, a two-hour session, the device actions this profile advertises, and the cause of the saved panic. The port stays **experimental** until the full [checklist](#record-a-physical-test) is completed.
 - **Sanitized logs and diagnostics:** the figures above come from `hermes gadget diag` and the gateway's log. No network name, address, token or key beyond the LAN detail already needed to describe the link is included.
 
+## Waveshare 1.46 motion check
+
+One unconfirmed board revision, app build ELF prefix `fa9955b866d8e4df`, flashed app-only to `ota_0` at `0x20000`. The booted `diag` reports `imu: qmi8658`. Raw bench readings in milli-g: flat screen up `(-47, -84, -1087)`, screen vertical with picture top edge up `(931, -10, -427)`, right edge up `(-15, 922, -360)`. These identify device `+x` as chip `+y`, device `+y` as chip `+x` and device `+z` as `-chip z`. After flashing the mapping, flat screen up reads `(-81, -45, +1095)` mg. These are hand-held, smoothed readings. Face-down sleep and RTC behavior remain untested.
+
 ## Record a physical test
 
 Run this checklist for each board revision and release candidate. Report failed and untested steps explicitly. Do not publish Wi-Fi passwords, access tokens, device keys, or private conversation content.
