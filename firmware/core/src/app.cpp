@@ -3705,7 +3705,9 @@ std::string App::console(std::string_view raw, bool usb, uint32_t phone_generati
     if (phone_generation && cmd == "set" && (key == "wifi_ssid" || key == "wifi_pass" || key == "wifi_deep_sleep"))
       return "@error Wi-Fi configuration requires USB";
     if (cmd == "get") {
-      std::string v = setting(key);
+      // The device always uses a name (the profile default until overridden);
+      // report the effective name rather than an unset stored override.
+      std::string v = key == "name" ? name_ : setting(key);
       json::Value out = json::Value::object();
       out.set("key", key).set("value", is_secret(key) && !v.empty() ? std::string("<set>") : v);
       return "@value " + out.dump();
