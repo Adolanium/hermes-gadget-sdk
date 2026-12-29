@@ -5353,10 +5353,13 @@ TEST("app: a setting that can't be saved is reported, not silently kept in memor
   r.app.begin();
   r.fake.storage_full = true;
   CHECK_EQ(r.app.console("set name Kitchen"), std::string("@error could not save name"));
-  CHECK(r.app.console("get name").find("\"value\":\"\"") != std::string::npos);
+  CHECK(r.app.console("get name").find("\"value\":\"Hermes Gadget\"") != std::string::npos);
+  CHECK(r.app.console("get name").find("Kitchen") == std::string::npos);
   r.fake.storage_full = false;
   CHECK_EQ(r.app.console("set name Kitchen"), std::string("@ok name"));
-  CHECK(r.app.console("get name").find("Kitchen") != std::string::npos);
+  CHECK(r.app.console("get name").find("\"value\":\"Kitchen\"") != std::string::npos);
+  CHECK_EQ(r.app.console("set name"), std::string("@ok name"));
+  CHECK(r.app.console("get name").find("\"value\":\"Hermes Gadget\"") != std::string::npos);
 }
 
 TEST("app: the device still gets an identity when its key can't be saved") {
