@@ -1,6 +1,7 @@
 // Local text editor over the normal Gadget display. The portable App and
 // protocol stay unchanged. Closing requests a full repaint of the core's UI.
 #pragma once
+#include <algorithm>
 #include <string>
 #include "hg/canvas.hpp"
 #include "hg/hal.hpp"
@@ -11,6 +12,11 @@ class CardputerCompose final : public Display {
   explicit CardputerCompose(Display& panel) : panel_(panel) {}
   DisplayInfo info() const override { return panel_.info(); }
   uint16_t* framebuffer() override { return panel_.framebuffer(); }
+  int framebuffer_rows() const override { return panel_.framebuffer_rows(); }
+  void set_frame_origin(int y) override {
+    origin_ = y;
+    panel_.set_frame_origin(y);
+  }
   void set_backlight(uint8_t percent) override { panel_.set_backlight(percent); }
   /** Consume our restore request and the underlying panel's redraw request. */
   bool take_redraw_request() override {
@@ -44,11 +50,21 @@ class CardputerCompose final : public Display {
     repaint_ = true;
   }
  private:
-  void refresh() { paint(0, info().height); panel_.flush(0, info().height); }
+  int origin_ = 0;
+  void refresh() {
+    const int height = info().height;
+    const int step = framebuffer_rows() > 0 ? framebuffer_rows() : height;
+    for (int y = 0; y < height; y += step) {
+      set_frame_origin(y);
+      const int end = std::min(height, y + step);
+      paint(y, end);
+      panel_.flush(y, end);
+    }
+  }
   /** Paint clipped editor rows, keeping the end of a wrapped draft in view. */
   void paint(int y0, int y1) {
     const auto d = info();
-    Canvas c(framebuffer(), d.width, d.height, d.swap_bytes);
+    Canvas c(framebuffer(), d.width, d.height, d.swap_bytes, 0, origin_, framebuffer_rows());
     c.set_clip_rows(y0, y1);
     constexpr auto bg = rgb565(12, 15, 20), fg = rgb565(235, 237, 240), dim = rgb565(135, 150, 165);
     c.fill_rect(0, 0, d.width, d.height, bg);

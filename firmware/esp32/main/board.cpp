@@ -50,6 +50,8 @@ namespace {
 #define HG_BOARD_NAME "m5stack-sticks3"
 #elif CONFIG_HG_BOARD_STOPWATCH
 #define HG_BOARD_NAME "m5stack-stopwatch"
+#elif CONFIG_HG_BOARD_CARDPUTER_V11
+#define HG_BOARD_NAME "cardputer-v11"
 #elif CONFIG_HG_BOARD_CARDPUTER_ADV
 #define HG_BOARD_NAME "cardputer-adv"
 #elif CONFIG_HG_BOARD_WS_ESP32S3_TOUCH_LCD_185C_V2
@@ -1993,9 +1995,9 @@ BoardConfig make() {
   b.cancel_label = "Swipe down";
   return b;
 }
-#elif CONFIG_HG_BOARD_CARDPUTER_ADV
-// M5Stack K132-Adv / Stamp-S3A. Hardware facts and pinned vendor references:
-// docs/hardware.md#m5stack-cardputer-adv. No external PSRAM on ESP32-S3FN8.
+#elif CONFIG_HG_BOARD_CARDPUTER_ADV || CONFIG_HG_BOARD_CARDPUTER_V11
+// M5Stack K132-Adv and K132-V11 / Stamp-S3A. Hardware facts and pinned vendor references:
+// See the two Cardputer sections in docs/hardware.md. No external PSRAM on ESP32-S3FN8.
 BoardConfig make() {
   BoardConfig b{};
   b.name = kBoardName;
@@ -2013,6 +2015,12 @@ BoardConfig make() {
   b.lcd.dc = 34;
   b.lcd.rst = 33;
   b.lcd.backlight = 38;
+#if CONFIG_HG_BOARD_CARDPUTER_V11
+  b.lcd.frame_rows = 32;  // save 49,440 bytes for audio and TLS without PSRAM
+  // No I2C codec. GPIOs 8 and 9 are keyboard outputs on this revision.
+  b.mic = {true, 43, -1, 46, true, true};  // SPM1423, right slot
+  b.speaker = {true, 41, 43, 42};
+#else
   b.i2c = {8, 9, 400000};
   b.codec.enabled = true;
   b.codec.mclk = -1;  // ES8311 derives its clock from BCLK
@@ -2023,6 +2031,7 @@ BoardConfig make() {
   b.codec.dac_mclk = false;
   b.codec.mic = MicCodec::Es8311;
   b.codec.amp_supply_v = 3.3f;
+#endif
   b.latch_power.enabled = true;
   b.latch_power.adc = 10;
   b.latch_power.mv_ratio = 2;

@@ -135,7 +135,7 @@ struct I2sMicConfig {
   // Last, so positional initializers written before it existed keep their meaning.
   // MEMS mics (INMP441, MSM261) put a 24-bit sample in one 32-bit slot.
   // L/R tied high selects the right slot. Left stays the default.
-  bool right = false;
+  bool right = false;  // also selects the v1.1 PDM slot
 };
 
 struct I2sSpeakerConfig {

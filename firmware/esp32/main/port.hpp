@@ -367,6 +367,9 @@ class I2sSpeaker final : public hg::AudioOut {
   StreamBufferHandle_t buffer_ = nullptr;
   size_t capacity_ = 0;
   std::atomic<uint32_t> rate_{16000};
+#if CONFIG_HG_BOARD_CARDPUTER_V11
+  std::atomic<bool> enabled_{false};
+#endif
   std::atomic<bool> open_{false};
   std::atomic<bool> draining_{false};
   std::atomic<bool> flush_{false};

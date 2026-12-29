@@ -22,8 +22,12 @@ class CardputerKeys {
     const int scan = code - 1, row = scan / 10, col = scan % 10;
     if (row >= 7 || col >= 8) return {};  // ignore unwired/GPI events
     const int key = (col % 4) * 14 + row * 2 + col / 4;
+    return physical(key, (event & 0x80) != 0);
+  }
+
+  Key physical(int key, bool down) {
+    if (key < 0 || key >= 56) return {};
     const uint64_t mask = uint64_t{1} << key;
-    const bool down = (event & 0x80) != 0;
     if (!down) { held_ &= ~mask; return {}; }
     if (held_ & mask) return {};  // duplicate press, not another character
     held_ |= mask;

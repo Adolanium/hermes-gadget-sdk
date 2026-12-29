@@ -126,6 +126,9 @@ menu "Hermes Gadget"
             bool "M5Stack StickS3 (experimental, ST7789 240x135, ES8311, M5PM1)"
         config HG_BOARD_STOPWATCH
             bool "M5Stack StopWatch (experimental, round 466x466 AMOLED, CST820 touch, ES8311, M5PM1)"
+        config HG_BOARD_CARDPUTER_V11
+            bool "M5Stack Cardputer v1.1 (experimental, SPM1423, NS4168, 74HC138)"
+            depends on IDF_TARGET_ESP32S3
         config HG_BOARD_CARDPUTER_ADV
             bool "M5Stack Cardputer ADV (Stamp-S3A, ST7789 240x135, ES8311, TCA8418)"
             depends on IDF_TARGET_ESP32S3

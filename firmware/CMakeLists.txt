@@ -67,6 +67,10 @@ if(HG_BUILD_TESTS)
   endif()
   add_test(NAME hg_cores3_board_tests COMMAND hg_cores3_board_tests)
 
+  add_executable(hg_v11_board_tests tests/main.cpp tests/test_v11_board.cpp esp32/main/board.cpp)
+  target_include_directories(hg_v11_board_tests PRIVATE tests/cardputer_v11 esp32/main drivers)
+  add_test(NAME hg_v11_board_tests COMMAND hg_v11_board_tests)
+
   # The CJK font's tests, against a core built with it (docs/cjk.md), whatever HG_CJK_FONT says.
   hg_core_library(hg_core_cjk ON)
   # test_i18n.cpp too: Chinese and Japanese are offered only with the font, so only here are
