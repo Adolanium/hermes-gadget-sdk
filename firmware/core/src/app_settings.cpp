@@ -14,7 +14,7 @@ bool App::settings_hold_live() const {
 }
 
 bool App::settings_title_hit(int x, int y) const {
-  return ui_ && settings_hold_live() && !camera_open_ && ui_->title_hit(x, y);
+  return ui_ && settings_hold_live() && !camera_open_ && ui_->title_hit(x, y, profile_.settings_to_rim);
 }
 
 // Steps over the items this board can't offer.
@@ -157,6 +157,7 @@ void App::settings_input(Button button, bool pressed) {
       break;
     case Menu::Speaker:
       if (hal_.speaker && hal_.speaker->begin(profile_.speaker_rate)) {
+        ++speaker_checks_;
         // A quiet quarter-second square tone, entirely local to the device.
         std::vector<int16_t> tone(profile_.speaker_rate / 4);
         const uint32_t half_period = std::max<uint32_t>(1, profile_.speaker_rate / 1000);

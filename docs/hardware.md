@@ -189,7 +189,9 @@ References: [Waveshare V2 documentation](https://docs.waveshare.com/ESP32-S3-Tou
 
 ## Waveshare ESP32-S3-Touch-LCD-1.46
 
-Use `esp32-s3-touch-lcd-146` for the Waveshare ESP32-S3-Touch-LCD-1.46. The same pin table on the wiki covers the 1.46B and the 1.46C. The module is an ESP32-S3R8 with 16 MB flash and 8 MB stacked PSRAM, a round 412×412 SPD2010 LCD over QSPI, SPD2010 touch, an I2S microphone and a PCM5101 speaker. This port is experimental. No physical report is recorded.
+On the awake Ready screen, hold the status dot, the SETTINGS label or the glass directly above the dot for one second. The target extends to the top rim. Hold the same area again to leave Settings.
+
+Use `esp32-s3-touch-lcd-146` for the Waveshare ESP32-S3-Touch-LCD-1.46. The same pin table on the wiki covers the 1.46B and the 1.46C. The module is an ESP32-S3R8 with 16 MB flash and 8 MB stacked PSRAM, a round 412×412 SPD2010 LCD over QSPI, SPD2010 touch, an I2S microphone and a PCM5101 speaker. This port is experimental. See the [partial touch check](hardware-validation.md#waveshare-146-touch-check).
 
 Octal PSRAM at 80 MHz follows the S3R8 pairing used on the other S3R8 boards in this tree. The wiki does not print a flash part order code.
 
@@ -1774,6 +1776,8 @@ A device refused for a gateway route has `"unpaired_reason": "routed"` in `statu
 | `status` | JSON status |
 | `diag` | JSON diagnostics: build, reset reason, memory, Wi-Fi, which parts came up, I2C addresses that answer, task stacks, connection |
 | `diag log` | The last few KB of log lines, kept in RAM since boot |
+| `diag touch` speaker counter | While tracing, compare `speaker_checks` before and after a tap. It counts successful Speaker check starts since boot, not audible beeps. |
+| `diag touch on` / `diag touch` / `diag touch off` | ESP32 USB console only. Start a fresh five-minute trace, read it, or stop and clear it. Expiry also clears it. The count covers all contacts since start; RAM holds the last 12. Each line shows press and lift times in ms since start (`up=-` while held), first panel pixel `x,y`, whether it hit the Settings title target, largest movement on either axis in pixels, and number of down samples. These are events delivered to the gesture handler, not raw controller reads. Two lines for one stationary tap indicate a lift between presses. |
 | `get <key>` | Read a setting (secrets are masked) |
 | `set <key> <value>` | Write a setting; an empty value clears it |
 | `say <text>` | Send a typed message |

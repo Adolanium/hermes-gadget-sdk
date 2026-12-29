@@ -68,6 +68,7 @@ struct DeviceProfile {
   // The screen stands in for the buttons (hold to talk, tap to answer yes,
   // swipe to cancel); on-screen hints are worded for touch.
   bool touch_screen = false;
+  bool settings_to_rim = false;  // Include the glass directly above the round title target.
   // The touchscreen's pixels per inch, so tap targets are about 7 mm tall; 0 assumes kDefaultTouchPpi.
   uint16_t touch_ppi = 0;
   static constexpr uint16_t kDefaultTouchPpi = 200;
@@ -186,6 +187,7 @@ class App {
   void close_settings();
   bool settings_open() const { return menu_ != Menu::Closed; }
   bool settings_title_hit(int x, int y) const;
+  uint32_t speaker_checks() const { return speaker_checks_; }
   // Touch on the settings list (TouchGestures), in panel coordinates. While it is
   // live (open, no hardware check running), a press starts a touch; a drag scrolls
   // the list with the finger, or moves the selected row's slider when the press
@@ -736,6 +738,7 @@ class App {
   uint32_t camera_touch_at_ = 0, camera_frame_at_ = 0;
   bool camera_frame_due_ = false;  // draw the next preview frame now, whatever camera_frame_at_ says
   HardwareCheck hardware_check_ = HardwareCheck::None;
+  uint32_t speaker_checks_ = 0;
   std::string check_result_;
   std::string wifi_setup_text_;
   // The setup network's scannable code, encoded once when the screen opens.
