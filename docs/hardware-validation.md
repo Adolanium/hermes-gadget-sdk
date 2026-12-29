@@ -492,6 +492,10 @@ One unit, owner-operated on a home LAN, over three days of local builds of this 
 - **Failed or untested steps:** the hold over a withheld press as it is now (see Display / keys), charge state, software power-off, screen timeout and wake, a battery discharge curve, phone setup with a wrong password and its ten-minute expiry, USB setup after phone setup closes, recovery from a Wi-Fi loss that the device must find by itself, OTA and rollback, a two-hour session, the device actions this profile advertises, and the cause of the saved panic. The port stays **experimental** until the full [checklist](#record-a-physical-test) is completed.
 - **Sanitized logs and diagnostics:** the figures above come from `hermes gadget diag` and the gateway's log. No network name, address, token or key beyond the LAN detail already needed to describe the link is included.
 
+## Waveshare 1.46 TE line check
+
+One 1.46 unit, diagnostic build with the display probe. GPIO 18 produced high pulses of 2.210–2.215 ms and low intervals of 14.421–14.477 ms (about 60 Hz). With the sync build (app ELF prefix `4636bb206fffca99`) flashed app-only, the boot log reported `tearing sync on GPIO 18` and `tearing sync aligned on GPIO 18`. That confirms the interrupt caught a pulse and the first UI frame waited for it. Visual tear-free output and timing jitter were not measured; long writes can still span refreshes.
+
 ## Record a physical test
 
 Run this checklist for each board revision and release candidate. Report failed and untested steps explicitly. Do not publish Wi-Fi passwords, access tokens, device keys, or private conversation content.

@@ -610,6 +610,7 @@ void Ui::mark_input() {
 }
 
 void Ui::render(const UiModel& m) {
+  display_.begin_frame();
   if (!stats_) {
     draw_frame(m);
     return;

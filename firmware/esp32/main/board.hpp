@@ -126,6 +126,7 @@ struct LcdConfig {
   // ESP-IDF 6.1's LEDC driver faults writing the gamma RAM on an ESP32-P4 v1.3
   // (Store access fault in ledc_hal_clear_left_off_fade_param, M5Stack Tab5).
   bool backlight_onoff = false;
+  int te_gpio = -1;  // panel tearing-effect output GPIO; -1 when unused
 };
 
 struct I2sMicConfig {

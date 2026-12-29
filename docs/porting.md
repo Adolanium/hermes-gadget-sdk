@@ -117,6 +117,10 @@ CoreS3 has a separate `CoreS3Control` in `firmware/drivers/cores3.cpp`. It enabl
 
 A display that advertises `has_backlight` must accept zero percent to turn dark. An OLED or AMOLED driver sets `emissive`, so the UI draws its background true black and leaves those pixels unlit. `screen_timeout` dims and then darkens an idle display while keeping the device connected. Raw touch drivers should use `TouchGestures`, which consumes the first touch when waking. Button input through `App::on_button` does the same.
 
+## Display frame sync
+
+An SPI panel wired to the controller's tearing-effect output can set `LcdConfig::te_gpio`. The core calls `Display::begin_frame()` before each UI render; the first flush after it waits for one rising TE edge (active-high V-blank pulse) for up to 30 ms. Frames without changed rows send nothing and wait for nothing. A panel still scans while its GRAM is written, so a transfer longer than one refresh can span a frame boundary; this aligns the start of updates.
+
 ## Motion
 
 Boards with an accelerometer can offer face-down sleep. Set `DeviceProfile::motion_sensor` when the sensor starts, and call `App::on_motion(x_mg, y_mg, z_mg)` from the app task 5-25 times a second with lightly smoothed milli-g values in the device frame: `+x` towards the right of the picture, `+y` towards its top, `+z` out of the screen towards the viewer. A board lying flat with the screen up reads about `(0, 0, +1000)`. Samples older than two seconds are ignored, so a stalled sensor cannot keep the screen dark.

@@ -299,6 +299,7 @@ class SpiDisplay final : public hg::Display {
   const char* controller_name() const { return controller_name_; }
   hg::DisplayInfo info() const override;
   uint16_t* framebuffer() override { return fb_; }
+  void begin_frame() override;
   void flush(uint16_t y0, uint16_t y1) override;
   void set_backlight(uint8_t percent) override;
   // A board with no PSRAM holds a band of rows instead of the whole panel.
@@ -309,6 +310,8 @@ class SpiDisplay final : public hg::Display {
 
  private:
   static bool on_trans_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t* edata, void* ctx);
+  static void IRAM_ATTR on_te(void* ctx);
+  void wait_for_te();
   LcdConfig cfg_{};
   const char* controller_name_ = "st7789";
   esp_lcd_panel_io_handle_t io_ = nullptr;
@@ -316,6 +319,10 @@ class SpiDisplay final : public hg::Display {
   uint16_t* fb_ = nullptr;
   uint16_t* bounce_ = nullptr;  // DMA-capable staging rows
   SemaphoreHandle_t done_ = nullptr;
+  SemaphoreHandle_t te_ = nullptr;  // rising TE edge from the panel, when wired
+  bool te_ready_ = false;
+  bool te_armed_ = false;
+  bool te_logged_ = false;
   std::optional<hg::BandFlush> bands_;
   int frame_rows_ = 0;  // panel rows fb_ holds (the whole panel unless it is banded)
   int frame_origin_ = 0;  // panel row the first framebuffer row maps to

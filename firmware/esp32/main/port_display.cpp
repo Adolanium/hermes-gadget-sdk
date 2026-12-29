@@ -16,6 +16,7 @@
 #include "esp_lcd_spd2010.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "panel_box3.hpp"
 #include "panel_nv3031a.hpp"
 #include "panel_sh8601.hpp"
@@ -91,6 +92,31 @@ bool SpiDisplay::on_trans_done(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event
   xSemaphoreGiveFromISR(static_cast<SpiDisplay*>(ctx)->done_, &woken);
   if (woken) portYIELD_FROM_ISR();  // the SPI panel IO ignores this callback's return value
   return false;
+}
+
+void IRAM_ATTR SpiDisplay::on_te(void* ctx) {
+  BaseType_t woken = pdFALSE;
+  xSemaphoreGiveFromISR(static_cast<SpiDisplay*>(ctx)->te_, &woken);
+  if (woken) portYIELD_FROM_ISR();
+}
+
+void SpiDisplay::wait_for_te() {
+  if (!te_armed_ || !te_ready_) return;
+  te_armed_ = false;
+  xSemaphoreTake(te_, 0);  // a pulse before this frame is not its boundary
+  if (xSemaphoreTake(te_, pdMS_TO_TICKS(30)) == pdTRUE) {
+    if (!te_logged_) {
+      te_logged_ = true;
+      ESP_LOGI(TAG, "tearing sync aligned on GPIO %d", cfg_.te_gpio);
+    }
+  } else if (!te_logged_) {
+    te_logged_ = true;
+    ESP_LOGW(TAG, "tearing sync: no pulse on GPIO %d; drawing unsynchronised", cfg_.te_gpio);
+  }
+}
+
+void SpiDisplay::begin_frame() {
+  if (te_ready_) te_armed_ = true;
 }
 
 bool SpiDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
@@ -347,6 +373,22 @@ bool SpiDisplay::begin(const LcdConfig& cfg, i2c_master_bus_handle_t i2c_bus) {
     }
   }
 
+  if (cfg.te_gpio >= 0) {
+    const gpio_num_t te = static_cast<gpio_num_t>(cfg.te_gpio);
+    te_ = xSemaphoreCreateBinary();
+    gpio_config_t io = {};
+    io.pin_bit_mask = 1ULL << te;
+    io.mode = GPIO_MODE_INPUT;
+    io.pull_up_en = GPIO_PULLUP_ENABLE;
+    io.intr_type = GPIO_INTR_POSEDGE;  // SPD2010's active-high V-blank pulse
+    if (te_ && gpio_config(&io) == ESP_OK && gpio_isr_service() &&
+        gpio_isr_handler_add(te, &SpiDisplay::on_te, this) == ESP_OK) {
+      te_ready_ = true;
+      ESP_LOGI(TAG, "tearing sync on GPIO %d", cfg.te_gpio);
+    } else {
+      ESP_LOGW(TAG, "tearing sync GPIO %d unavailable; drawing unsynchronised", cfg.te_gpio);
+    }
+  }
   if (cfg.backlight >= 0) {
     ledc_timer_config_t timer = {};
     timer.speed_mode = LEDC_LOW_SPEED_MODE;
@@ -384,6 +426,7 @@ hg::DisplayInfo SpiDisplay::info() const {
 
 void SpiDisplay::flush(uint16_t y0, uint16_t y1) {
   if (!bands_) return;
+  wait_for_te();
   // Flush takes panel rows; the band flush counts from the framebuffer's first row.
   const hg::BandFlush::Event event =
       bands_->flush(static_cast<int>(y0) - frame_origin_, static_cast<int>(y1) - frame_origin_);

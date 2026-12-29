@@ -49,6 +49,9 @@ class Display {
   virtual ~Display() = default;
   virtual DisplayInfo info() const = 0;
   virtual uint16_t* framebuffer() = 0;
+  // Arms once-per-frame work before the UI sends rows. The first flush after
+  // this may wait for the panel's frame boundary; a port without one ignores it.
+  virtual void begin_frame() {}
   // Push rows [y0, y1) to the panel. Rows are contiguous in the framebuffer.
   virtual void flush(uint16_t y0, uint16_t y1) = 0;
   virtual void set_backlight(uint8_t percent) { (void)percent; }

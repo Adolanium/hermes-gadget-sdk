@@ -108,6 +108,9 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
   int brightness = 0, volume = 0;
   std::vector<uint16_t> fb = std::vector<uint16_t>(320 * 240, 0);
   int flushes = 0;
+  int frames = 0;
+  int flushes_in_frame = 0;
+  bool frame_open = false;
   int flushed_rows = 0;
   hg::DisplayInfo info() const override {
     hg::DisplayInfo d;
@@ -146,7 +149,15 @@ struct FakeHal : hg::Display, hg::AudioIn, hg::AudioOut, hg::Transport, hg::Stor
     brightness = percent;
     if (percent && dozing) lit_while_dozing = true;
   }
+  void begin_frame() override {
+    ++frames;
+    frame_open = true;
+  }
   void flush(uint16_t y0, uint16_t y1) override {
+    if (frame_open) {
+      ++flushes_in_frame;
+      frame_open = false;
+    }
     ++flushes;
     flushed_rows += y1 - y0;
     if (!keep_panel) return;
@@ -2069,6 +2080,19 @@ TEST("app: a new session discards a recording in progress") {
   CHECK(!r.fake.mic_on);
   CHECK(r.fake.last("audio.cancel") != nullptr);
   CHECK(r.fake.last("session.new") != nullptr);
+}
+
+TEST("display: each rendered frame arms before its first flush") {
+  Rig r;
+  r.bring_online(true);
+  const int frames = r.fake.frames, flushes = r.fake.flushes, batches = r.fake.flushes_in_frame;
+  CHECK(frames > 0);
+  CHECK(batches > 0);
+  r.server(R"({"type":"reply","text":"A complete line"})");
+  r.advance(300);
+  CHECK(r.fake.frames > frames);
+  CHECK(r.fake.flushes > flushes);
+  CHECK(r.fake.flushes_in_frame > batches);
 }
 
 TEST("app: rendering is deterministic for the same model") {
