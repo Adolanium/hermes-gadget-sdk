@@ -195,7 +195,7 @@ Octal PSRAM at 80 MHz follows the S3R8 pairing used on the other S3R8 boards in 
 
 | Part | Connection |
 |---|---|
-| SPD2010 LCD, QSPI | CS 21, clock 40, D0 to D3 46, 45, 42, 41, backlight 5, active high. Reset is TCA9554 EXIO2. TE on GPIO 18 is unused |
+| SPD2010 LCD, QSPI | CS 21, clock 40, D0 to D3 46, 45, 42, 41, backlight 5, active high. Reset is TCA9554 EXIO2. TE on GPIO 18 (rising edge) starts each changed UI frame |
 | SPD2010 touch | I2C 0x53, INT GPIO 4, reset TCA9554 EXIO1 |
 | TCA9554 expander | I2C 0x20. The firmware pulses bits 0 and 1 and leaves the other bits alone |
 | I2C | SDA 11, SCL 10, 400 kHz. The touch device itself runs at 100 kHz |
@@ -208,6 +208,8 @@ Octal PSRAM at 80 MHz follows the S3R8 pairing used on the other S3R8 boards in 
 **Audio.** The speaker path is the existing I2S speaker on I2S0: 16-bit Philips samples in 32-bit slots, so BCLK is 64 times the sample rate (1.024 MHz at 16 kHz). The PCM5101 has no MCLK here and makes its clock from BCLK, and Table 11 of [TI's datasheet](https://www.ti.com/lit/ds/symlink/pcm5101a.pdf) lists no 32 × fs clock at 16 kHz. The microphone is an MSM261S4030H0R on I2S1. The schematic names it U6. Pin 5 (L/R) is net MIC_LRCK_U, and that net is tied to 3V3, so the reader takes the right 32-bit slot. The sample is still 24 bits inside that slot.
 
 QSPI runs at 20 MHz in SPI mode 3. Espressif's QSPI example macro uses that clock. The factory ESP-IDF header sets mode 0 and 80 MHz, which this driver does not follow. Color order is RGB. Color inversion, axis swap and both mirrors stay off, matching that example. The width 412 is a multiple of 4, which the SPD2010 driver requires. About 282 pixels per inch, from the 412 pixel diameter divided by 1.46 inches. Touch INT is sampled once after the falling-edge handler is installed. The SPD2010 holds that line low until a read sends its CPU-start command and clears INT. The controller is read only when INT reports something new: between reports it answers "no points", which would end a held touch and turn one tap into two. A failed read is tried again on the next poll while the line stays low.
+
+The panel's TE output on GPIO 18 pulses high for about 2.2 ms every 16.6 ms (about 60 Hz). The firmware waits for its rising edge before the first flush of each changed UI frame. It waits at most 30 ms and continues unsynchronised if no pulse arrives. Writes that take longer than one refresh, including a full-screen redraw, can still span a frame boundary.
 
 Hold the screen or BOOT to talk, tap to answer yes, and swipe down to cancel. A short press on PWR turns the screen off and on. Holding PWR for 2.5 seconds drops GPIO 7, which releases the battery latch. USB can still power the board after that: unplug it to turn the board off, or press PWR again to keep using it, which raises GPIO 7 again. To start on battery, hold PWR until the firmware is running and has raised GPIO 7; that first hold does nothing else, however long it lasts.
 

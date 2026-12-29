@@ -681,6 +681,7 @@ BoardConfig make() {
   b.lcd.d3 = 41;
   b.lcd.cs = 21;
   b.lcd.backlight = 5;  // active high
+  b.lcd.te_gpio = 18;   // tearing-effect output (LCD_TE)
   b.lcd.spi_mhz = 20;   // Espressif's QSPI example. The factory header uses 80 MHz in mode 0.
   b.i2c = {11, 10, 400000};
   b.expander_reset.addr = 0x20;
