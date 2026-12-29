@@ -280,10 +280,11 @@ int on_gap(ble_gap_event* event, void*) {
       g_trusted = false;
       g_conn = event->connect.conn_handle;
 #if CONFIG_BT_NIMBLE_50_FEATURE_SUPPORT
-      // The relay's throughput: the 2M PHY and long data packets (relay spike).
+      // The relay asks for the 2M PHY. NimBLE itself asks for the maximum data
+      // length after this callback; a second Set Data Length here timed out
+      // with HCI 0x13 and wedged the controller on the 1.46.
       ble_gap_set_prefered_le_phy(event->connect.conn_handle, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK,
                                   BLE_GAP_LE_PHY_CODED_ANY);
-      ble_gap_set_data_len(event->connect.conn_handle, 251, 2120);
 #endif
       ESP_LOGI(TAG, "phone connected");
       post(PhoneSample::Kind::Status);
