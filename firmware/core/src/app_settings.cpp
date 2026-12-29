@@ -689,6 +689,8 @@ void App::settings_item(Menu item, UiModel& m) const {
       const char* name = hal_.display->extra_layout();
       m.detail = tr(Msg::Keyboard);
       m.body = *name ? name : tr(Msg::IndicatorOff);
+      m.body += "\n";
+      m.body += tr(*name ? Msg::KeyboardSwitch : Msg::KeyboardChoose);
       break;
     }
     case Menu::Back:

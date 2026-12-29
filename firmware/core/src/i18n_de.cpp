@@ -128,6 +128,8 @@ const Entry kGerman[] = {
     {Msg::PhonePairedOffline, "Handy gekoppelt, nicht verbunden."},
     {Msg::SelectToPairAnother, "Auswählen, um ein weiteres zu koppeln."},
     {Msg::Keyboard, "2. Layout"},
+    {Msg::KeyboardChoose, "Zweites Layout wählen."},
+    {Msg::KeyboardSwitch, "Mit Ctrl+Space wechseln."},
     {Msg::Language, "Sprache"},
     {Msg::LanguageBody, "{0}\nAuswählen für die nächste Sprache."},
     {Msg::LanguageAuto, "Automatisch (Hermes): {0}"},

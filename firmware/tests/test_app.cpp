@@ -12936,11 +12936,21 @@ TEST("Cardputer: settings cycle extra layouts and preserve the UI language, mixe
   CHECK(r.app.open_settings());
   for (int i = 0; i < 40 && r.app.model().detail != "Extra layout"; ++i) press(hg::Button::Down);
   CHECK_EQ(r.app.model().detail, "Extra layout");
-  CHECK_EQ(r.app.model().body, "Off");
+  hg::Ui ui(editor);
+  auto check_layout = [&](std::string value) {
+    const auto& m = r.app.model();
+    CHECK_EQ(m.settings.at(m.settings_sel).value, value);
+    const char* help = value == "Off" ? "Select a second layout." : "Ctrl+Space to switch.";
+    CHECK_EQ(m.body, value + "\n" + help);
+    // The selected row adds exactly one line of help on the 240 x 135 panel.
+    const int base = ui.settings_row_h(m, m.settings_sel - 1);
+    CHECK_EQ(ui.settings_row_h(m, m.settings_sel), base + hg::Canvas::line_height_ui(hg::UiFont::Sm) + 3);
+  };
+  check_layout("Off");
   for (const char* label : {"Russian", "Ukrainian", "German", "French", "Spanish", "Italian",
                             "Portuguese", "Off", "Russian"}) {
     press(hg::Button::Talk);
-    CHECK_EQ(r.app.model().body, label);
+    check_layout(label);
     CHECK_EQ(r.app.model().lang, lang);
   }
   r.app.close_settings();

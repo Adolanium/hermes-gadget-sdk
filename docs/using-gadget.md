@@ -324,7 +324,8 @@ The keyboard starts in English. To add another layout, press **Tab**, use
 **Fn+;** or **Fn+.** to reach **Extra layout** just below **Language**, then
 press **Enter** or **G0** until the layout you want appears. Choose Russian,
 Ukrainian, German, French, Spanish, Italian, Portuguese or **Off**. Press
-**Tab** to close settings.
+**Tab** to close settings. The selected row shows how to add a layout or,
+when one is enabled, the shortcut to switch layouts.
 
 Press **Ctrl+Space** on Ready or while typing to switch between English and
 your selection. You can mix both in one message. The badge shows the active
