@@ -883,6 +883,9 @@ extern "C" void app_main(void) {
   if (touch && board.touch.enabled) {
     profile.touch_screen = true;
     profile.touch_ppi = board.touch.ppi;
+#if CONFIG_HG_BOARD_WS_ESP32S3_TOUCH_LCD_146
+    profile.settings_to_rim = true;  // SPD2010 reported y=5 for a hold on the status dot.
+#endif
     profile.extra_settings = {"touch_cancel"};
   }
   profile.extra_settings.push_back("timezone");  // the port keeps its own time

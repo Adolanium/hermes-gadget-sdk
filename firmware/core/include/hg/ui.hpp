@@ -322,9 +322,10 @@ class Ui {
   // The side of the largest profile icon this panel draws (a page of up to four, at the touch size
   // set): the size Hermes sends thumbnails at, at most `cap`. 0 without a grid.
   int profile_thumb_px(int cap) const;
-  bool title_hit(int x, int y) const {
+  bool title_hit(int x, int y, bool to_rim = false) const {
     const int left = ox_ + (info_.width - layout_.title_w) / 2;
-    return x >= left && x < left + layout_.title_w && y >= oy_ && y < oy_ + layout_.top_h;
+    const int top = to_rim && panel_.round ? 0 : oy_;
+    return x >= left && x < left + layout_.title_w && y >= top && y < oy_ + layout_.top_h;
   }
 
  private:

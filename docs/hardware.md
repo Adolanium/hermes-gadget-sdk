@@ -189,7 +189,9 @@ References: [Waveshare V2 documentation](https://docs.waveshare.com/ESP32-S3-Tou
 
 ## Waveshare ESP32-S3-Touch-LCD-1.46
 
-Use `esp32-s3-touch-lcd-146` for the Waveshare ESP32-S3-Touch-LCD-1.46. The same pin table on the wiki covers the 1.46B and the 1.46C. The module is an ESP32-S3R8 with 16 MB flash and 8 MB stacked PSRAM, a round 412×412 SPD2010 LCD over QSPI, SPD2010 touch, an I2S microphone and a PCM5101 speaker. This port is experimental. No physical report is recorded.
+On the awake Ready screen, hold the status dot, the SETTINGS label or the glass directly above the dot for one second. The target extends to the top rim. Hold the same area again to leave Settings.
+
+Use `esp32-s3-touch-lcd-146` for the Waveshare ESP32-S3-Touch-LCD-1.46. The same pin table on the wiki covers the 1.46B and the 1.46C. The module is an ESP32-S3R8 with 16 MB flash and 8 MB stacked PSRAM, a round 412×412 SPD2010 LCD over QSPI, SPD2010 touch, an I2S microphone and a PCM5101 speaker. This port is experimental. See the [partial touch check](hardware-validation.md#waveshare-146-touch-check).
 
 Octal PSRAM at 80 MHz follows the S3R8 pairing used on the other S3R8 boards in this tree. The wiki does not print a flash part order code.
 

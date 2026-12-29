@@ -2850,6 +2850,25 @@ static void check_round_header_label(const RoundTarget& t) {
   CHECK(top() == ready);
 }
 
+TEST("settings: a 412 panel with rim input accepts the recorded hold above the dot") {
+  auto profile = Rig::touch_profile();
+  profile.settings_to_rim = true;
+  Rig r(profile);
+  r.fake.make_round(412);
+  r.bring_online(true);
+  CHECK(!r.app.settings_title_hit(144, 5));
+  CHECK(!r.app.settings_title_hit(210, 96));
+  hg::TouchGestures touch(r.app);
+  touch.update(true, 210, 5, r.fake.clock);
+  r.advance(200);
+  touch.tick(r.fake.clock);
+  CHECK(!r.fake.mic_on);
+  r.advance(800);
+  touch.tick(r.fake.clock);
+  touch.update(false, 0, 0, r.fake.clock);
+  CHECK(r.app.settings_open());
+}
+
 TEST("settings: round 360 target holds without recording and leaves TALK outside it") {
   check_round_target_gestures(kRound360);
 }

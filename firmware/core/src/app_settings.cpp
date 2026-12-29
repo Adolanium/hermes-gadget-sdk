@@ -14,7 +14,7 @@ bool App::settings_hold_live() const {
 }
 
 bool App::settings_title_hit(int x, int y) const {
-  return ui_ && settings_hold_live() && !camera_open_ && ui_->title_hit(x, y);
+  return ui_ && settings_hold_live() && !camera_open_ && ui_->title_hit(x, y, profile_.settings_to_rim);
 }
 
 // Steps over the items this board can't offer.

@@ -492,6 +492,10 @@ One unit, owner-operated on a home LAN, over three days of local builds of this 
 - **Failed or untested steps:** the hold over a withheld press as it is now (see Display / keys), charge state, software power-off, screen timeout and wake, a battery discharge curve, phone setup with a wrong password and its ten-minute expiry, USB setup after phone setup closes, recovery from a Wi-Fi loss that the device must find by itself, OTA and rollback, a two-hour session, the device actions this profile advertises, and the cause of the saved panic. The port stays **experimental** until the full [checklist](#record-a-physical-test) is completed.
 - **Sanitized logs and diagnostics:** the figures above come from `hermes gadget diag` and the gateway's log. No network name, address, token or key beyond the LAN detail already needed to describe the link is included.
 
+## Waveshare 1.46 touch check
+
+One `esp32-s3-touch-lcd-146` unit (revision unconfirmed), ESP-IDF v6.1.1, instrumented test build with ELF hash prefix `07439b3f9aed732d`. Before the change, a hold at (210, 5) missed the Settings target, which started at y=60. After extending the target to the rim, a 1.92-second hold at (212, 33) hit the target and the owner confirmed that Settings closed. This check does not establish accuracy across the panel or complete the board checklist.
+
 ## Record a physical test
 
 Run this checklist for each board revision and release candidate. Report failed and untested steps explicitly. Do not publish Wi-Fi passwords, access tokens, device keys, or private conversation content.
