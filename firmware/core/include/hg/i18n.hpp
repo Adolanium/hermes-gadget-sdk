@@ -4,8 +4,8 @@
 // English text. A translation is a table in src/i18n_<code>.cpp that maps
 // message ids to text; a message it leaves out is shown in English. Text with
 // {0}, {1}... is filled in by format(), so a translation can put the pieces in
-// its own order. Translations are written in UTF-8 with their accents; until
-// text() keeps what the font draws (ASCII and Latin-1) and folds the rest (fold_to_font).
+// its own order. Translations are written in UTF-8. text() keeps what the font
+// draws (including Latin-1 and Russian Cyrillic) and folds the rest (fold_to_font).
 //
 // Replies, cards and questions come from Hermes in the user's language and are
 // not translated here.
@@ -338,7 +338,7 @@ enum class Msg : uint16_t {
 };
 constexpr size_t kMessageCount = static_cast<size_t>(Msg::Count);
 
-enum class Lang : uint8_t { En, Es, De, Zh, Ja, Count };
+enum class Lang : uint8_t { En, Es, De, Ru, Zh, Ja, Count };
 constexpr size_t kLangCount = static_cast<size_t>(Lang::Count);
 
 // One entry of a translation table.
@@ -375,7 +375,7 @@ std::string format(std::string_view text, std::initializer_list<std::string_view
 // The nearest ASCII for UTF-8 text: accents dropped, ¿ and ¡ left out,
 // typographic punctuation replaced; anything else becomes '?'.
 std::string fold_ascii(std::string_view utf8);
-// UTF-8 text the font can draw: ASCII and Latin-1 kept as they are,
+// UTF-8 text the font can draw: ASCII, Latin-1 and Russian Cyrillic kept as they are,
 // typographic punctuation replaced, anything else '?'.
 std::string fold_to_font(std::string_view utf8);
 

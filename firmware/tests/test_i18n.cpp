@@ -57,6 +57,7 @@ TEST("i18n: every language has a code, a name and parses back") {
   CHECK(hg::i18n::parse("en") == Lang::En);
   CHECK(hg::i18n::parse("es") == Lang::Es);
   CHECK(hg::i18n::parse("de") == Lang::De);
+  CHECK(hg::i18n::parse("ru") == Lang::Ru);
   CHECK(hg::i18n::offered(Lang::Zh) == (hg::i18n::parse("zh") == Lang::Zh));
   CHECK(hg::i18n::offered(Lang::Ja) == (hg::i18n::parse("ja") == Lang::Ja));
   // The settings menu steps through the offered languages only, and through each of them.
@@ -112,7 +113,7 @@ TEST("i18n: each translation is complete and keeps the English placeholders") {
   }
 }
 
-TEST("i18n: drawn text is in the font: ASCII and Latin-1, as written") {
+TEST("i18n: drawn text is in the font: ASCII, Latin-1 and Russian Cyrillic, as written") {
   for (Lang lang : languages()) {
     for (Msg m : all_messages()) {
       const std::string_view t = hg::i18n::text(lang, m);
