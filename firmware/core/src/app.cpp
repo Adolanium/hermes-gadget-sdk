@@ -697,7 +697,7 @@ void App::send_hello() {
   if (profile_.touch_screen) inputs.push("touch");
   if (profile_.has_cancel_button) inputs.push("cancel");
   if (profile_.has_scroll_buttons) inputs.push("up").push("down");
-  caps.set("inputs", inputs);
+  caps.set("inputs", std::move(inputs));
   caps.set("talk_mode", talk_mode_ == TalkMode::Tap ? "tap" : "hold");
   if (ui_ && can_open_dashboard()) {
     json::Value dash = json::Value::object();
@@ -736,20 +736,21 @@ void App::send_hello() {
   for (const auto& a : actions_) {
     json::Value o = json::Value::object();
     o.set("name", a.name).set("description", a.description).set("params", a.params);
-    acts.push(o);
+    acts.push(std::move(o));
   }
   json::Value sensors = json::Value::object();
   for (const auto& s : sensors_) sensors.set(s.first, s.second);
 
+  // Move the temporary trees into hello so they are not held twice during serialization.
   json::Value hello = proto::message("hello");
   hello.set("proto", proto::kVersion)
       .set("device_id", device_id_)
       .set("name", name_)
       .set("board", profile_.board)
       .set("firmware", profile_.firmware)
-      .set("caps", caps)
-      .set("actions", acts)
-      .set("sensors", sensors);
+      .set("caps", std::move(caps))
+      .set("actions", std::move(acts))
+      .set("sensors", std::move(sensors));
   const std::string stored = setting("profile", "");  // only what Hermes confirmed, never what it showed
   if (!stored.empty()) hello.set("profile", stored);
   if (face_) hello.set("face", face_->hash);
