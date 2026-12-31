@@ -9678,6 +9678,37 @@ size_t count_type(const Rig& r, const std::string& type) {
 
 }  // namespace
 
+TEST("hello: reconnect advertises the same capabilities, action schemas and sensors") {
+  Rig r;
+  hg::Action led;
+  led.name = "led.set";
+  led.params.set("type", "object").set("properties", Value::object().set("color", Value::object().set("type", "string")));
+  r.app.add_action(std::move(led));
+  r.app.set_sensor("temperature", 23);
+  r.bring_online(true);
+  const auto* first = r.fake.last("hello");
+  CHECK(first);
+  if (!first) return;
+  const auto caps = (*first)["caps"].dump();
+  const auto actions = (*first)["actions"].dump();
+  CHECK((*first)["caps"]["inputs"].size() > 0);
+  CHECK_EQ((*first)["sensors"]["temperature"].as_int(), int64_t(23));
+  bool found = false;
+  for (const auto& a : (*first)["actions"].elements())
+    if (a["name"].as_string() == "led.set") found = a["params"]["properties"]["color"]["type"].as_string() == "string";
+  CHECK(found);
+
+  r.app.on_transport_closed("lost");
+  reconnect(r);
+  const auto* again = r.fake.last("hello");
+  CHECK_EQ(count_type(r, "hello"), 2u);
+  CHECK(again);
+  if (!again) return;
+  CHECK_EQ((*again)["caps"].dump(), caps);
+  CHECK_EQ((*again)["actions"].dump(), actions);
+  CHECK_EQ((*again)["sensors"]["temperature"].as_int(), int64_t(23));
+}
+
 TEST("recording buffer: sized for the utterance limit, and keeps what fits") {
   CHECK_EQ(hg::RecordingBuffer::bytes_for(30000, 16000), size_t(31 * 16000 * 2));
   CHECK_EQ(hg::RecordingBuffer::bytes_for(60000, 16000), size_t(61 * 16000 * 2));  // a 60 s limit: a constant
