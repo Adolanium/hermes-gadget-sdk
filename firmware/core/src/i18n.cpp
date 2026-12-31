@@ -12,6 +12,8 @@ extern const Entry kSpanish[];
 extern const size_t kSpanishCount;
 extern const Entry kGerman[];
 extern const size_t kGermanCount;
+extern const Entry kRussian[];
+extern const size_t kRussianCount;
 extern const Entry kChinese[];
 extern const size_t kChineseCount;
 extern const Entry kJapanese[];
@@ -29,6 +31,7 @@ const LangInfo kLangs[kLangCount] = {
     {"en", "English"},
     {"es", "Español"},
     {"de", "Deutsch"},
+    {"ru", "Русский"},
     {"zh", "中文"},
     {"ja", "日本語"},
 };
@@ -42,6 +45,7 @@ Table table_for(Lang lang) {
   switch (lang) {
     case Lang::Es: return {kSpanish, kSpanishCount};
     case Lang::De: return {kGerman, kGermanCount};
+    case Lang::Ru: return {kRussian, kRussianCount};
     case Lang::Zh: return {kChinese, kChineseCount};
     case Lang::Ja: return {kJapanese, kJapaneseCount};
     default: return {nullptr, 0};

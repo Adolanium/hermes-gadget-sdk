@@ -19,6 +19,7 @@ set(HG_CORE_SOURCES
     src/i18n.cpp
     src/i18n_es.cpp
     src/i18n_de.cpp
+    src/i18n_ru.cpp
     src/i18n_zh.cpp
     src/i18n_ja.cpp
     src/frame_stats.cpp

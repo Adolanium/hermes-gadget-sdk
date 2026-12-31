@@ -6238,7 +6238,7 @@ TEST("language: English by default, and set language switches the device's own t
 // The codes `set language` names: Chinese and Japanese only where the build offers them (with
 // the 12x12 font, or HG_I18N_OFFER_ALL).
 const bool kOffersCjk = hg::i18n::offered(hg::i18n::Lang::Zh);
-const std::string kLanguageCodes = kOffersCjk ? "en es de zh ja auto" : "en es de auto";
+const std::string kLanguageCodes = kOffersCjk ? "en es de ru zh ja auto" : "en es de ru auto";
 
 TEST("language: an unknown code is refused and changes nothing") {
   Rig r;
@@ -6282,6 +6282,11 @@ TEST("language: the settings menu has a Language item that steps through the lan
   CHECK_EQ(r.app.model().headline, std::string("Optionen"));
   CHECK_EQ(r.app.model().detail, std::string("Sprache / Language"));
   CHECK(r.app.model().body.find("Deutsch") != std::string::npos);
+  r.app.console("talk");
+  r.app.console("release");
+  CHECK_EQ(r.fake.kv["language"], std::string("ru"));
+  CHECK_EQ(r.app.model().detail, std::string("Язык / Language"));
+  CHECK(r.app.model().body.find("Русский") != std::string::npos);
   r.app.console("talk");
   r.app.console("release");
   if (kOffersCjk) {  // drawn only with the 12x12 font
@@ -7199,6 +7204,19 @@ void welcome_with_language(Rig& r, const std::string& language) {
   r.server(welcome + "}");
 }
 }  // namespace
+
+TEST("language: Russian is available at startup or chosen by a regional welcome") {
+  Rig r;
+  r.fake.kv["language"] = "ru";
+  r.app.begin();
+  CHECK_EQ(r.app.model().detail, std::string("Запуск версии 1.2.3"));
+  for (const char* id : {"ru", "ru_RU"}) {
+    Rig other;
+    other.fake.kv["language"] = "auto";
+    welcome_with_language(other, id);
+    CHECK_EQ(other.app.model().headline, std::string("Привет, я Hermes"));
+  }
+}
 
 TEST("language: auto follows the language Hermes names in welcome") {
   Rig r;
